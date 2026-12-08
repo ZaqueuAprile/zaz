@@ -50,6 +50,12 @@ describe('hora local do restaurante', () => {
     expect(localToInstant('2026-12-11T20:00', 'America/Sao_Paulo')!.toISOString()).toBe('2026-12-11T23:00:00.000Z')
     expect(localToInstant('2026-07-01T12:30', 'Europe/Lisbon')!.toISOString()).toBe('2026-07-01T11:30:00.000Z')
   })
+  it('hora que não existe na mudança de horário vira null; hora ambígua pega a primeira', () => {
+    expect(localToInstant('2026-03-08T02:30', 'America/New_York')).toBeNull()
+    expect(localToInstant('2026-03-08T03:30', 'America/New_York')!.toISOString()).toBe('2026-03-08T07:30:00.000Z')
+    expect(localToInstant('2026-11-01T01:30', 'America/New_York')!.toISOString()).toBe('2026-11-01T05:30:00.000Z')
+    expect(localToInstant('2026-11-01T02:30', 'America/New_York')!.toISOString()).toBe('2026-11-01T07:30:00.000Z')
+  })
   it('recusa formato ou data inválida', () => {
     expect(localToInstant('11/12/2026 20:00', TZ)).toBeNull()
     expect(localToInstant('2026-02-30T20:00', TZ)).toBeNull()
@@ -77,15 +83,30 @@ describe('runTool', () => {
   it('criar_reserva: cabe → grava com o telefone da conversa e devolve o resumo', async () => {
     const f = fakePort()
     const out = await runTool(f.port, ctx, 'criar_reserva', criar)
-    expect(f.names()).toEqual(['check', 'book'])
+    expect(f.names()).toEqual(['check', 'mine', 'book'])
     expect(f.calls[0].args).toEqual(['r1', new Date('2026-12-11T23:00:00Z'), 4])
-    expect(f.calls[1].args).toEqual(['r1', {
+    expect(f.calls[1].args).toEqual(['r1', '5573999990000'])
+    expect(f.calls[2].args).toEqual(['r1', {
       startsAt: new Date('2026-12-11T23:00:00Z'), party: 4, name: 'Ana', phone: '5573999990000', notes: 'aniversário', conversationId: 'c1',
     }])
     expect(out).toContain('Reserva confirmada')
     expect(out).toContain('11/12/2026 às 20:00')
     expect(out).toContain('4 pessoas')
     expect(out).toContain('Ana')
+  })
+
+  it('criar_reserva: já existe reserva ativa no mesmo horário para o telefone → não grava de novo', async () => {
+    const f = fakePort({ mine: async () => [res({ startsAt: new Date('2026-12-11T23:00:00Z') })] })
+    const out = await runTool(f.port, ctx, 'criar_reserva', criar)
+    expect(f.names()).toEqual(['check', 'mine'])
+    expect(out).toMatch(/já existe/i)
+  })
+
+  it('alterar/cancelar só valem para reserva confirmada (não chegou)', async () => {
+    const f = fakePort({ mine: async () => [res({ status: 'chegou' })] })
+    await runTool(f.port, ctx, 'alterar_reserva', { id: 'res-1', data_hora: '2026-12-11T21:00', pessoas: 4 })
+    await runTool(f.port, ctx, 'cancelar_reserva', { id: 'res-1' })
+    expect(f.names()).toEqual(['mine', 'mine'])
   })
 
   it('criar_reserva: lotado → não grava e lista até 3 horários próximos', async () => {
@@ -106,7 +127,7 @@ describe('runTool', () => {
       alternatives: async () => [new Date('2026-12-11T22:30:00Z')],
     })
     const out = await runTool(f.port, ctx, 'criar_reserva', criar)
-    expect(f.names()).toEqual(['check', 'book', 'alternatives'])
+    expect(f.names()).toEqual(['check', 'mine', 'book', 'alternatives'])
     expect(out).toContain('19:30')
   })
 

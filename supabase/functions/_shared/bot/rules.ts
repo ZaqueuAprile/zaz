@@ -26,7 +26,7 @@ export function wantsHuman(text: string): boolean {
   return HUMAN.some((re) => re.test(t))
 }
 
-export const FIXED: Record<'media' | 'failure', Record<Lang, string>> = {
+export const FIXED: Record<'media' | 'failure' | 'bigGroup', Record<Lang, string>> = {
   media: {
     pt: 'Por aqui eu leio só mensagens de texto. Pode escrever a sua dúvida? Se preferir, chamo alguém da equipe.',
     es: 'Por aquí solo leo mensajes de texto. ¿Puedes escribir tu pregunta? Si prefieres, llamo a alguien del equipo.',
@@ -36,6 +36,11 @@ export const FIXED: Record<'media' | 'failure', Record<Lang, string>> = {
     pt: 'Já vou chamar alguém da equipe para te responder.',
     es: 'Ya llamo a alguien del equipo para responderte.',
     en: "I'll get someone from the team to answer you.",
+  },
+  bigGroup: {
+    pt: 'Para grupos grandes, vou chamar alguém da equipe para organizar sua reserva.',
+    es: 'Para grupos grandes, llamo a alguien del equipo para organizar tu reserva.',
+    en: "For large groups, I'll get someone from the team to arrange your booking.",
   },
 }
 

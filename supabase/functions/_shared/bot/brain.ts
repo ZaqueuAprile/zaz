@@ -1,4 +1,5 @@
 import type Anthropic from '@anthropic-ai/sdk'
+import { FIXED } from './rules.ts'
 import type { Lang } from './types.ts'
 
 export interface BrainReply {
@@ -27,7 +28,13 @@ export const ANTHROPIC_OPTIONS = { timeout: 20_000, maxRetries: 1 }
 // Voltas de IA por mensagem do cliente (cada volta é uma chamada); acima disto é falha → equipe.
 export const MAX_TURNS = 6
 
+// Prazo total do laço: a Edge Function morre perto de 150 s e ainda precisa responder e avisar a equipe.
+export const DEADLINE_MS = 90_000
+
 export const TOOL_FAILURE_REASON = 'falha ao consultar as reservas'
+
+// Passagem forçada: texto fixo no lugar do da IA, para o cliente nunca ver uma confirmação falsa.
+const FORCED_REPLY: Record<string, Record<Lang, string>> = { 'reserva para grupo grande': FIXED.bigGroup }
 
 const TOOL_FAILURE = 'Erro ao executar a ferramenta. Não confirme nada ao cliente: diga que a equipe vai confirmar e responda com handoff true.'
 
@@ -45,12 +52,18 @@ export async function askBrain(
     /** Texto para a IA; com handoff, a resposta final passa para a equipe com esse motivo, diga a IA o que disser. */
     runTool?: (name: string, input: unknown) => Promise<string | { text: string; handoff?: string }>
     log?: (event: string, data: Record<string, unknown>) => void
+    /** Relógio em ms (para testes); padrão Date.now. */
+    now?: () => number
   },
 ): Promise<BrainReply> {
+  const now = opts.now ?? Date.now
+  const deadline = now() + DEADLINE_MS
   const messages: Anthropic.MessageParam[] = [...opts.messages]
   const usage = { input: 0, output: 0, cacheRead: 0 }
   let forced: string | null = null // primeiro motivo obrigatório de passagem visto no laço
   for (let turn = 1; turn <= MAX_TURNS; turn++) {
+    const remaining = deadline - now()
+    if (remaining <= 0) throw new Error(`IA passou do prazo de ${DEADLINE_MS / 1000} s`)
     const response = await client.messages.create({
       model: opts.model,
       max_tokens: 4096, // o raciocínio adaptativo do modelo também conta aqui
@@ -58,7 +71,7 @@ export async function askBrain(
       messages,
       ...(opts.tools?.length ? { tools: opts.tools } : {}),
       output_config: { effort: 'low', format: { type: 'json_schema', schema: SCHEMA } },
-    })
+    }, { timeout: Math.min(ANTHROPIC_OPTIONS.timeout, remaining) })
     usage.input += response.usage.input_tokens
     usage.output += response.usage.output_tokens
     usage.cacheRead += response.usage.cache_read_input_tokens ?? 0
@@ -85,7 +98,8 @@ export async function askBrain(
     }
     if (response.stop_reason !== 'end_turn') throw new Error(`IA parou com ${response.stop_reason}`)
     const reply = finalReply(response, usage)
-    return forced ? { ...reply, handoff: true, reason: forced } : reply
+    if (!forced) return reply
+    return { ...reply, reply: (FORCED_REPLY[forced] ?? FIXED.failure)[reply.lang], handoff: true, reason: forced }
   }
   throw new Error(`IA passou de ${MAX_TURNS} voltas de ferramentas`)
 }

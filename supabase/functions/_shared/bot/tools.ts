@@ -162,10 +162,11 @@ async function refusal(port: ReservationPort, ctx: ToolContext, reason: string |
   return EXPLAIN[reason ?? ''] ?? 'Não foi possível fazer essa reserva. Diga ao cliente que vai chamar a equipe e responda com handoff true.'
 }
 
-/** Ids só valem se forem do cliente: reservas do bot, ativas, futuras, deste telefone. */
+/** Ids só valem se forem do cliente: reservas do bot, confirmadas, futuras, deste telefone. */
 async function own(port: ReservationPort, ctx: ToolContext, id: unknown): Promise<Reservation | string> {
   if (typeof id !== 'string' || !id.trim()) return invalid('id ausente')
-  const found = (await port.mine(ctx.rid, normalizePhone(ctx.phone))).find((r) => r.id === id)
+  // Só confirmada: depois que o cliente chegou, mudança é com a equipe.
+  const found = (await port.mine(ctx.rid, normalizePhone(ctx.phone))).find((r) => r.id === id && r.status === 'confirmada')
   return found ?? 'Essa reserva não está entre as reservas deste cliente feitas pelo WhatsApp, então não pode ser mudada por aqui. Chame minhas_reservas para ver os ids certos; se for uma reserva feita com a equipe, diga ao cliente que vai chamar a equipe e responda com handoff true.'
 }
 
@@ -201,7 +202,10 @@ export async function runTool(port: ReservationPort, ctx: ToolContext, name: str
         const notes = typeof input.observacao === 'string' ? input.observacao.trim() : ''
         const c = await port.check(ctx.rid, at, n)
         if (!c.ok) return await refusal(port, ctx, c.reason, at, n)
-        await port.book(ctx.rid, { startsAt: at, party: n, name: nome, phone: normalizePhone(ctx.phone), notes, conversationId: ctx.conversationId })
+        const phone = normalizePhone(ctx.phone)
+        const same = (await port.mine(ctx.rid, phone)).find((r) => r.startsAt.getTime() === at.getTime())
+        if (same) return `Já existe uma reserva deste cliente em ${formatLocal(at, ctx.tz)} (${people(same.party)}, em nome de ${same.name}). Nada foi gravado de novo; se ele quiser mudar algo, use alterar_reserva.`
+        await port.book(ctx.rid, { startsAt: at, party: n, name: nome, phone, notes, conversationId: ctx.conversationId })
         return `Reserva confirmada: ${formatLocal(at, ctx.tz)}, ${people(n)}, em nome de ${nome}${notes ? `, observação: ${notes}` : ''}. Mande esse resumo ao cliente.`
       }
       case 'minhas_reservas': {

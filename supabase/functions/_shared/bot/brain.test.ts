@@ -1,6 +1,7 @@
 import type Anthropic from '@anthropic-ai/sdk'
 import { describe, expect, it } from 'vitest'
 import { askBrain } from './brain.ts'
+import { FIXED } from './rules.ts'
 
 function fakeClient(reply: { text?: string; stop?: string }) {
   const calls: Record<string, unknown>[] = []
@@ -69,13 +70,16 @@ describe('askBrain', () => {
 })
 
 type Block = Record<string, unknown>
-function scripted(responses: { stop: string; content: Block[] }[]) {
+function scripted(responses: { stop: string; content: Block[] }[], onCall?: () => void) {
   const calls: any[] = []
+  const reqOpts: any[] = []
   let i = 0
   const client = {
     messages: {
-      create: async (params: Record<string, unknown>) => {
+      create: async (params: Record<string, unknown>, options?: Record<string, unknown>) => {
         calls.push(structuredClone(params))
+        reqOpts.push(options)
+        onCall?.()
         const r = responses[Math.min(i++, responses.length - 1)]
         return {
           id: `msg_${i}`, type: 'message', role: 'assistant', model: params.model, stop_reason: r.stop, stop_sequence: null,
@@ -84,7 +88,7 @@ function scripted(responses: { stop: string; content: Block[] }[]) {
       },
     },
   }
-  return { client: client as unknown as Anthropic, calls }
+  return { client: client as unknown as Anthropic, calls, reqOpts }
 }
 
 const FINAL = '{"reply":"Reserva feita para sexta às 20h!","handoff":false,"reason":"","lang":"pt"}'
@@ -156,7 +160,7 @@ describe('askBrain com ferramentas', () => {
     const out = await askBrain(client, {
       ...opts, tools: TOOLS, runTool: async () => ({ text: 'Grupo acima do limite.', handoff: 'reserva para grupo grande' }),
     })
-    expect(out).toMatchObject({ reply: 'Reserva feita para sexta às 20h!', handoff: true, reason: 'reserva para grupo grande' })
+    expect(out).toMatchObject({ reply: FIXED.bigGroup.pt, handoff: true, reason: 'reserva para grupo grande' })
   })
 
   it('erro inesperado da ferramenta força a passagem e vai para o log', async () => {
@@ -169,7 +173,7 @@ describe('askBrain com ferramentas', () => {
       ...opts, tools: TOOLS, runTool: async () => { throw new Error('banco fora') },
       log: (event, data) => logs.push({ event, data }),
     })
-    expect(out).toMatchObject({ handoff: true, reason: 'falha ao consultar as reservas' })
+    expect(out).toMatchObject({ reply: FIXED.failure.pt, handoff: true, reason: 'falha ao consultar as reservas' })
     expect(logs).toEqual([{ event: 'falha_ferramenta', data: { tool: 'criar_reserva', error: 'Error: banco fora' } }])
   })
 
@@ -180,6 +184,33 @@ describe('askBrain com ferramentas', () => {
     ])
     const out = await askBrain(client, { ...opts, tools: TOOLS, runTool: async () => ({ text: 'ok' }) })
     expect(out).toMatchObject({ handoff: false, reason: '' })
+  })
+
+  it('texto fixo da passagem forçada segue o idioma do cliente', async () => {
+    const { client } = scripted([
+      { stop: 'tool_use', content: [toolUse('a', 'criar_reserva', {})] },
+      { stop: 'end_turn', content: [{ type: 'text', text: '{"reply":"¡Listo, reservado!","handoff":false,"reason":"","lang":"es"}' }] },
+    ])
+    const out = await askBrain(client, { ...opts, tools: TOOLS, runTool: async () => ({ text: 'x', handoff: 'reserva para grupo grande' }) })
+    expect(out.reply).toBe(FIXED.bigGroup.es)
+  })
+
+  it('cada chamada tem timeout de no máximo 20 s e o laço para no prazo total de 90 s', async () => {
+    let t = 1_000_000
+    const { client, calls, reqOpts } = scripted([{ stop: 'tool_use', content: [toolUse('x', 'minhas_reservas', {})] }], () => { t += 35_000 })
+    await expect(askBrain(client, { ...opts, tools: TOOLS, runTool: async () => 'nada', now: () => t })).rejects.toThrow(/prazo/)
+    expect(calls).toHaveLength(3)
+    expect(reqOpts.map((o) => o.timeout)).toEqual([20_000, 20_000, 20_000])
+  })
+
+  it('o timeout encolhe com o tempo que sobra', async () => {
+    let t = 0
+    const { client, reqOpts } = scripted([
+      { stop: 'tool_use', content: [toolUse('x', 'minhas_reservas', {})] },
+      { stop: 'end_turn', content: [{ type: 'text', text: FINAL }] },
+    ], () => { t += 80_000 })
+    await askBrain(client, { ...opts, tools: TOOLS, runTool: async () => 'nada', now: () => t })
+    expect(reqOpts.map((o) => o.timeout)).toEqual([20_000, 10_000])
   })
 
   it('rejeita quando o laço passa de 6 voltas', async () => {

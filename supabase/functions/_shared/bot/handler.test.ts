@@ -288,7 +288,8 @@ describe('reservas pelo WhatsApp', () => {
     const res = await handleWebhook(withModel(client, p), body({ text: 'mesa pra 9' }))
     expect(res.outcome).toBe('handoff')
     expect(store.handoffs.map((h) => h.reason)).toEqual(['reserva para grupo grande'])
-    expect(sent).toEqual(expect.arrayContaining([{ to: CLIENT, text: 'Tudo certo!' }]))
+    expect(sent).toEqual(expect.arrayContaining([{ to: CLIENT, text: FIXED.bigGroup.pt }]))
+    expect(sent.some((m) => m.text === 'Tudo certo!')).toBe(false)
   })
 
   it('erro do banco numa ferramenta passa para a equipe e vai para o log do handler', async () => {
@@ -299,6 +300,8 @@ describe('reservas pelo WhatsApp', () => {
     expect(res.outcome).toBe('handoff')
     expect(store.handoffs.map((h) => h.reason)).toEqual(['falha ao consultar as reservas'])
     expect(logs).toContain('falha_ferramenta')
+    expect(sent).toEqual(expect.arrayContaining([{ to: CLIENT, text: FIXED.failure.pt }]))
+    expect(sent.some((m) => m.text === 'Tudo certo!')).toBe(false)
   })
 
   it('grupo de 9 → passa para a equipe com o motivo "reserva para grupo grande"', async () => {
@@ -322,7 +325,7 @@ describe('reservas pelo WhatsApp', () => {
     expect(JSON.stringify(seen[1].messages.at(-1))).toContain('reserva para grupo grande')
     expect(store.handoffs.map((h) => h.reason)).toEqual(['reserva para grupo grande'])
     expect(sent).toEqual(expect.arrayContaining([
-      { to: CLIENT, text: 'Para grupos grandes, vou chamar a equipe.' },
+      { to: CLIENT, text: FIXED.bigGroup.pt },
       { to: r.teamPhone, text: expect.stringContaining('reserva para grupo grande') },
     ]))
   })
