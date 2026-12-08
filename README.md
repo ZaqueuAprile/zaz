@@ -176,6 +176,75 @@ Atendente automático no WhatsApp de cada restaurante cliente. Desenho em
 - Antes de publicar, trocar `supabase/functions/_shared/bot/fixtures/uazapi-message.json` por
   mensagens reais capturadas e rodar os testes: os nomes de campo da uazapi foram assumidos.
 
+### Hub Aprile (app)
+
+App web do restaurante (login, Equipe e, depois, Bot e Reservas), publicado em
+`https://<usuario>.github.io/<repo>/aprile/app/`. Tudo roda no Supabase. Passo a passo:
+
+1. **Criar o projeto no Supabase** (supabase.com, "New project"). Anote a URL do projeto, a chave
+   `anon` e a chave `service_role` (Project Settings, API).
+2. **Aplicar as migrações, em ordem.** Com a CLI: `npx supabase link --project-ref <ref>` e
+   `npx supabase db push`. Os arquivos em `supabase/migrations/` já têm a ordem certa pelo nome
+   (`20261120000000_bot`, `20261208000000_hub_base`, `..._pin_failures`, `..._hub_bot`, `..._reservas`).
+3. **Publicar as 4 funções:**
+   ```
+   npx supabase functions deploy staff-admin
+   npx supabase functions deploy staff-pin-login --no-verify-jwt
+   npx supabase functions deploy whatsapp-webhook --no-verify-jwt
+   npx supabase functions deploy reservation-reminders --no-verify-jwt
+   ```
+   `staff-admin` exige login (JWT, o padrão). As outras três são abertas (`verify_jwt = false`, já em
+   `supabase/config.toml`) e se protegem sozinhas: PIN com limite de tentativas, `WEBHOOK_SECRET`
+   e `CRON_SECRET`.
+4. **Segredos das funções** (`npx supabase secrets set NOME=valor ...`; nunca vão para o repositório):
+   - `HUB_ORIGIN`: endereço do app só com a origem, ex. `https://<usuario>.github.io` (libera o navegador).
+   - Só quando o bot for usado: `ANTHROPIC_API_KEY`, `UAZAPI_BASE_URL`, `WEBHOOK_SECRET`
+     (e, se quiser trocar o modelo, `BOT_MODEL`).
+   - Só quando o lembrete de reserva for usado: `CRON_SECRET` (e `UAZAPI_BASE_URL`).
+   - `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` o Supabase já injeta nas funções.
+5. **Autenticação** (Authentication, URL Configuration): em *Site URL* e em *Redirect URLs* coloque o
+   endereço exato do app, **com a barra final**: `https://<usuario>.github.io/<repo>/aprile/app/`.
+   Os e-mails de convite e de recuperar senha levam a esse endereço; se ele não estiver na lista, o
+   link não funciona.
+6. **Variáveis de build no GitHub** (Settings, Secrets and variables, Actions, aba **Variables**):
+   `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY`. A chave `anon` é pública por desenho (vai dentro do
+   site; quem protege os dados é a segurança por linha do banco). A chave `service_role` **nunca** vai
+   aqui nem em nenhum arquivo do site: ela dá acesso total. Sem as variáveis o build passa e o app
+   mostra um aviso de configuração.
+7. **Cadastrar o restaurante** (na sua máquina, com a `service_role` só no terminal):
+   ```
+   SUPABASE_URL=https://<ref>.supabase.co SUPABASE_SERVICE_ROLE_KEY=... \
+   HUB_URL=https://<usuario>.github.io/<repo>/aprile/app/ APRILE_SUPORTE_EMAIL=suporte@seu-dominio \
+   npx tsx scripts/hub/cadastrar-restaurante.ts --nome "Nome do restaurante" \
+     --dona-nome "Maria" --dona-email maria@exemplo.com [--cnpj 00.000.000/0001-00] [--tz America/Bahia] \
+     [--instancia <id-uazapi> --token <token-da-instancia>]
+   ```
+   (ou `--arquivo restaurante.json` com `name`, `cnpj`, `timezone`, `donaName`, `donaEmail`, `instance`,
+   `instanceToken`.) O script cria o restaurante com um código de 6 caracteres, guarda o token da
+   instância, cria as configurações de reserva padrão (as janelas ficam para depois), convida a Dona
+   por e-mail e cria o membro "Suporte Aprile". Pode rodar de novo: se o restaurante já existe
+   (mesmo CNPJ ou nome), mostra o código e só completa o que faltar. Ao final imprime o **código do
+   restaurante**.
+8. **Como a equipe entra:** a Dona (e o suporte) entram com e-mail e senha pelo convite. Gerente,
+   atendente e cozinha entram com **código do restaurante + nome + PIN**, cadastrados pela Dona na
+   página Equipe.
+
+Testes do app e do script: `npm run test:bot`.
+
+**Módulos adiados.** Bot, Reservas e o lembrete por cron já existem no código, mas estão desligados
+no menu: a lista `MODULOS_ATIVOS` em `aprile/app/src/lib/modulos.ts` só tem `inicio` e `equipe`.
+Para ligar, inclua os módulos ali. O lembrete de reserva precisa deste agendamento (SQL Editor;
+pg_cron e pg_net ligados; o segredo vai só aqui):
+
+```sql
+select cron.schedule('reservation-reminders', '*/15 * * * *', $$
+  select net.http_post(
+    url := 'https://<projeto>.functions.supabase.co/reservation-reminders',
+    headers := '{"x-cron-secret": "<segredo>"}'::jsonb
+  );
+$$);
+```
+
 ### Apostila de Cozinha
 
 Link publicado (GitHub Pages): https://zaqueuaprile.github.io/zaz/apostila-cozinha/
