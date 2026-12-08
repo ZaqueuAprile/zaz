@@ -144,7 +144,7 @@ function party(input: Input): number | string {
   return typeof n === 'number' && Number.isInteger(n) && n >= 1 && n <= 500 ? n : invalid('pessoas precisa ser um inteiro maior que zero')
 }
 
-const GROUP = 'Grupo acima do limite de reservas pelo WhatsApp. Não reserve: diga ao cliente, com gentileza, que vai chamar a equipe para cuidar dessa reserva, e responda com handoff true e reason "reserva para grupo grande".'
+const GROUP = 'Grupo acima do limite de reservas pelo WhatsApp. Não reserve: diga ao cliente, com gentileza, que vai chamar a equipe para cuidar dessa reserva, e responda com handoff true e reason "reserva para grupo grande".' // = GROUP_HANDOFF_REASON
 const EXPLAIN: Record<string, string> = {
   fora_da_janela: 'Esse horário está fora dos horários que aceitam reserva nesse dia. Peça outro horário ao cliente, dentro do horário de reservas.',
   antecedencia: 'Esse horário está fora do prazo de reservas pelo WhatsApp (muito em cima da hora, já passou ou longe demais). Peça outro dia ou horário ao cliente.',
@@ -171,6 +171,17 @@ async function own(port: ReservationPort, ctx: ToolContext, id: unknown): Promis
 
 const line = (r: Reservation, tz: string) =>
   `- id ${r.id}: ${formatLocal(r.startsAt, tz)}, ${people(r.party)}, em nome de ${r.name}${r.notes ? ` (${r.notes})` : ''}`
+
+export const GROUP_HANDOFF_REASON = 'reserva para grupo grande'
+
+/** Texto para a IA e, quando a conversa precisa ir para a equipe de qualquer jeito, o motivo. */
+export interface ToolOutcome { text: string; handoff?: string }
+
+/** Como runTool, mas diz ao laço quando a passagem para a equipe é obrigatória (grupo grande). */
+export async function toolOutcome(port: ReservationPort, ctx: ToolContext, name: string, input: unknown): Promise<ToolOutcome> {
+  const text = await runTool(port, ctx, name, input)
+  return text === GROUP ? { text, handoff: GROUP_HANDOFF_REASON } : { text }
+}
 
 export async function runTool(port: ReservationPort, ctx: ToolContext, name: string, input: unknown): Promise<string> {
   if (!isObj(input)) return invalid('esperava um objeto')

@@ -27,6 +27,8 @@ export const ANTHROPIC_OPTIONS = { timeout: 20_000, maxRetries: 1 }
 // Voltas de IA por mensagem do cliente (cada volta é uma chamada); acima disto é falha → equipe.
 export const MAX_TURNS = 6
 
+export const TOOL_FAILURE_REASON = 'falha ao consultar as reservas'
+
 const TOOL_FAILURE = 'Erro ao executar a ferramenta. Não confirme nada ao cliente: diga que a equipe vai confirmar e responda com handoff true.'
 
 /**
@@ -40,11 +42,14 @@ export async function askBrain(
     system: string
     messages: Anthropic.MessageParam[]
     tools?: Anthropic.Tool[]
-    runTool?: (name: string, input: unknown) => Promise<string>
+    /** Texto para a IA; com handoff, a resposta final passa para a equipe com esse motivo, diga a IA o que disser. */
+    runTool?: (name: string, input: unknown) => Promise<string | { text: string; handoff?: string }>
+    log?: (event: string, data: Record<string, unknown>) => void
   },
 ): Promise<BrainReply> {
   const messages: Anthropic.MessageParam[] = [...opts.messages]
   const usage = { input: 0, output: 0, cacheRead: 0 }
+  let forced: string | null = null // primeiro motivo obrigatório de passagem visto no laço
   for (let turn = 1; turn <= MAX_TURNS; turn++) {
     const response = await client.messages.create({
       model: opts.model,
@@ -65,8 +70,13 @@ export async function askBrain(
       for (const block of response.content) {
         if (block.type !== 'tool_use') continue
         try {
-          results.push({ type: 'tool_result', tool_use_id: block.id, content: await opts.runTool(block.name, block.input) })
-        } catch {
+          const out = await opts.runTool(block.name, block.input)
+          const { text, handoff } = typeof out === 'string' ? { text: out, handoff: undefined } : out
+          if (handoff) forced ??= handoff
+          results.push({ type: 'tool_result', tool_use_id: block.id, content: text })
+        } catch (e) {
+          opts.log?.('falha_ferramenta', { tool: block.name, error: String(e) })
+          forced ??= TOOL_FAILURE_REASON
           results.push({ type: 'tool_result', tool_use_id: block.id, content: TOOL_FAILURE, is_error: true })
         }
       }
@@ -74,7 +84,8 @@ export async function askBrain(
       continue
     }
     if (response.stop_reason !== 'end_turn') throw new Error(`IA parou com ${response.stop_reason}`)
-    return finalReply(response, usage)
+    const reply = finalReply(response, usage)
+    return forced ? { ...reply, handoff: true, reason: forced } : reply
   }
   throw new Error(`IA passou de ${MAX_TURNS} voltas de ferramentas`)
 }

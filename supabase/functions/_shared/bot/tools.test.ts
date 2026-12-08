@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  formatLocal, localToInstant, normalizePhone, RESERVATION_TOOLS, ReservationError, runTool, type ReservationPort,
+  formatLocal, localToInstant, normalizePhone, RESERVATION_TOOLS, ReservationError, runTool, toolOutcome, type ReservationPort,
 } from './tools.ts'
 import type { Reservation } from './types.ts'
 
@@ -123,6 +123,18 @@ describe('runTool', () => {
     expect(f.names()).toEqual(['check'])
     expect(out).toContain('handoff')
     expect(out).toContain('reserva para grupo grande')
+  })
+
+  it('toolOutcome marca a passagem só no grupo grande', async () => {
+    const big = fakePort({ check: async () => ({ ok: false, reason: 'grupo_grande' }) })
+    expect(await toolOutcome(big.port, ctx, 'criar_reserva', { ...criar, pessoas: 9 }))
+      .toEqual({ text: expect.stringContaining('equipe'), handoff: 'reserva para grupo grande' })
+    expect(await toolOutcome(big.port, ctx, 'consultar_disponibilidade', { data_hora: '2026-12-11T20:00', pessoas: 9 }))
+      .toMatchObject({ handoff: 'reserva para grupo grande' })
+    const raced = fakePort({ book: async () => { throw new ReservationError('grupo_grande') } })
+    expect(await toolOutcome(raced.port, ctx, 'criar_reserva', criar)).toMatchObject({ handoff: 'reserva para grupo grande' })
+    const fine = fakePort()
+    expect((await toolOutcome(fine.port, ctx, 'criar_reserva', criar)).handoff).toBeUndefined()
   })
 
   it('criar_reserva: outras razões viram explicação curta', async () => {

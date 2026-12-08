@@ -7,7 +7,7 @@ import { handleWebhook, type Deps } from './handler.ts'
 import { validateKnowledge } from './knowledge.ts'
 import { FIXED } from './rules.ts'
 import { FakeStore } from './store.ts'
-import { RESERVATION_TOOLS, runTool, type ReservationPort } from './tools.ts'
+import { RESERVATION_TOOLS, toolOutcome, type ReservationPort } from './tools.ts'
 import type { Restaurant } from './types.ts'
 
 const r: Restaurant = {
@@ -265,16 +265,41 @@ describe('reservas pelo WhatsApp', () => {
     check: async () => ({ ok: true }), book: async () => 'res-1', mine: async () => [], change: async () => {},
     cancel: async () => {}, alternatives: async () => [], ...over,
   })
-  function withModel(client: Anthropic, p: ReservationPort, ctxs: unknown[] = []): Deps {
+  function withModel(client: Anthropic, p: ReservationPort, ctxs: unknown[] = [], logs: string[] = []): Deps {
     const d = deps()
+    d.log = (event) => { logs.push(event) }
     d.brain = (system, messages, ctx) => {
       ctxs.push(ctx)
       return askBrain(client, {
-        model: 'claude-haiku-5-5', system, messages, tools: RESERVATION_TOOLS, runTool: (name, input) => runTool(p, ctx, name, input),
+        model: 'claude-haiku-5-5', system, messages, tools: RESERVATION_TOOLS,
+        runTool: (name, input) => toolOutcome(p, ctx, name, input), log: d.log,
       })
     }
     return d
   }
+  const ignoring = (tool: Record<string, unknown>) => model([
+    { stop: 'tool_use', content: [{ type: 'tool_use', id: 'tu_1', ...tool }] },
+    { stop: 'end_turn', content: [{ type: 'text', text: '{"reply":"Tudo certo!","handoff":false,"reason":"","lang":"pt"}' }] },
+  ])
+
+  it('grupo de 9 passa para a equipe mesmo se a IA ignorar a instrução', async () => {
+    const { client } = ignoring({ name: 'criar_reserva', input: { data_hora: '2026-11-21T20:00', pessoas: 9, nome: 'Ana', observacao: '' } })
+    const p = port({ check: async () => ({ ok: false, reason: 'grupo_grande' }) })
+    const res = await handleWebhook(withModel(client, p), body({ text: 'mesa pra 9' }))
+    expect(res.outcome).toBe('handoff')
+    expect(store.handoffs.map((h) => h.reason)).toEqual(['reserva para grupo grande'])
+    expect(sent).toEqual(expect.arrayContaining([{ to: CLIENT, text: 'Tudo certo!' }]))
+  })
+
+  it('erro do banco numa ferramenta passa para a equipe e vai para o log do handler', async () => {
+    const { client } = ignoring({ name: 'minhas_reservas', input: {} })
+    const p = port({ mine: async () => { throw new Error('banco fora') } })
+    const logs: string[] = []
+    const res = await handleWebhook(withModel(client, p, [], logs), body({ text: 'minhas reservas?' }))
+    expect(res.outcome).toBe('handoff')
+    expect(store.handoffs.map((h) => h.reason)).toEqual(['falha ao consultar as reservas'])
+    expect(logs).toContain('falha_ferramenta')
+  })
 
   it('grupo de 9 → passa para a equipe com o motivo "reserva para grupo grande"', async () => {
     const checks: number[] = []

@@ -148,6 +148,40 @@ describe('askBrain com ferramentas', () => {
     expect(calls[1].messages[2].content[0]).toMatchObject({ type: 'tool_result', tool_use_id: 'a', is_error: true })
   })
 
+  it('grupo grande força a passagem mesmo se a IA ignorar a instrução', async () => {
+    const { client } = scripted([
+      { stop: 'tool_use', content: [toolUse('a', 'criar_reserva', {})] },
+      { stop: 'end_turn', content: [{ type: 'text', text: FINAL }] },
+    ])
+    const out = await askBrain(client, {
+      ...opts, tools: TOOLS, runTool: async () => ({ text: 'Grupo acima do limite.', handoff: 'reserva para grupo grande' }),
+    })
+    expect(out).toMatchObject({ reply: 'Reserva feita para sexta às 20h!', handoff: true, reason: 'reserva para grupo grande' })
+  })
+
+  it('erro inesperado da ferramenta força a passagem e vai para o log', async () => {
+    const { client } = scripted([
+      { stop: 'tool_use', content: [toolUse('a', 'criar_reserva', {})] },
+      { stop: 'end_turn', content: [{ type: 'text', text: FINAL }] },
+    ])
+    const logs: { event: string; data: Record<string, unknown> }[] = []
+    const out = await askBrain(client, {
+      ...opts, tools: TOOLS, runTool: async () => { throw new Error('banco fora') },
+      log: (event, data) => logs.push({ event, data }),
+    })
+    expect(out).toMatchObject({ handoff: true, reason: 'falha ao consultar as reservas' })
+    expect(logs).toEqual([{ event: 'falha_ferramenta', data: { tool: 'criar_reserva', error: 'Error: banco fora' } }])
+  })
+
+  it('sem nada forçado, mantém a decisão da IA', async () => {
+    const { client } = scripted([
+      { stop: 'tool_use', content: [toolUse('a', 'criar_reserva', {})] },
+      { stop: 'end_turn', content: [{ type: 'text', text: FINAL }] },
+    ])
+    const out = await askBrain(client, { ...opts, tools: TOOLS, runTool: async () => ({ text: 'ok' }) })
+    expect(out).toMatchObject({ handoff: false, reason: '' })
+  })
+
   it('rejeita quando o laço passa de 6 voltas', async () => {
     const { client, calls } = scripted([{ stop: 'tool_use', content: [toolUse('x', 'minhas_reservas', {})] }])
     await expect(askBrain(client, { ...opts, tools: TOOLS, runTool: async () => 'nada' })).rejects.toThrow(/6/)
