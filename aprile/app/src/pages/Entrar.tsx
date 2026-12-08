@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import logo from '../../../logo.png'
 import { chamarLoginPin, getSupabase, mensagemPin } from '../lib/supabase'
 
 type Aba = 'email' | 'pin'
@@ -14,6 +15,15 @@ export default function Entrar({ onEntrou }: { onEntrou?: () => void }) {
   const [pessoas, setPessoas] = useState<Pessoa[] | null>(null)
   const [pessoa, setPessoa] = useState('')
   const [pin, setPin] = useState('')
+  const caixa = useRef<HTMLDivElement>(null)
+  const primeira = useRef(true)
+  useEffect(() => {
+    if (primeira.current) {
+      primeira.current = false
+      return
+    }
+    caixa.current?.querySelector('input')?.focus()
+  }, [aba])
 
   function trocar(a: Aba) {
     setAba(a)
@@ -26,10 +36,15 @@ export default function Entrar({ onEntrou }: { onEntrou?: () => void }) {
     if (!sb) return
     setBusy(true)
     setErro('')
-    const { error } = await sb.auth.signInWithPassword({ email: email.trim(), password: senha })
+    try {
+      const { error } = await sb.auth.signInWithPassword({ email: email.trim(), password: senha })
+      if (!error) onEntrou?.()
+      else if (error.code === 'invalid_credentials' || error.status === 400) setErro('E-mail ou senha incorretos.')
+      else setErro('Não foi possível entrar agora. Verifique a conexão e tente de novo.')
+    } catch {
+      setErro('Não foi possível entrar agora. Verifique a conexão e tente de novo.')
+    }
     setBusy(false)
-    if (error) setErro('E-mail ou senha incorretos.')
-    else onEntrou?.()
   }
 
   async function buscarNomes(e: FormEvent) {
@@ -75,23 +90,24 @@ export default function Entrar({ onEntrou }: { onEntrou?: () => void }) {
   async function esqueci() {
     const sb = getSupabase()
     if (!sb || !email.trim()) return setErro('Digite seu e-mail para receber o link de nova senha.')
+    // O endereço do app, sem #, precisa estar na lista de redirecionamentos permitidos do Supabase.
     const { error } = await sb.auth.resetPasswordForEmail(email.trim(), { redirectTo: location.href.split('#')[0] })
     setErro(error ? 'Não foi possível enviar o link agora.' : 'Enviamos um link de nova senha para o seu e-mail.')
   }
 
   return (
     <div className="login">
-      <div className="card">
+      <div className="card" ref={caixa}>
         <div className="brand">
-          <img src="../logo.png" alt="" width="40" />
+          <img src={logo} alt="" width="40" />
           <div>
             <b>Hub Aprile</b>
             <small>Entrar</small>
           </div>
         </div>
-        <div className="tabs" role="tablist">
-          <button type="button" role="tab" aria-selected={aba === 'email'} onClick={() => trocar('email')}>E-mail</button>
-          <button type="button" role="tab" aria-selected={aba === 'pin'} onClick={() => trocar('pin')}>Código e PIN</button>
+        <div className="tabs">
+          <button type="button" aria-pressed={aba === 'email'} onClick={() => trocar('email')}>E-mail</button>
+          <button type="button" aria-pressed={aba === 'pin'} onClick={() => trocar('pin')}>Código e PIN</button>
         </div>
         {aba === 'email' ? (
           <form onSubmit={entrarEmail}>
@@ -102,7 +118,7 @@ export default function Entrar({ onEntrou }: { onEntrou?: () => void }) {
           </form>
         ) : !pessoas ? (
           <form onSubmit={buscarNomes}>
-            <label>Código do restaurante<input autoCapitalize="characters" required value={codigo} onChange={(e) => setCodigo(e.target.value)} /></label>
+            <label>Código do restaurante<input autoComplete="off" autoCapitalize="characters" spellCheck={false} required value={codigo} onChange={(e) => setCodigo(e.target.value)} /></label>
             <button className="btn" disabled={busy}>Continuar</button>
           </form>
         ) : (

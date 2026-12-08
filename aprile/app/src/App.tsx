@@ -5,6 +5,8 @@ import { SessionProvider } from './lib/session'
 import { useSession } from './lib/session-context'
 import { supabaseConfig } from './lib/supabase'
 import Entrar from './pages/Entrar'
+import NovaSenha from './pages/NovaSenha'
+import logo from '../../logo.png'
 import Equipe from './pages/Equipe'
 import Inicio from './pages/Inicio'
 
@@ -59,7 +61,7 @@ function Casca({ rota }: { rota: string }) {
     <div className="app">
       <aside className="side">
         <div className="brand">
-          <img src="../logo.png" alt="" width="38" />
+          <img src={logo} alt="" width="38" />
           <div><b>Hub Aprile</b><small>{role ? ROLE_LABEL[role] : ''}</small></div>
         </div>
         {members.length > 1 && (
@@ -92,7 +94,7 @@ function Casca({ rota }: { rota: string }) {
 
 function Rotas() {
   const hash = useHash()
-  const { loading, user, members, logout } = useSession()
+  const { loading, error, reload, user, members, logout } = useSession()
   const rota = hash.split('/')[0]
 
   useEffect(() => {
@@ -103,6 +105,14 @@ function Rotas() {
 
   if (loading) return <Aviso titulo="Carregando">Um instante...</Aviso>
   if (!user) return <Entrar onEntrou={() => ir('inicio')} />
+  if (rota === 'nova-senha') return <NovaSenha />
+  if (error)
+    return (
+      <Aviso titulo="Não foi possível carregar">
+        <p>Houve uma falha ao buscar seus restaurantes. Verifique a conexão.</p>
+        <button type="button" className="btn" onClick={reload}>Tentar de novo</button>
+      </Aviso>
+    )
   if (!members.length)
     return (
       <Aviso titulo="Sem acesso">

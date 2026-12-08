@@ -1,0 +1,104 @@
+// @vitest-environment jsdom
+import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+type Cb = (evento: string, session: unknown) => void
+const h = vi.hoisted(() => ({ cb: null as null | ((e: string, s: unknown) => void), members: null as null | (() => Promise<unknown>), calls: 0 }))
+
+function builder(resultado: () => Promise<unknown>) {
+  const b: Record<string, unknown> = {}
+  for (const m of ['select', 'eq', 'in']) b[m] = () => b
+  b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => resultado().then(res, rej)
+  return b
+}
+
+const sbFalso = {
+  auth: {
+    onAuthStateChange: (cb: Cb) => {
+      h.cb = cb
+      return { data: { subscription: { unsubscribe() {} } } }
+    },
+    signOut: vi.fn(async () => {}),
+  },
+  from: (tabela: string) =>
+    builder(() => {
+      if (tabela === 'members_public') {
+        h.calls++
+        return h.members!()
+      }
+      return Promise.resolve({ data: [{ id: 'r1', name: 'Aprile Centro' }], error: null })
+    }),
+}
+vi.mock('./lib/supabase', () => ({ getSupabase: () => sbFalso, supabaseConfig: () => ({ url: 'u', anonKey: 'k' }) }))
+
+import App from './App'
+
+const USER = { id: 'u1' }
+const linha = { data: [{ restaurant_id: 'r1', role: 'gerente', active: true }], error: null }
+const entrar = () => act(() => h.cb!('SIGNED_IN', { user: USER }))
+
+beforeEach(() => {
+  h.calls = 0
+  location.hash = '#/inicio'
+})
+afterEach(() => cleanup())
+
+describe('App', () => {
+  it('não mostra "Sem acesso" enquanto os vínculos carregam', async () => {
+    let liberar: (v: unknown) => void = () => {}
+    h.members = () => new Promise((r) => (liberar = r))
+    render(<App />)
+    await act(() => h.cb!('INITIAL_SESSION', null))
+    await entrar()
+    expect(screen.queryByText('Sem acesso')).toBeNull()
+    expect(screen.getByText('Carregando')).toBeTruthy()
+    await act(async () => liberar(linha))
+    await waitFor(() => expect(screen.getByText(/Aprile Centro/)).toBeTruthy())
+  })
+
+  it('erro na busca mostra "Tentar de novo" e recupera', async () => {
+    h.members = vi.fn().mockResolvedValueOnce({ data: null, error: { message: 'x' } }).mockResolvedValue(linha)
+    render(<App />)
+    await entrar()
+    const botao = await screen.findByRole('button', { name: 'Tentar de novo' })
+    expect(screen.queryByText('Sem acesso')).toBeNull()
+    fireEvent.click(botao)
+    await waitFor(() => expect(screen.getByText(/Aprile Centro/)).toBeTruthy())
+  })
+
+  it('promessa rejeitada também encerra o carregamento', async () => {
+    h.members = vi.fn().mockRejectedValueOnce(new Error('rede')).mockResolvedValue(linha)
+    render(<App />)
+    await entrar()
+    expect(await screen.findByRole('button', { name: 'Tentar de novo' })).toBeTruthy()
+  })
+
+  it('refaz a busca no foco e perde a UI se o vínculo foi desativado', async () => {
+    h.members = vi.fn().mockResolvedValueOnce(linha).mockResolvedValue({ data: [], error: null })
+    render(<App />)
+    await entrar()
+    await screen.findByText(/Aprile Centro/)
+    await act(async () => {
+      window.dispatchEvent(new Event('focus'))
+    })
+    await waitFor(() => expect(screen.getByText('Sem acesso')).toBeTruthy())
+    expect(h.calls).toBe(2)
+  })
+
+  it('refaz a busca em TOKEN_REFRESHED', async () => {
+    h.members = vi.fn().mockResolvedValue(linha)
+    render(<App />)
+    await entrar()
+    await screen.findByText(/Aprile Centro/)
+    await act(async () => h.cb!('TOKEN_REFRESHED', { user: USER }))
+    await waitFor(() => expect(h.calls).toBe(2))
+  })
+
+  it('PASSWORD_RECOVERY leva à tela de nova senha', async () => {
+    h.members = vi.fn().mockResolvedValue(linha)
+    render(<App />)
+    await act(() => h.cb!('PASSWORD_RECOVERY', { user: USER }))
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Salvar senha' })).toBeTruthy())
+    expect(location.hash).toBe('#/nova-senha')
+  })
+})

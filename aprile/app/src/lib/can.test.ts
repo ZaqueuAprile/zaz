@@ -1,25 +1,22 @@
 import { describe, expect, it } from 'vitest'
-import { can } from './can'
+import { can, type Action, type Role } from './can'
 
-describe('can', () => {
-  it('cozinha não vê nada', () => {
-    expect(can('cozinha', 'ver_reservas')).toBe(false)
-    expect(can('cozinha', 'ver_bot')).toBe(false)
-  })
-  it('atendente vê bot e reservas mas não força nem gere', () => {
-    expect(can('atendente', 'ver_bot')).toBe(true)
-    expect(can('atendente', 'ver_reservas')).toBe(true)
-    expect(can('atendente', 'forcar_reserva')).toBe(false)
-    expect(can('atendente', 'reconectar_bot')).toBe(false)
-    expect(can('atendente', 'ver_equipe')).toBe(false)
-  })
-  it('gerente, dona e suporte têm tudo', () => {
-    expect(can('gerente', 'reconectar_bot')).toBe(true)
-    for (const r of ['dona', 'gerente', 'suporte'] as const) {
-      for (const a of ['forcar_reserva', 'configurar_reservas', 'ver_equipe', 'gerir'] as const) expect(can(r, a)).toBe(true)
-    }
+const ACOES: Action[] = ['ver_bot', 'reconectar_bot', 'ver_reservas', 'forcar_reserva', 'configurar_reservas', 'ver_equipe', 'gerir']
+const TUDO = ACOES
+const ESPERADO: Record<Role, Action[]> = {
+  dona: TUDO,
+  suporte: TUDO,
+  gerente: TUDO,
+  atendente: ['ver_bot', 'ver_reservas'],
+  cozinha: [],
+}
+
+describe('can (matriz função x ação)', () => {
+  const casos = (Object.keys(ESPERADO) as Role[]).flatMap((r) => ACOES.map((a) => [r, a, ESPERADO[r].includes(a)] as const))
+  it.each(casos)('%s / %s -> %s', (role, acao, esperado) => {
+    expect(can(role, acao)).toBe(esperado)
   })
   it('sem função nada', () => {
-    expect(can(null, 'ver_bot')).toBe(false)
+    for (const a of ACOES) expect(can(null, a)).toBe(false)
   })
 })

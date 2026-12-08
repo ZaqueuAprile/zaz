@@ -13,6 +13,9 @@ export interface SessionValue {
   user: User | null
   members: Membership[]
   current: { restaurantId: string; role: Role } | null
+  /** Falha ao carregar os vínculos (diferente de não ter nenhum). */
+  error: boolean
+  reload(): void
   setCurrent(restaurantId: string): void
   logout(): Promise<void>
 }
