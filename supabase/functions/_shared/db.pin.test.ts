@@ -42,3 +42,27 @@ describe('record_pin_failure', () => {
     }
   })
 })
+
+describe('auth_user_id_by_email', () => {
+  it('acha o usuário pelo e-mail sem diferenciar maiúsculas; senão null; só o servidor executa', async () => {
+    const t = await createTestDb()
+    const id = '00000000-0000-0000-0000-0000000000e1'
+    await t.db.query(`insert into auth.users (id, email) values ($1, 'Ana@X.com')`, [id])
+    const find = (e: string) =>
+      t.db.query<{ id: string | null }>('select public.auth_user_id_by_email($1) as id', [e]).then((r) => r.rows[0].id)
+    expect(await find('ana@x.com')).toBe(id)
+    expect(await find('outra@x.com')).toBeNull()
+    for (const who of [id, null]) {
+      await t.as(who)
+      await expect(find('ana@x.com')).rejects.toThrow(/permission denied/)
+    }
+  })
+})
+
+it('service_role tem execute explícito nas duas funções', async () => {
+  const t = await createTestDb()
+  const { rows } = await t.db.query<{ a: boolean; b: boolean }>(`select
+    has_function_privilege('service_role', 'public.record_pin_failure(uuid, uuid)', 'execute') as a,
+    has_function_privilege('service_role', 'public.auth_user_id_by_email(text)', 'execute') as b`)
+  expect(rows[0]).toEqual({ a: true, b: true })
+})

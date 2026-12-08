@@ -14,6 +14,7 @@ function setup(callerRole: Role | null = 'dona') {
   let seq = 0
   const calls: string[] = []
   const fail = { invite: null as Error | null, create: null as Error | null }
+  const authUsers: Record<string, string> = {}
   const add = (r: Partial<Row> & { role: Role }) => {
     const row: Row = { id: `00000000-0000-4000-8000-${String(++seq).padStart(12, '0')}`, restaurantId: R1, userId: null, active: true, ...r }
     members.push(row)
@@ -28,6 +29,8 @@ function setup(callerRole: Role | null = 'dona') {
       return m ? { id: m.id, restaurantId: m.restaurantId, userId: m.userId, role: m.role } : null
     },
     insertMember: async (n) => add({ ...n }).id,
+    userIdByEmail: async (email) => { calls.push(`lookup ${email}`); return authUsers[email] ?? null },
+    isMember: async (rid, uid) => members.some((m) => m.restaurantId === rid && m.userId === uid),
     updateMember: async (id, p: MemberPatch) => {
       calls.push(`update ${Object.keys(p).sort().join(',')}`)
       Object.assign(members.find((x) => x.id === id)!, p)
@@ -48,7 +51,7 @@ function setup(callerRole: Role | null = 'dona') {
     },
   }
   const run = (body: unknown, auth: string | null = 'Bearer good') => staffAdmin(ops, auth, body)
-  return { members, calls, fail, add, ops, run }
+  return { members, calls, fail, add, ops, run, authUsers }
 }
 
 const create = (o: Record<string, unknown> = {}) => ({
@@ -86,7 +89,24 @@ describe('staffAdmin: create', () => {
     expect(res.status).toBe(201)
     const m = members.find((x) => x.id === (res.body as { id: string }).id)!
     expect(m).toMatchObject({ role: 'gerente', email: 'g@x.com', pinHash: null, userId: 'u-invited' })
-    expect(calls).toEqual(['invite g@x.com', 'update userId'])
+    expect(calls).toEqual(['lookup g@x.com', 'invite g@x.com', 'update userId'])
+  })
+
+  it('e-mail que já existe no Auth: liga o usuário existente, sem convite', async () => {
+    const s = setup('dona')
+    s.authUsers['g@x.com'] = 'u-existing'
+    const res = await s.run(create({ role: 'suporte', pin: undefined, email: 'G@x.com' }))
+    expect(res.status).toBe(201)
+    expect(s.members.find((x) => x.id === (res.body as { id: string }).id)).toMatchObject({ role: 'suporte', userId: 'u-existing' })
+    expect(s.calls).toEqual(['lookup g@x.com'])
+  })
+
+  it('usuário existente que já é membro do restaurante -> 409 already_member', async () => {
+    const s = setup('dona')
+    s.authUsers['g@x.com'] = 'u-existing'
+    s.add({ role: 'gerente', userId: 'u-existing', active: false })
+    expect(await s.run(create({ role: 'gerente', pin: undefined, email: 'g@x.com' }))).toEqual({ status: 409, body: { error: 'already_member' } })
+    expect(s.members).toHaveLength(2)
   })
 
   it('403 quando não pode gerir a função alvo ou não é membro ativo do restaurante', async () => {
@@ -146,6 +166,13 @@ describe('staffAdmin: update', () => {
     const s = setup('dona')
     expect(await s.run({ action: 'update', memberId: s.members[0].id, role: 'suporte' })).toEqual({ status: 403, body: { error: 'own_role' } })
     expect((await s.run({ action: 'update', memberId: s.members[0].id, role: 'dona', name: 'Eu' })).status).toBe(200)
+  })
+
+  it('ninguém desativa a si mesmo', async () => {
+    const s = setup('dona')
+    expect(await s.run({ action: 'update', memberId: s.members[0].id, active: false })).toEqual({ status: 403, body: { error: 'self_change' } })
+    expect(s.members[0].active).toBe(true)
+    expect((await s.run({ action: 'update', memberId: s.members[0].id, active: true, name: 'Eu' })).status).toBe(200)
   })
 
   it('membro de outro restaurante -> 403; inexistente -> 404', async () => {

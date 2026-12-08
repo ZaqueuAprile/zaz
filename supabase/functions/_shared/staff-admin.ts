@@ -12,6 +12,7 @@ export interface AdminMember {
 
 export interface NewMember {
   restaurantId: string
+  userId: string | null
   name: string
   phone: string | null
   role: Role
@@ -34,7 +35,12 @@ export interface StaffAdminOps {
   /** Função do usuário como membro ativo do restaurante, ou null. */
   activeRole(restaurantId: string, userId: string): Promise<Role | null>
   memberById(id: string): Promise<AdminMember | null>
+  /** Insere o membro; se o usuário já é membro do restaurante, lança HttpError(409, 'already_member'). */
   insertMember(m: NewMember): Promise<string>
+  /** Id do usuário Auth com este e-mail, ou null. */
+  userIdByEmail(email: string): Promise<string | null>
+  /** O usuário tem linha (ativa ou não) em members neste restaurante? */
+  isMember(restaurantId: string, userId: string): Promise<boolean>
   updateMember(id: string, patch: MemberPatch): Promise<void>
   deleteMember(id: string): Promise<void>
   /** Convida por e-mail (auth.admin.inviteUserByEmail) e devolve o id do usuário. */
@@ -92,11 +98,21 @@ async function create(ops: StaffAdminOps, caller: string, b: Body): Promise<Http
     if (b.pin !== undefined && b.pin !== null) return fail(400, 'pin_not_allowed')
   }
 
-  const id = await ops.insertMember({
-    restaurantId, role, email, pinHash,
-    name: (b.name as string).trim(),
-    phone: (b.phone as string | null | undefined) ?? null,
-  })
+  const name = (b.name as string).trim()
+  const phone = (b.phone as string | null | undefined) ?? null
+
+  // Pessoa que já tem conta (ex.: de outro restaurante): liga o usuário existente, sem convite.
+  if (!isPinRole(role)) {
+    const existing = await ops.userIdByEmail(email!)
+    if (existing) {
+      if (await ops.isMember(restaurantId, existing)) return fail(409, 'already_member')
+      const id = await ops.insertMember({ restaurantId, userId: existing, role, email, pinHash, name, phone })
+      return { status: 201, body: { id } }
+    }
+  }
+
+  const id = await ops.insertMember({ restaurantId, userId: null, role, email, pinHash, name, phone })
+  // Se o Auth der certo e só o update de user_id falhar, o usuário Auth fica órfão (aceito por ora).
   try {
     const userId = isPinRole(role) ? await ops.createPinUser(staffEmail(id)) : await ops.inviteUser(email!)
     await ops.updateMember(id, { userId })
@@ -121,6 +137,7 @@ async function update(ops: StaffAdminOps, caller: string, b: Body): Promise<Http
   const callerRole = await ops.activeRole(target.restaurantId, caller)
   if (!callerRole || !canManage(callerRole, target.role)) return forbidden
 
+  if (target.userId === caller && b.active === false) return fail(403, 'self_change')
   const newRole = (b.role as Role | undefined) ?? target.role
   if (newRole !== target.role) {
     if (target.userId === caller) return fail(403, 'own_role')

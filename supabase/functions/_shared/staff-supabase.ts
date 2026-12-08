@@ -115,10 +115,23 @@ export function createStaffAdminOps(db: SupabaseClient): StaffAdminOps {
     },
     async insertMember(m) {
       const { data, error } = await db.from('members').insert({
-        restaurant_id: m.restaurantId, name: m.name, phone: m.phone, role: m.role, email: m.email, pin_hash: m.pinHash,
+        restaurant_id: m.restaurantId, user_id: m.userId, name: m.name, phone: m.phone, role: m.role, email: m.email,
+        pin_hash: m.pinHash,
       }).select('id').single()
+      if (error && (error as { code?: string }).code === '23505') throw new HttpError(409, 'already_member')
       check('members', error)
       return (data as { id: string }).id
+    },
+    async userIdByEmail(email) {
+      const { data, error } = await db.rpc('auth_user_id_by_email', { p_email: email })
+      check('auth_user_id_by_email', error)
+      return (data as string | null) ?? null
+    },
+    async isMember(restaurantId, userId) {
+      const { count, error } = await db.from('members').select('id', { count: 'exact', head: true })
+        .eq('restaurant_id', restaurantId).eq('user_id', userId)
+      check('members', error)
+      return (count ?? 0) > 0
     },
     async updateMember(id, patch: MemberPatch) {
       const row: Record<string, unknown> = {}

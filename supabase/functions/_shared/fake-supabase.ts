@@ -11,6 +11,8 @@ export class FakeSupabase {
   log: LogEntry[] = []
   rpcCalls: Array<{ fn: string; args: Row }> = []
   rpcHandlers: Record<string, (args: Row) => FakeResult> = {}
+  /** Faz a próxima operação nesta tabela devolver este erro (sem mexer nos dados). */
+  failNext: { table: string; error: Err } | null = null
   authCalls: Array<{ fn: string; args: unknown[] }> = []
   authResults: Record<string, FakeResult> = {}
   private seq = 0
@@ -96,6 +98,11 @@ class FakeQuery implements PromiseLike<FakeResult> {
   private run(): FakeResult {
     const rows = (this.db.tables[this.table] ??= [])
     this.db.log.push({ table: this.table, op: this.op, payload: this.payload, filters: this.filterDesc })
+    if (this.db.failNext?.table === this.table) {
+      const { error } = this.db.failNext
+      this.db.failNext = null
+      return { data: null, error }
+    }
     let out: Row[]
     if (this.op === 'insert') {
       const row = { id: this.db.nextId(), ...this.payload }

@@ -138,9 +138,9 @@ describe('createStaffAdminOps', () => {
     expect(await ops.memberById(M1)).toEqual({ id: M1, restaurantId: R1, userId: 'u1', role: 'atendente' })
     expect(await ops.memberById('nope')).toBeNull()
 
-    const id = await ops.insertMember({ restaurantId: R2, name: 'Eva', phone: '5573', role: 'cozinha', email: null, pinHash: 'h' })
+    const id = await ops.insertMember({ restaurantId: R2, userId: null, name: 'Eva', phone: '5573', role: 'cozinha', email: null, pinHash: 'h' })
     expect(f.tables.members.at(-1)).toEqual({
-      id, restaurant_id: R2, name: 'Eva', phone: '5573', role: 'cozinha', email: null, pin_hash: 'h',
+      id, restaurant_id: R2, user_id: null, name: 'Eva', phone: '5573', role: 'cozinha', email: null, pin_hash: 'h',
     })
 
     await ops.updateMember(id, { userId: 'u7', role: 'atendente', active: false, pinHash: 'h2', name: 'Eva S', phone: null })
@@ -152,6 +152,31 @@ describe('createStaffAdminOps', () => {
 
     await ops.deleteMember(id)
     expect(f.tables.members.find((m) => m.id === id)).toBeUndefined()
+  })
+
+  it('userIdByEmail chama auth_user_id_by_email e devolve o id ou null', async () => {
+    const f = fake()
+    f.rpcHandlers.auth_user_id_by_email = (a) => ({ data: a.p_email === 'g@x.com' ? 'u-existing' : null, error: null })
+    const ops = createStaffAdminOps(client(f))
+    expect(await ops.userIdByEmail('g@x.com')).toBe('u-existing')
+    expect(await ops.userIdByEmail('outro@x.com')).toBeNull()
+    expect(f.rpcCalls[0]).toEqual({ fn: 'auth_user_id_by_email', args: { p_email: 'g@x.com' } })
+  })
+
+  it('isMember vê qualquer linha (ativa ou não) do usuário no restaurante', async () => {
+    const f = fake()
+    const ops = createStaffAdminOps(client(f))
+    f.tables.members[1].active = false
+    expect(await ops.isMember(R1, 'u2')).toBe(true)
+    expect(await ops.isMember(R2, 'u2')).toBe(false)
+  })
+
+  it('insertMember: violação de unique (restaurante, usuário) vira 409 already_member', async () => {
+    const f = fake()
+    f.failNext = { table: 'members', error: { message: 'duplicate key', code: '23505' } }
+    await expect(createStaffAdminOps(client(f)).insertMember({
+      restaurantId: R1, userId: 'u2', name: 'Bia', phone: null, role: 'gerente', email: 'b@x.com', pinHash: null,
+    })).rejects.toEqual(new HttpError(409, 'already_member'))
   })
 
   it('inviteUser convida por e-mail; e-mail já cadastrado vira 409 email_exists', async () => {

@@ -16,3 +16,15 @@ end
 $$;
 
 revoke execute on function public.record_pin_failure(uuid, uuid) from public, anon, authenticated;
+grant execute on function public.record_pin_failure(uuid, uuid) to service_role;
+
+-- Id do usuário Auth com este e-mail (sem diferenciar maiúsculas), ou null.
+-- Uma pessoa pode ser membro de vários restaurantes: o staff-admin liga o usuário existente em vez de convidar de novo.
+-- Só a service role (Edge Function) chama.
+create function public.auth_user_id_by_email(p_email text) returns uuid
+language sql stable security definer set search_path = '' as $$
+  select u.id from auth.users u where lower(u.email) = lower(p_email) limit 1
+$$;
+
+revoke execute on function public.auth_user_id_by_email(text) from public, anon, authenticated;
+grant execute on function public.auth_user_id_by_email(text) to service_role;
