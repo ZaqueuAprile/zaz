@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import logo from '../../../logo.png'
 import { getSupabase } from '../lib/supabase'
 
-export default function NovaSenha() {
+export default function NovaSenha({ onSalva }: { onSalva?: () => void }) {
   const [senha, setSenha] = useState('')
   const [conf, setConf] = useState('')
   const [erro, setErro] = useState('')
@@ -19,7 +19,10 @@ export default function NovaSenha() {
     try {
       const { error } = await sb.auth.updateUser({ password: senha })
       if (error) setErro('Não foi possível salvar a senha. Peça um novo link e tente de novo.')
-      else location.hash = '#/inicio'
+      else {
+        onSalva?.()
+        location.hash = '#/inicio'
+      }
     } catch {
       setErro('Não foi possível salvar a senha agora. Tente de novo.')
     }

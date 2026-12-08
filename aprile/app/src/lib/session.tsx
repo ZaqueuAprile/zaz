@@ -31,6 +31,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
   const [user, setUser] = useState<User | null>(null)
   const [members, setMembers] = useState<SessionValue['members']>([])
   const [estado, setEstado] = useState<Estado>('carregando')
+  const [precisaNovaSenha, setPrecisaNovaSenha] = useState(false)
   const [chosen, setChosen] = useState<string | null>(lerEscolha)
   const uid = user?.id
   const uidRef = useRef(uid)
@@ -82,6 +83,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
         return
       }
       if (evento === 'PASSWORD_RECOVERY' || ((evento === 'SIGNED_IN' || evento === 'INITIAL_SESSION') && consumirTipoAuth())) {
+        setPrecisaNovaSenha(true)
         location.hash = '#/nova-senha'
       }
       if (evento === 'TOKEN_REFRESHED') setTimeout(() => void carregarRef.current('silencioso'), 0)
@@ -120,13 +122,15 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       loading: !authReady || (user !== null && estado === 'carregando'),
       error: user !== null && estado === 'erro',
       reload,
+      precisaNovaSenha,
+      senhaDefinida: () => setPrecisaNovaSenha(false),
       user,
       members,
       current: m ? { restaurantId: m.restaurantId, role: m.role } : null,
       setCurrent,
       logout,
     }
-  }, [authReady, estado, user, members, chosen, setCurrent, logout, reload])
+  }, [authReady, estado, precisaNovaSenha, user, members, chosen, setCurrent, logout, reload])
 
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

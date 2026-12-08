@@ -94,7 +94,7 @@ function Casca({ rota }: { rota: string }) {
 
 function Rotas() {
   const hash = useHash()
-  const { loading, error, reload, user, members, logout } = useSession()
+  const { loading, error, reload, precisaNovaSenha, senhaDefinida, user, members, logout } = useSession()
   const rota = hash.split('/')[0]
 
   useEffect(() => {
@@ -103,9 +103,10 @@ function Rotas() {
     else if (user && rota === 'entrar') ir('inicio')
   }, [loading, user, rota])
 
+  if (user && precisaNovaSenha) return <NovaSenha onSalva={senhaDefinida} />
   if (loading) return <Aviso titulo="Carregando">Um instante...</Aviso>
   if (!user) return <Entrar onEntrou={() => ir('inicio')} />
-  if (rota === 'nova-senha') return <NovaSenha />
+  if (rota === 'nova-senha') return <NovaSenha onSalva={senhaDefinida} />
   if (error)
     return (
       <Aviso titulo="Não foi possível carregar">

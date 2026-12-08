@@ -16,6 +16,9 @@ export interface SessionValue {
   /** Falha ao carregar os vínculos (diferente de não ter nenhum). */
   error: boolean
   reload(): void
+  /** Convite ou recuperação detectados: a pessoa precisa criar a senha antes de qualquer outra tela. */
+  precisaNovaSenha: boolean
+  senhaDefinida(): void
   setCurrent(restaurantId: string): void
   logout(): Promise<void>
 }

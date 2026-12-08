@@ -19,6 +19,7 @@ const sbFalso = {
       return { data: { subscription: { unsubscribe() {} } } }
     },
     signOut: vi.fn(async () => {}),
+    updateUser: vi.fn(),
   },
   from: (tabela: string) =>
     builder(() => {
@@ -92,6 +93,25 @@ describe('App', () => {
     await screen.findByText(/Aprile Centro/)
     await act(async () => h.cb!('TOKEN_REFRESHED', { user: USER }))
     await waitFor(() => expect(h.calls).toBe(2))
+  })
+
+  it('com convite pendente, mudar o hash não tira a tela de nova senha até salvar', async () => {
+    h.members = vi.fn().mockResolvedValue(linha)
+    render(<App />)
+    await act(() => h.cb!('PASSWORD_RECOVERY', { user: USER }))
+    await screen.findByRole('button', { name: 'Salvar senha' })
+    await act(async () => {
+      location.hash = '#/inicio'
+      window.dispatchEvent(new HashChangeEvent('hashchange'))
+    })
+    await new Promise((r) => setTimeout(r, 20))
+    expect(screen.getByRole('button', { name: 'Salvar senha' })).toBeTruthy()
+    expect(screen.queryByText(/Aprile Centro/)).toBeNull()
+    sbFalso.auth.updateUser.mockResolvedValue({ error: null })
+    fireEvent.change(screen.getByLabelText('Nova senha'), { target: { value: 'senhaboa123' } })
+    fireEvent.change(screen.getByLabelText('Repita a nova senha'), { target: { value: 'senhaboa123' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar senha' }))
+    await waitFor(() => expect(screen.getByText(/Aprile Centro/)).toBeTruthy())
   })
 
   it('PASSWORD_RECOVERY leva à tela de nova senha', async () => {
