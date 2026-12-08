@@ -1,0 +1,4 @@
+{
+  "extends": "./tsconfig.json",
+  "include": ["functions/_shared/deno-shim.d.ts", "functions/*/index.ts"]
+}

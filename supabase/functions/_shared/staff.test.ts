@@ -28,9 +28,9 @@ async function setup(over: Partial<Member> = {}, restaurantFailures = 0) {
     member: async (id) => (id === m.id ? m : null),
     restaurantByCode: async (c) => (c === 'ABC' ? { id: 'r1' } : null),
     recentFailures: async () => rf,
-    recordFailure: async () => { calls.failures++; rf++; m.pinFailures++ },
+    recordFailure: async () => { calls.failures++; rf++; return ++m.pinFailures },
     resetFailures: async (id) => { calls.resets.push(id); m.pinFailures = 0 },
-    lock: async (id, until) => { calls.locks.push([id, until]); m.pinLockedUntil = until },
+    lock: async (id, until) => { calls.locks.push([id, until]); m.pinLockedUntil = until; m.pinFailures = 0 },
   }
   return { m, store, calls }
 }
@@ -52,6 +52,14 @@ describe('pinLogin', () => {
     expect(await login(store, '000000')).toEqual({ ok: false, reason: 'invalid' })
     expect(calls.locks).toEqual([['m1', new Date(NOW.getTime() + 15 * 60_000)]])
     expect(await login(store, '123456')).toEqual({ ok: false, reason: 'locked' })
+  })
+  it('decide o bloqueio pela contagem que o banco devolve (palpites em paralelo)', async () => {
+    const { store, calls } = await setup()
+    // O membro lido está desatualizado (0 falhas), mas outros palpites em paralelo já somaram 4 no banco.
+    const stale = { ...(await store.member('m1'))! }
+    const s: StaffStore = { ...store, member: async () => stale, recordFailure: async () => 5 }
+    expect(await login(s, '000000')).toEqual({ ok: false, reason: 'invalid' })
+    expect(calls.locks).toEqual([['m1', new Date(NOW.getTime() + 15 * 60_000)]])
   })
   it('após o prazo do bloqueio volta a aceitar', async () => {
     const { store } = await setup({ pinLockedUntil: new Date(NOW.getTime() - 1) })

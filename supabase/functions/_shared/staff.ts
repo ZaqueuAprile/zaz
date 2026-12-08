@@ -12,6 +12,9 @@ export interface Member {
   pinLockedUntil: Date | null
 }
 
+/** E-mail sintético do usuário Auth de quem entra por PIN (atendente/cozinha). */
+export const staffEmail = (memberId: string): string => `staff-${memberId}@hub.aprile.invalid`
+
 export function canManage(actor: Role, target: Role): boolean {
   if (actor === 'dona' || actor === 'suporte') return true
   if (actor === 'gerente') return target === 'atendente' || target === 'cozinha'
@@ -22,9 +25,13 @@ export interface StaffStore {
   member(id: string): Promise<Member | null>
   restaurantByCode(code: string): Promise<{ id: string } | null>
   recentFailures(rid: string, sinceMs: number): Promise<number>
-  /** Registra uma tentativa falha no restaurante e incrementa a contagem do membro. */
-  recordFailure(rid: string, memberId: string): Promise<void>
+  /**
+   * Registra uma tentativa falha no restaurante e incrementa, de forma atômica no banco,
+   * a contagem do membro. Devolve a nova contagem de falhas seguidas.
+   */
+  recordFailure(rid: string, memberId: string): Promise<number>
   resetFailures(memberId: string): Promise<void>
+  /** Trava o PIN até `until` e zera a contagem, para o fim do bloqueio recomeçar do zero. */
   lock(memberId: string, until: Date): Promise<void>
 }
 
@@ -58,8 +65,8 @@ export async function pinLogin(
     await store.resetFailures(member.id)
     return { ok: true, memberId: member.id }
   }
-  const consecutive = member.pinFailures + 1
-  await store.recordFailure(restaurant.id, member.id)
+  // A contagem vem do banco (incremento atômico), não do membro lido acima: palpites em paralelo somam todos.
+  const consecutive = await store.recordFailure(restaurant.id, member.id)
   if (consecutive >= MEMBER_MAX_FAILURES) {
     await store.lock(member.id, new Date(now.getTime() + WINDOW_MS))
   }
