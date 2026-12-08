@@ -66,14 +66,17 @@ export function createSupabaseStore(url: string, serviceKey: string): Store {
   })
   return {
     async restaurantByInstance(instance) {
-      const { data, error } = await db.from('restaurants').select('*, knowledge(data)').eq('instance', instance).maybeSingle()
+      const { data, error } = await db.from('restaurants').select('*, knowledge(data), restaurant_secrets(instance_token)')
+        .eq('instance', instance).maybeSingle()
       fail('restaurantByInstance', error)
       if (!data) return null
-      const k = Array.isArray(data.knowledge) ? data.knowledge[0] : data.knowledge
-      if (!k) return null
+      const one = <T>(x: T | T[] | null): T | undefined => (Array.isArray(x) ? x[0] : x ?? undefined)
+      const k = one(data.knowledge)
+      const secret = one(data.restaurant_secrets)
+      if (!k || !secret) return null
       return {
         restaurant: {
-          id: data.id, name: data.name, instance: data.instance, instanceToken: data.instance_token,
+          id: data.id, name: data.name, instance: data.instance, instanceToken: secret.instance_token,
           teamPhone: data.team_phone, defaultLang: data.default_lang, handoffHours: data.handoff_hours, active: data.active,
           timezone: data.timezone,
         },
