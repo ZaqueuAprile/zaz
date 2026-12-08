@@ -56,7 +56,8 @@ const pinErro = (pin: string, rep: string): string | null => {
   return null
 }
 
-type Chamar = (onde: string, body: Record<string, unknown>, sucesso: string) => Promise<boolean>
+/** `onde` recebe o erro; a confirmação vai para `ondeOk` (por padrão o mesmo lugar, e a página no caso do formulário que fecha). */
+type Chamar = (onde: string, body: Record<string, unknown>, sucesso: string, ondeOk?: string) => Promise<boolean>
 
 interface Msg { onde: string; erro: boolean; texto: string }
 
@@ -100,7 +101,7 @@ export default function Equipe() {
     queueMicrotask(() => void carregar())
   }, [carregar])
 
-  const chamar: Chamar = async (onde, body, sucesso) => {
+  const chamar: Chamar = async (onde, body, sucesso, ondeOk) => {
     if (ocupadoRef.current) return false
     ocupadoRef.current = true
     setOcupado(true)
@@ -112,7 +113,7 @@ export default function Equipe() {
         const { error } = await sb.functions.invoke('staff-admin', { body })
         if (error) {
           const code = await codigoDoErro(error)
-          const temResposta = !!(error as { context?: unknown }).context
+          const temResposta = typeof (error as { context?: { json?: unknown } }).context?.json === 'function'
           setMsg({ onde, erro: true, texto: ERROS[code] ?? (temResposta ? ERRO_DESCONHECIDO : ERRO_REDE) })
           return false
         }
@@ -121,7 +122,7 @@ export default function Equipe() {
         return false
       }
       // O formulário de cadastro fecha ao dar certo; a confirmação fica na página.
-      setMsg({ onde: onde === 'novo' ? 'pagina' : onde, erro: false, texto: sucesso })
+      setMsg({ onde: ondeOk ?? (onde === 'novo' ? 'pagina' : onde), erro: false, texto: sucesso })
       await carregar()
       return true
     } finally {
@@ -252,7 +253,7 @@ function Linha({ m, euMesmo, papel, aberto, ocupado, msg, onAbrir, onFechar, cha
   }
   const ativar = async (ativo: boolean) => {
     setConfirmando(false)
-    if (await chamar('pagina', { action: 'update', memberId: m.id, active: ativo }, ativo ? `${m.name} foi reativada.` : `${m.name} foi desativada.`)) onFechar()
+    if (await chamar(m.id, { action: 'update', memberId: m.id, active: ativo }, ativo ? `${m.name} foi reativada.` : `${m.name} foi desativada.`, 'pagina')) onFechar()
   }
 
   return (

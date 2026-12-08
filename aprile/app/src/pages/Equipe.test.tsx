@@ -308,4 +308,25 @@ describe('Equipe', () => {
     expect(screen.getByRole('alertdialog')).toBeTruthy()
     expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancelar' }))
   })
+
+  it('falha ao desativar mostra o erro dentro do painel da linha', async () => {
+    h.invoke.mockResolvedValue(erroDaFuncao('forbidden'))
+    render(<Equipe />)
+    await screen.findByText('Ana Atendente')
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Ana Atendente' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Desativar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sim, desativar' }))
+    const painel = screen.getByRole('group', { name: 'Editar Ana Atendente' })
+    await waitFor(() => expect(within(painel).getByRole('alert').textContent).toContain('permissão'))
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+  })
+
+  it('erro de fetch do cliente (com context, sem json) vira mensagem de conexão', async () => {
+    h.invoke.mockResolvedValue({ data: null, error: { context: new TypeError('Failed to fetch') } })
+    render(<Equipe />)
+    await screen.findByText('Ana Atendente')
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Ana Atendente' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Sem conexão'))
+  })
 })
