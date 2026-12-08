@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import exemplo from '../../../../bot/restaurantes/exemplo.json'
 import fixture from './fixtures/uazapi-message.json'
-import type { BrainReply } from './brain.ts'
+import type Anthropic from '@anthropic-ai/sdk'
+import { askBrain, type BrainReply } from './brain.ts'
 import { handleWebhook, type Deps } from './handler.ts'
 import { validateKnowledge } from './knowledge.ts'
 import { FIXED } from './rules.ts'
 import { FakeStore } from './store.ts'
+import { RESERVATION_TOOLS, runTool, type ReservationPort } from './tools.ts'
 import type { Restaurant } from './types.ts'
 
 const r: Restaurant = {
@@ -237,5 +239,78 @@ describe('correções da revisão', () => {
     d.brain = async (_s, messages) => { last = String(messages.at(-1)!.content); return ok('sim') }
     await handleWebhook(d, body())
     expect(last).toContain('[agora: sexta-feira, 20/11/2026 18:00]')
+  })
+})
+
+describe('reservas pelo WhatsApp', () => {
+  type Resp = { stop: string; content: Record<string, unknown>[] }
+  function model(responses: Resp[]) {
+    const seen: any[] = []
+    let i = 0
+    const client = {
+      messages: {
+        create: async (params: Record<string, unknown>) => {
+          seen.push(structuredClone(params))
+          const r = responses[Math.min(i++, responses.length - 1)]
+          return {
+            id: `m${i}`, type: 'message', role: 'assistant', model: 'claude-haiku-5-5', stop_reason: r.stop, stop_sequence: null,
+            content: r.content, usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+          }
+        },
+      },
+    }
+    return { client: client as unknown as Anthropic, seen }
+  }
+  const port = (over: Partial<ReservationPort> = {}): ReservationPort => ({
+    check: async () => ({ ok: true }), book: async () => 'res-1', mine: async () => [], change: async () => {},
+    cancel: async () => {}, alternatives: async () => [], ...over,
+  })
+  function withModel(client: Anthropic, p: ReservationPort, ctxs: unknown[] = []): Deps {
+    const d = deps()
+    d.brain = (system, messages, ctx) => {
+      ctxs.push(ctx)
+      return askBrain(client, {
+        model: 'claude-haiku-5-5', system, messages, tools: RESERVATION_TOOLS, runTool: (name, input) => runTool(p, ctx, name, input),
+      })
+    }
+    return d
+  }
+
+  it('grupo de 9 → passa para a equipe com o motivo "reserva para grupo grande"', async () => {
+    const checks: number[] = []
+    const p = port({ check: async (_rid, _at, party) => { checks.push(party); return { ok: false, reason: 'grupo_grande' } } })
+    const { client, seen } = model([
+      {
+        stop: 'tool_use',
+        content: [{ type: 'tool_use', id: 'tu_1', name: 'criar_reserva', input: { data_hora: '2026-11-21T20:00', pessoas: 9, nome: 'Ana', observacao: '' } }],
+      },
+      {
+        stop: 'end_turn',
+        content: [{ type: 'text', text: '{"reply":"Para grupos grandes, vou chamar a equipe.","handoff":true,"reason":"reserva para grupo grande","lang":"pt"}' }],
+      },
+    ])
+    const ctxs: unknown[] = []
+    const res = await handleWebhook(withModel(client, p, ctxs), body({ text: 'mesa pra 9 amanhã 20h, nome Ana' }))
+    expect(res.outcome).toBe('handoff')
+    expect(ctxs).toEqual([{ rid: 'r1', tz: 'America/Bahia', phone: CLIENT, conversationId: 'c1' }])
+    expect(checks).toEqual([9])
+    expect(JSON.stringify(seen[1].messages.at(-1))).toContain('reserva para grupo grande')
+    expect(store.handoffs.map((h) => h.reason)).toEqual(['reserva para grupo grande'])
+    expect(sent).toEqual(expect.arrayContaining([
+      { to: CLIENT, text: 'Para grupos grandes, vou chamar a equipe.' },
+      { to: r.teamPhone, text: expect.stringContaining('reserva para grupo grande') },
+    ]))
+  })
+
+  it('laço de ferramentas sem fim → texto fixo de falha e passagem para a equipe', async () => {
+    const { client, seen } = model([{ stop: 'tool_use', content: [{ type: 'tool_use', id: 'x', name: 'minhas_reservas', input: {} }] }])
+    const res = await handleWebhook(withModel(client, port()), body({ text: 'quais minhas reservas?' }))
+    expect(res.outcome).toBe('failure')
+    expect(seen).toHaveLength(6)
+    expect(sent).toEqual(expect.arrayContaining([
+      { to: CLIENT, text: FIXED.failure.pt },
+      { to: r.teamPhone, text: expect.stringContaining('[Aprile]') },
+    ]))
+    expect(store.handoffs.map((h) => h.reason)).toEqual(['falha no atendimento automático'])
   })
 })

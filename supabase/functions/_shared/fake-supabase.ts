@@ -1,5 +1,5 @@
 // Cliente supabase-js falso, em memória. Só para testes de contrato dos stores (não vai para produção).
-// Cobre o pedaço da API que os stores usam: from().select/insert/update/delete com eq/gte/not/order,
+// Cobre o pedaço da API que os stores usam: from().select/insert/update/delete com eq/in/gte/not/order,
 // maybeSingle/single, count com head, rpc e auth (getUser e admin).
 type Row = Record<string, unknown>
 type Err = { message: string; code?: string }
@@ -76,6 +76,11 @@ class FakeQuery implements PromiseLike<FakeResult> {
     this.filters.push((r) => r[c] === v)
     return this
   }
+  in(c: string, vs: unknown[]): this {
+    this.filterDesc.push(`${c}=in.(${vs.map(String).join(',')})`)
+    this.filters.push((r) => vs.includes(r[c]))
+    return this
+  }
   gte(c: string, v: string): this {
     this.filterDesc.push(`${c}=gte.${v}`)
     this.filters.push((r) => r[c] != null && String(r[c]) >= v)
@@ -87,7 +92,7 @@ class FakeQuery implements PromiseLike<FakeResult> {
     this.filters.push((r) => r[c] != null)
     return this
   }
-  order(c: string): this { this.orderBy = c; return this }
+  order(c: string, _opts?: { ascending?: boolean }): this { this.orderBy = c; return this }
   maybeSingle(): this { this.mode = 'maybe'; return this }
   single(): this { this.mode = 'one'; return this }
 
