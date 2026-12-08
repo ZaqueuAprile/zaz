@@ -161,6 +161,18 @@ Atendente automático no WhatsApp de cada restaurante cliente. Desenho em
   e `npx supabase functions deploy whatsapp-webhook --no-verify-jwt`. Na uazapi, apontar o webhook
   da instância para `https://<projeto>.functions.supabase.co/whatsapp-webhook?k=<WEBHOOK_SECRET>`,
   só com o evento de mensagens. `BOT_MODEL` troca o modelo (padrão `claude-haiku-5-5`).
+- Lembrete de reserva: `npx supabase functions deploy reservation-reminders --no-verify-jwt` e
+  `npx supabase secrets set CRON_SECRET=<segredo longo>`. A função exige o cabeçalho `x-cron-secret`
+  igual a `CRON_SECRET` (senão responde 401). Agendar a cada 15 minutos no SQL Editor (pg_cron + pg_net;
+  o segredo vai só aqui, nunca no repositório):
+  ```sql
+  select cron.schedule('reservation-reminders', '*/15 * * * *', $$
+    select net.http_post(
+      url := 'https://<projeto>.functions.supabase.co/reservation-reminders',
+      headers := '{"x-cron-secret": "<segredo>"}'::jsonb
+    );
+  $$);
+  ```
 - Antes de publicar, trocar `supabase/functions/_shared/bot/fixtures/uazapi-message.json` por
   mensagens reais capturadas e rodar os testes: os nomes de campo da uazapi foram assumidos.
 
