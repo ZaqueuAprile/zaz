@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   rows: [] as Array<Record<string, unknown>>,
   invoke: vi.fn(),
   writeText: vi.fn(),
+  buscas: 0,
 }))
 
 function builder(resultado: () => unknown) {
@@ -17,7 +18,11 @@ function builder(resultado: () => unknown) {
   return b
 }
 const sbFalso = {
-  from: (t: string) => builder(() => (t === 'restaurants' ? { data: [{ code: 'K7M2QX' }], error: null } : { data: h.rows, error: null })),
+  from: (t: string) => builder(() => {
+    if (t === 'restaurants') return { data: [{ code: 'K7M2QX' }], error: null }
+    h.buscas++
+    return { data: h.rows, error: null }
+  }),
   functions: { invoke: (...a: unknown[]) => h.invoke(...a) },
 }
 vi.mock('../lib/supabase', () => ({ getSupabase: () => sbFalso }))
@@ -33,6 +38,7 @@ const M = (id: string, name: string, role: Role, extra: Record<string, unknown> 
 
 beforeEach(() => {
   h.role = 'dona'
+  h.buscas = 0
   h.rows = [
     M('eu', 'Eu Dona', 'dona', { user_id: 'u-eu', email: 'eu@x.com' }),
     M('g1', 'Gil Gerente', 'gerente', { email: 'gil@x.com' }),
@@ -212,5 +218,94 @@ describe('Equipe', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Editar Carlos Antigo' }))
     fireEvent.click(screen.getByRole('button', { name: 'Reativar' }))
     await waitFor(() => expect(h.invoke).toHaveBeenCalledWith('staff-admin', { body: { action: 'update', memberId: 'c9', active: true } }))
+  })
+
+  it('clique duplo em Cadastrar envia um único pedido e mostra Salvando…', async () => {
+    let liberar: (v: unknown) => void = () => {}
+    h.invoke.mockReturnValue(new Promise((r) => (liberar = r)))
+    render(<Equipe />)
+    await abrirForm()
+    fireEvent.change(screen.getByLabelText('Nome'), { target: { value: 'Bia' } })
+    fireEvent.change(screen.getByLabelText('Função'), { target: { value: 'atendente' } })
+    fireEvent.change(screen.getByLabelText('PIN de 6 dígitos'), { target: { value: '123456' } })
+    fireEvent.change(screen.getByLabelText('Repita o PIN'), { target: { value: '123456' } })
+    const botao = screen.getByRole('button', { name: 'Cadastrar' })
+    fireEvent.click(botao)
+    fireEvent.click(botao)
+    expect(h.invoke).toHaveBeenCalledTimes(1)
+    expect((await screen.findByRole('button', { name: 'Salvando…' }) as HTMLButtonElement).disabled).toBe(true)
+    liberar({ data: {}, error: null })
+    await screen.findByRole('status')
+  })
+
+  it('erro de uma ação na linha aparece dentro do painel dela', async () => {
+    h.invoke.mockResolvedValue(erroDaFuncao('forbidden'))
+    render(<Equipe />)
+    await screen.findByText('Ana Atendente')
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Ana Atendente' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    const painel = screen.getByRole('group', { name: 'Editar Ana Atendente' })
+    await waitFor(() => expect(within(painel).getByRole('alert').textContent).toContain('permissão'))
+    expect(screen.getAllByRole('alert')).toHaveLength(1)
+  })
+
+  it('códigos de validação do servidor têm mensagem própria; corpo sem JSON cai na genérica', async () => {
+    h.invoke.mockResolvedValue(erroDaFuncao('invalid_phone'))
+    render(<Equipe />)
+    await screen.findByText('Ana Atendente')
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Ana Atendente' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Telefone inválido'))
+    h.invoke.mockResolvedValue({ data: null, error: { context: { json: async () => { throw new Error('html') } } } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Tente de novo em instantes'))
+    h.invoke.mockRejectedValue(new Error('rede'))
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('Sem conexão'))
+  })
+
+  it('trocar a função envia role no corpo', async () => {
+    render(<Equipe />)
+    await screen.findByText('Ana Atendente')
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Ana Atendente' }))
+    fireEvent.change(screen.getByLabelText('Função de Ana Atendente'), { target: { value: 'cozinha' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(h.invoke).toHaveBeenCalledWith('staff-admin', { body: { action: 'update', memberId: 'a1', name: 'Ana Atendente', phone: null, role: 'cozinha' } }))
+  })
+
+  it('dona desativa o Suporte Aprile', async () => {
+    render(<Equipe />)
+    await screen.findByText('Suporte Z')
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Suporte Z' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Desativar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sim, desativar' }))
+    await waitFor(() => expect(h.invoke).toHaveBeenCalledWith('staff-admin', { body: { action: 'update', memberId: 's1', active: false } }))
+  })
+
+  it('depois do sucesso recarrega a lista, limpa os PINs e fecha a linha ao desativar', async () => {
+    render(<Equipe />)
+    await screen.findByText('Ana Atendente')
+    const antes = h.buscas
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Ana Atendente' }))
+    fireEvent.change(screen.getByLabelText('Novo PIN'), { target: { value: '111222' } })
+    fireEvent.change(screen.getByLabelText('Repita o novo PIN'), { target: { value: '111222' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Definir PIN' }))
+    await waitFor(() => expect(h.buscas).toBeGreaterThan(antes))
+    await waitFor(() => expect((screen.getByLabelText('Novo PIN') as HTMLInputElement).value).toBe(''))
+    expect((screen.getByLabelText('Repita o novo PIN') as HTMLInputElement).value).toBe('')
+    expect((screen.getByLabelText('Novo PIN') as HTMLInputElement).type).toBe('password')
+    fireEvent.click(screen.getByRole('button', { name: 'Desativar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sim, desativar' }))
+    await waitFor(() => expect(screen.queryByRole('group', { name: 'Editar Ana Atendente' })).toBeNull())
+  })
+
+  it('o foco vai para o painel ao abrir e para Cancelar ao pedir confirmação', async () => {
+    render(<Equipe />)
+    await screen.findByText('Ana Atendente')
+    fireEvent.click(screen.getByRole('button', { name: 'Editar Ana Atendente' }))
+    expect(document.activeElement).toBe(screen.getByRole('group', { name: 'Editar Ana Atendente' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Desativar' }))
+    expect(screen.getByRole('alertdialog')).toBeTruthy()
+    expect(document.activeElement).toBe(screen.getByRole('button', { name: 'Cancelar' }))
   })
 })

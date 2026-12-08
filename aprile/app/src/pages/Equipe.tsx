@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { funcoesOferecidas, isPinRole, podeGerir, ROLE_LABEL, type Role } from '../lib/can'
 import { useSession } from '../lib/session-context'
 import { getSupabase } from '../lib/supabase'
@@ -27,8 +27,17 @@ const ERROS: Record<string, string> = {
   invalid_name: 'Informe o nome.',
   unauthorized: 'Sua sessão expirou. Entre de novo.',
   not_found: 'Essa pessoa não foi encontrada. Atualize a página.',
+  invalid_request: 'Pedido inválido. Atualize a página e tente de novo.',
+  invalid_action: 'Pedido inválido. Atualize a página e tente de novo.',
+  invalid_restaurant: 'Restaurante inválido. Atualize a página e tente de novo.',
+  invalid_role: 'Função inválida. Escolha uma das opções da lista.',
+  invalid_phone: 'Telefone inválido. Confira e tente de novo.',
+  invalid_member: 'Pessoa inválida. Atualize a página e tente de novo.',
+  invalid_active: 'Pedido inválido. Atualize a página e tente de novo.',
+  nothing_to_update: 'Não há nada para alterar.',
 }
-const ERRO_PADRAO = 'Não foi possível concluir agora. Verifique a conexão e tente de novo.'
+const ERRO_DESCONHECIDO = 'Não foi possível concluir agora. Tente de novo em instantes.'
+const ERRO_REDE = 'Sem conexão com o servidor. Verifique a internet e tente de novo.'
 
 async function codigoDoErro(error: unknown): Promise<string> {
   try {
@@ -47,7 +56,14 @@ const pinErro = (pin: string, rep: string): string | null => {
   return null
 }
 
-type Chamar = (body: Record<string, unknown>, sucesso: string) => Promise<boolean>
+type Chamar = (onde: string, body: Record<string, unknown>, sucesso: string) => Promise<boolean>
+
+interface Msg { onde: string; erro: boolean; texto: string }
+
+function Mensagem({ msg, onde }: { msg: Msg | null; onde: string }) {
+  if (!msg || msg.onde !== onde) return null
+  return msg.erro ? <p className="erro" role="alert">{msg.texto}</p> : <p className="ok" role="status">{msg.texto}</p>
+}
 
 export default function Equipe() {
   const { user, current } = useSession()
@@ -56,8 +72,9 @@ export default function Equipe() {
   const [membros, setMembros] = useState<Membro[] | null>(null)
   const [codigo, setCodigo] = useState('')
   const [falhou, setFalhou] = useState(false)
-  const [aviso, setAviso] = useState('')
-  const [erro, setErro] = useState('')
+  const [msg, setMsg] = useState<Msg | null>(null)
+  const [ocupado, setOcupado] = useState(false)
+  const ocupadoRef = useRef(false)
   const [form, setForm] = useState(false)
   const [aberto, setAberto] = useState<string | null>(null)
   const [verDesativados, setVerDesativados] = useState(false)
@@ -83,33 +100,42 @@ export default function Equipe() {
     queueMicrotask(() => void carregar())
   }, [carregar])
 
-  const chamar: Chamar = async (body, sucesso) => {
-    setErro('')
-    setAviso('')
-    const sb = getSupabase()
-    if (!sb) return false
+  const chamar: Chamar = async (onde, body, sucesso) => {
+    if (ocupadoRef.current) return false
+    ocupadoRef.current = true
+    setOcupado(true)
+    setMsg(null)
     try {
-      const { error } = await sb.functions.invoke('staff-admin', { body })
-      if (error) {
-        const code = await codigoDoErro(error)
-        setErro(ERROS[code] ?? ERRO_PADRAO)
+      const sb = getSupabase()
+      if (!sb) return false
+      try {
+        const { error } = await sb.functions.invoke('staff-admin', { body })
+        if (error) {
+          const code = await codigoDoErro(error)
+          const temResposta = !!(error as { context?: unknown }).context
+          setMsg({ onde, erro: true, texto: ERROS[code] ?? (temResposta ? ERRO_DESCONHECIDO : ERRO_REDE) })
+          return false
+        }
+      } catch {
+        setMsg({ onde, erro: true, texto: ERRO_REDE })
         return false
       }
-    } catch {
-      setErro(ERRO_PADRAO)
-      return false
+      // O formulário de cadastro fecha ao dar certo; a confirmação fica na página.
+      setMsg({ onde: onde === 'novo' ? 'pagina' : onde, erro: false, texto: sucesso })
+      await carregar()
+      return true
+    } finally {
+      ocupadoRef.current = false
+      setOcupado(false)
     }
-    setAviso(sucesso)
-    await carregar()
-    return true
   }
 
   const copiar = async () => {
     try {
       await navigator.clipboard.writeText(codigo)
-      setAviso('Código copiado.')
+      setMsg({ onde: 'codigo', erro: false, texto: 'Código copiado.' })
     } catch {
-      setErro('Não foi possível copiar. Selecione o código e copie à mão.')
+      setMsg({ onde: 'codigo', erro: true, texto: 'Não foi possível copiar. Selecione o código e copie à mão.' })
     }
   }
 
@@ -123,7 +149,10 @@ export default function Equipe() {
       euMesmo={!!user && m.user_id === user.id}
       papel={papel}
       aberto={aberto === m.id}
+      ocupado={ocupado}
+      msg={msg}
       onAbrir={() => setAberto(aberto === m.id ? null : m.id)}
+      onFechar={() => setAberto(null)}
       chamar={chamar}
     />
   )
@@ -146,15 +175,12 @@ export default function Equipe() {
             <button type="button" className="btn-line" onClick={() => void copiar()}>Copiar</button>
           </div>
           <p className="muted">A equipe usa este código, com o PIN pessoal, para entrar no tablet ou celular compartilhado.</p>
+          <Mensagem msg={msg} onde="codigo" />
         </section>
       )}
 
-      <div aria-live="polite">
-        {erro && <p className="erro" role="alert">{erro}</p>}
-        {aviso && <p className="ok" role="status">{aviso}</p>}
-      </div>
-
-      {form && <NovoMembro papel={papel} rid={rid ?? ''} chamar={chamar} onFeito={() => setForm(false)} />}
+      {form && <NovoMembro papel={papel} rid={rid ?? ''} chamar={chamar} ocupado={ocupado} msg={msg} onFeito={() => setForm(false)} />}
+      <Mensagem msg={msg} onde="pagina" />
 
       {falhou && <p className="erro">Não foi possível carregar a equipe. <button type="button" className="link" onClick={() => void carregar()}>Tentar de novo</button></p>}
       {membros === null && !falhou && <p className="muted">Carregando...</p>}
@@ -175,12 +201,15 @@ export default function Equipe() {
   )
 }
 
-function Linha({ m, euMesmo, papel, aberto, onAbrir, chamar }: {
+function Linha({ m, euMesmo, papel, aberto, ocupado, msg, onAbrir, onFechar, chamar }: {
   m: Membro
   euMesmo: boolean
   papel: Role | null
   aberto: boolean
+  ocupado: boolean
+  msg: Msg | null
   onAbrir: () => void
+  onFechar: () => void
   chamar: Chamar
 }) {
   const gere = podeGerir(papel, m.role)
@@ -191,6 +220,14 @@ function Linha({ m, euMesmo, papel, aberto, onAbrir, chamar }: {
   const [pin2, setPin2] = useState('')
   const [confirmando, setConfirmando] = useState(false)
   const [local, setLocal] = useState('')
+  const painel = useRef<HTMLDivElement>(null)
+  const cancelar = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    if (aberto) painel.current?.focus()
+  }, [aberto])
+  useEffect(() => {
+    if (confirmando) cancelar.current?.focus()
+  }, [confirmando])
   const opcoesFuncao = funcoesOferecidas(papel).filter((r) => isPinRole(r) === isPinRole(m.role))
   if (!opcoesFuncao.includes(m.role)) opcoesFuncao.unshift(m.role)
   const podeTrocar = !euMesmo && opcoesFuncao.length > 1
@@ -201,21 +238,21 @@ function Linha({ m, euMesmo, papel, aberto, onAbrir, chamar }: {
     setLocal('')
     const body: Record<string, unknown> = { action: 'update', memberId: m.id, name: nome.trim(), phone: fone.trim() || null }
     if (podeTrocar && funcao !== m.role) body.role = funcao
-    await chamar(body, 'Alterações salvas.')
+    await chamar(m.id, body, 'Alterações salvas.')
   }
   const definirPin = async (e: FormEvent) => {
     e.preventDefault()
     const msg = pinErro(pin, pin2)
     if (msg) return setLocal(msg)
     setLocal('')
-    if (await chamar({ action: 'update', memberId: m.id, pin }, 'PIN atualizado.')) {
+    if (await chamar(m.id, { action: 'update', memberId: m.id, pin }, 'PIN atualizado.')) {
       setPin('')
       setPin2('')
     }
   }
   const ativar = async (ativo: boolean) => {
     setConfirmando(false)
-    await chamar({ action: 'update', memberId: m.id, active: ativo }, ativo ? 'Pessoa reativada.' : 'Pessoa desativada.')
+    if (await chamar('pagina', { action: 'update', memberId: m.id, active: ativo }, ativo ? `${m.name} foi reativada.` : `${m.name} foi desativada.`)) onFechar()
   }
 
   return (
@@ -234,7 +271,7 @@ function Linha({ m, euMesmo, papel, aberto, onAbrir, chamar }: {
         </span>
       </div>
       {gere && aberto && (
-        <div className="pessoa-painel">
+        <div className="pessoa-painel" ref={painel} tabIndex={-1} aria-label={`Editar ${m.name}`} role="group">
           <form onSubmit={(e) => void salvar(e)}>
             <label>Nome<input aria-label={`Nome de ${m.name}`} value={nome} onChange={(e) => setNome(e.target.value)} /></label>
             <label>Telefone (opcional)<input aria-label={`Telefone de ${m.name}`} type="tel" value={fone} onChange={(e) => setFone(e.target.value)} /></label>
@@ -245,30 +282,31 @@ function Linha({ m, euMesmo, papel, aberto, onAbrir, chamar }: {
                 </select>
               </label>
             )}
-            <button type="submit" className="btn">Salvar</button>
+            <button type="submit" className="btn" disabled={ocupado}>{ocupado ? 'Salvando…' : 'Salvar'}</button>
           </form>
           {isPinRole(m.role) && (
             <form onSubmit={(e) => void definirPin(e)}>
-              <label>Novo PIN<input aria-label="Novo PIN" inputMode="numeric" autoComplete="off" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value)} /></label>
-              <label>Repita o novo PIN<input aria-label="Repita o novo PIN" inputMode="numeric" autoComplete="off" maxLength={6} value={pin2} onChange={(e) => setPin2(e.target.value)} /></label>
-              <button type="submit" className="btn-line">Definir PIN</button>
+              <label>Novo PIN<input type="password" aria-label="Novo PIN" inputMode="numeric" autoComplete="off" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value)} /></label>
+              <label>Repita o novo PIN<input type="password" aria-label="Repita o novo PIN" inputMode="numeric" autoComplete="off" maxLength={6} value={pin2} onChange={(e) => setPin2(e.target.value)} /></label>
+              <button type="submit" className="btn-line" disabled={ocupado}>{ocupado ? 'Salvando…' : 'Definir PIN'}</button>
             </form>
           )}
           {local && <p className="erro" role="alert">{local}</p>}
+          <Mensagem msg={msg} onde={m.id} />
           {!euMesmo && (m.active ? (
             confirmando ? (
-              <div className="confirma">
+              <div className="confirma" role="alertdialog" aria-label={`Confirmar desativação de ${m.name}`}>
                 <p>Desativar {m.name}? A pessoa perde o acesso na hora.</p>
                 <div className="acoes">
-                  <button type="button" className="btn perigo" onClick={() => void ativar(false)}>Sim, desativar</button>
-                  <button type="button" className="btn-line" onClick={() => setConfirmando(false)}>Cancelar</button>
+                  <button type="button" className="btn perigo" disabled={ocupado} onClick={() => void ativar(false)}>{ocupado ? 'Salvando…' : 'Sim, desativar'}</button>
+                  <button type="button" className="btn-line" ref={cancelar} onClick={() => setConfirmando(false)}>Cancelar</button>
                 </div>
               </div>
             ) : (
-              <button type="button" className="btn-line perigo-txt" onClick={() => setConfirmando(true)}>Desativar</button>
+              <button type="button" className="btn-line perigo-txt" disabled={ocupado} onClick={() => setConfirmando(true)}>Desativar</button>
             )
           ) : (
-            <button type="button" className="btn-line" onClick={() => void ativar(true)}>Reativar</button>
+            <button type="button" className="btn-line" disabled={ocupado} onClick={() => void ativar(true)}>{ocupado ? 'Salvando…' : 'Reativar'}</button>
           ))}
         </div>
       )}
@@ -276,7 +314,7 @@ function Linha({ m, euMesmo, papel, aberto, onAbrir, chamar }: {
   )
 }
 
-function NovoMembro({ papel, rid, chamar, onFeito }: { papel: Role | null; rid: string; chamar: Chamar; onFeito: () => void }) {
+function NovoMembro({ papel, rid, chamar, ocupado, msg, onFeito }: { papel: Role | null; rid: string; chamar: Chamar; ocupado: boolean; msg: Msg | null; onFeito: () => void }) {
   const opcoes = funcoesOferecidas(papel)
   const [nome, setNome] = useState('')
   const [fone, setFone] = useState('')
@@ -300,7 +338,7 @@ function NovoMembro({ papel, rid, chamar, onFeito }: { papel: Role | null; rid: 
       body.email = email.trim()
     }
     setLocal('')
-    const ok = await chamar(body, porPin ? 'Pessoa cadastrada. Passe o PIN a ela em mãos.' : 'Pessoa cadastrada. Ela recebe um convite por e-mail.')
+    const ok = await chamar('novo', body, porPin ? 'Pessoa cadastrada. Passe o PIN a ela em mãos.' : 'Pessoa cadastrada. Ela recebe um convite por e-mail.')
     if (ok) onFeito()
   }
 
@@ -316,14 +354,15 @@ function NovoMembro({ papel, rid, chamar, onFeito }: { papel: Role | null; rid: 
       </label>
       {porPin ? (
         <>
-          <label>PIN de 6 dígitos<input inputMode="numeric" autoComplete="off" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value)} /></label>
-          <label>Repita o PIN<input inputMode="numeric" autoComplete="off" maxLength={6} value={pin2} onChange={(e) => setPin2(e.target.value)} /></label>
+          <label>PIN de 6 dígitos<input type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={pin} onChange={(e) => setPin(e.target.value)} /></label>
+          <label>Repita o PIN<input type="password" inputMode="numeric" autoComplete="off" maxLength={6} value={pin2} onChange={(e) => setPin2(e.target.value)} /></label>
         </>
       ) : (
         <label>E-mail<input type="email" autoComplete="off" value={email} onChange={(e) => setEmail(e.target.value)} /></label>
       )}
       {local && <p className="erro" role="alert">{local}</p>}
-      <button type="submit" className="btn">Cadastrar</button>
+      <Mensagem msg={msg} onde="novo" />
+      <button type="submit" className="btn" disabled={ocupado}>{ocupado ? 'Salvando…' : 'Cadastrar'}</button>
     </form>
   )
 }
