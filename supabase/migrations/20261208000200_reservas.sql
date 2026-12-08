@@ -2,8 +2,11 @@
 -- que verificam a lotação e gravam (o bot pela service role, a equipe pelo Hub).
 --
 -- Regra de lotação: reserva às T para n ocupa n em cada faixa de T até T + tempo de mesa (fim exclusivo).
--- T precisa ser início de faixa dentro da janela do dia local (no fuso do restaurante). As faixas depois
--- da janela (inclusive depois da meia-noite) contam com os lugares do dia da reserva.
+-- T precisa ser início de faixa (contada do início da janela) dentro de uma das janelas do dia local
+-- (no fuso do restaurante); um dia pode ter várias janelas sem sobreposição (almoço e jantar).
+-- Lugares de uma faixa: dentro de uma janela, os daquela janela; numa faixa de sobra (depois do fim de
+-- uma janela, inclusive depois da meia-noite), os da janela em que começou a reserva que a ocupa; se
+-- reservas de janelas diferentes ocupam a mesma sobra, vale o maior número.
 -- Situações ativas (ocupam lugar): confirmada, chegou.
 --
 -- Falhas de book_reservation / change_reservation / set_reservation_status: exceção com
@@ -21,7 +24,8 @@ create table public.reservation_settings (
   reminder_minutes int not null default 180 check (reminder_minutes >= 0)
 );
 
--- Uma janela por dia da semana. ends = último início aceito (não a hora em que a mesa sai).
+-- Janelas por dia da semana (várias, sem sobreposição). ends = último início aceito (não a hora em
+-- que a mesa sai).
 create table public.reservation_windows (
   id uuid primary key default gen_random_uuid(),
   restaurant_id uuid not null references public.restaurants (id) on delete cascade,
@@ -29,9 +33,27 @@ create table public.reservation_windows (
   starts time not null,
   ends time not null,
   seats int not null check (seats > 0),
-  check (ends >= starts),
-  unique (restaurant_id, weekday)
+  check (ends >= starts)
 );
+create index reservation_windows_restaurant on public.reservation_windows (restaurant_id, weekday);
+
+-- Sem sobreposição no mesmo dia (trigger em vez de exclusion constraint, que pediria btree_gist).
+create function public.reservation_windows_no_overlap() returns trigger
+language plpgsql set search_path = '' as $$
+begin
+  perform pg_advisory_xact_lock(hashtext('reservation_windows' || new.restaurant_id::text));
+  if exists (
+    select 1 from public.reservation_windows w
+    where w.restaurant_id = new.restaurant_id and w.weekday = new.weekday and w.id <> new.id
+      and w.starts <= new.ends and new.starts <= w.ends
+  ) then
+    raise exception 'janela sobreposta a outra do mesmo dia' using errcode = '23P01';
+  end if;
+  return new;
+end
+$$;
+create trigger reservation_windows_no_overlap before insert or update on public.reservation_windows
+  for each row execute function public.reservation_windows_no_overlap();
 
 -- Bloqueio: nenhuma reserva cuja mesa (T até T + tempo de mesa) encoste no intervalo.
 create table public.reservation_blocks (
@@ -154,6 +176,36 @@ begin
 end
 $$;
 
+-- Janela em que começa uma reserva às p_starts (null se nenhuma).
+create function public.reservation_window_seats(rid uuid, tz text, p_starts timestamptz) returns int
+language sql stable security definer set search_path = '' as $$
+  select w.seats from public.reservation_windows w
+  where w.restaurant_id = rid
+    and w.weekday = extract(dow from (p_starts at time zone tz))
+    and (p_starts at time zone tz)::time between w.starts and w.ends
+$$;
+
+-- Lugares da faixa g. Dentro de uma janela: os dela. Na sobra: o maior entre os lugares das janelas
+-- em que começaram as reservas ativas que ocupam g (e own_seats, a janela da reserva que se verifica).
+create function public.reservation_slot_seats(
+  rid uuid, tz text, g timestamptz, dur interval, p_ignore uuid, own_seats int
+) returns int
+language sql stable security definer set search_path = '' as $$
+  select coalesce(
+    public.reservation_window_seats(rid, tz, g),
+    (select max(x) from (
+      select own_seats as x
+      union all
+      select public.reservation_window_seats(rid, tz, r.starts_at)
+      from public.reservations r
+      where r.restaurant_id = rid and r.status in ('confirmada', 'chegou')
+        and r.id is distinct from p_ignore
+        and r.starts_at <= g and g < r.starts_at + dur
+    ) t),
+    0
+  )
+$$;
+
 -- Verifica uma reserva; devolve null se cabe, senão o código da razão. Sem checagem de permissão.
 -- antecedencia e grupo_grande só valem para p_source = 'bot'; p_force pula lotado e grupo_grande.
 create function public.reservation_check_core(
@@ -179,9 +231,10 @@ begin
   loc := p_starts at time zone tz;
 
   select * into w from public.reservation_windows x
-  where x.restaurant_id = rid and x.weekday = extract(dow from loc);
-  if not found or loc::time < w.starts or loc::time > w.ends
-     or mod(extract(epoch from (loc::time - w.starts)), s.slot_minutes * 60) <> 0 then
+  where x.restaurant_id = rid and x.weekday = extract(dow from loc)
+    and loc::time between x.starts and x.ends
+    and mod(extract(epoch from (loc::time - x.starts)), s.slot_minutes * 60) = 0;
+  if not found then
     return 'fora_da_janela';
   end if;
 
@@ -211,7 +264,7 @@ begin
         and r.status in ('confirmada', 'chegou')
         and r.id is distinct from p_ignore
         and r.starts_at <= g and g < r.starts_at + dur
-    ) > w.seats
+    ) > public.reservation_slot_seats(rid, tz, g, dur, p_ignore, w.seats)
   ) then
     return 'lotado';
   end if;
@@ -221,6 +274,8 @@ end
 $$;
 
 -- Trava por restaurante e dia local, para duas gravações do mesmo dia não passarem juntas da lotação.
+-- Limite aceito: uma reserva que passa da meia-noite e ocupa faixas da janela do dia seguinte não é
+-- serializada contra as gravações desse dia seguinte (caso raro; a chave segue o dia da reserva).
 create function public.reservation_lock(rid uuid, p_starts timestamptz) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -233,6 +288,10 @@ $$;
 
 revoke execute on function public.reservation_settings_of(uuid) from public, anon, authenticated, service_role;
 revoke execute on function public.reservation_gate(uuid, text) from public, anon, authenticated, service_role;
+revoke execute on function public.reservation_window_seats(uuid, text, timestamptz) from public, anon, authenticated, service_role;
+revoke execute on function public.reservation_slot_seats(uuid, text, timestamptz, interval, uuid, int)
+  from public, anon, authenticated, service_role;
+revoke execute on function public.reservation_windows_no_overlap() from public, anon, authenticated, service_role;
 revoke execute on function public.reservation_check_core(uuid, timestamptz, int, text, uuid, timestamptz, boolean)
   from public, anon, authenticated, service_role;
 revoke execute on function public.reservation_lock(uuid, timestamptz) from public, anon, authenticated, service_role;
@@ -285,8 +344,9 @@ begin
 end
 $$;
 
--- A equipe altera qualquer reserva (também as do bot). A verificação usa a origem da reserva; com
--- force (dona/gerente/suporte), verifica como 'manual' e pula lotado e grupo_grande. Falhou: nada muda.
+-- A equipe altera qualquer reserva (também as do bot) e sempre verifica como 'manual'; a service role
+-- verifica com a origem da reserva. force (dona/gerente/suporte) pula lotado e grupo_grande.
+-- Falhou: nada muda.
 create function public.change_reservation(
   id uuid, starts_at timestamptz, party int, force boolean default false, p_now timestamptz default now()
 ) returns void
@@ -305,7 +365,7 @@ begin
   end if;
   perform public.reservation_lock(r.restaurant_id, starts_at);
   why := public.reservation_check_core(r.restaurant_id, starts_at, party,
-    case when force then 'manual' else r.source end, r.id, p_now, force);
+    case when coalesce(auth.role(), '') = 'service_role' then r.source else 'manual' end, r.id, p_now, force);
   if why is not null then
     raise exception using message = why, errcode = 'RSV01';
   end if;
@@ -358,21 +418,17 @@ declare
   tz text;
   loc timestamp;
   s public.reservation_settings;
-  w public.reservation_windows;
 begin
   perform public.reservation_gate(rid, src);
   select r.timezone into tz from public.restaurants r where r.id = rid;
   s := public.reservation_settings_of(rid);
   loc := free_slots_near.starts_at at time zone tz;
-  select * into w from public.reservation_windows x
-  where x.restaurant_id = rid and x.weekday = extract(dow from loc);
-  if not found then
-    return;
-  end if;
   return query
   select g.slot from (
     select ((loc::date + w.starts) at time zone tz) + make_interval(mins => i * s.slot_minutes) as slot
-    from generate_series(0, (extract(epoch from (w.ends - w.starts)) / 60 / s.slot_minutes)::int) i
+    from public.reservation_windows w
+    cross join lateral generate_series(0, floor(extract(epoch from (w.ends - w.starts)) / 60 / s.slot_minutes)::int) i
+    where w.restaurant_id = rid and w.weekday = extract(dow from loc)
   ) g
   where public.reservation_check_core(rid, g.slot, party, src, null, p_now, false) is null
   order by abs(extract(epoch from (g.slot - free_slots_near.starts_at))), g.slot
@@ -380,42 +436,42 @@ begin
 end
 $$;
 
--- Lugares ocupados por faixa: todas as faixas da janela do dia local e, depois dela, as faixas até a
--- última reserva do dia terminar. Sem janela no dia, nada.
+-- Lugares ocupados por faixa: todas as faixas das janelas do dia local e as faixas de sobra ocupadas
+-- pelas reservas ativas que começam nesse dia. Sem janela nem reserva no dia, nada.
 create function public.reserved_seats_by_slot(rid uuid, day date)
 returns table (slot timestamptz, seats int)
 language plpgsql security definer set search_path = '' as $$
 declare
   tz text;
   s public.reservation_settings;
-  w public.reservation_windows;
   dur interval;
-  first_slot timestamptz;
-  last_end timestamptz;
+  step interval;
 begin
   perform public.reservation_gate(rid, 'manual');
   select r.timezone into tz from public.restaurants r where r.id = rid;
   s := public.reservation_settings_of(rid);
   dur := make_interval(mins => s.table_minutes);
-  select * into w from public.reservation_windows x
-  where x.restaurant_id = rid and x.weekday = extract(dow from day);
-  if not found then
-    return;
-  end if;
-  first_slot := (day + w.starts) at time zone tz;
-  select greatest(((day + w.ends) at time zone tz) + make_interval(mins => s.slot_minutes), max(r.starts_at + dur))
-    into last_end
-  from public.reservations r
-  where r.restaurant_id = rid and r.status in ('confirmada', 'chegou')
-    and (r.starts_at at time zone tz)::date = day;
+  step := make_interval(mins => s.slot_minutes);
   return query
-  select g, (
+  with slots as (
+    select ((day + w.starts) at time zone tz) + i * step as g
+    from public.reservation_windows w
+    cross join lateral generate_series(0, floor(extract(epoch from (w.ends - w.starts)) / 60 / s.slot_minutes)::int) i
+    where w.restaurant_id = rid and w.weekday = extract(dow from day)
+    union
+    select x
+    from public.reservations r
+    cross join lateral generate_series(r.starts_at, r.starts_at + dur - interval '1 microsecond', step) x
+    where r.restaurant_id = rid and r.status in ('confirmada', 'chegou')
+      and (r.starts_at at time zone tz)::date = day
+  )
+  select sl.g, (
     select coalesce(sum(r.party), 0)::int from public.reservations r
     where r.restaurant_id = rid and r.status in ('confirmada', 'chegou')
-      and r.starts_at <= g and g < r.starts_at + dur
+      and r.starts_at <= sl.g and sl.g < r.starts_at + dur
   )
-  from generate_series(first_slot, last_end - interval '1 microsecond', make_interval(mins => s.slot_minutes)) g
-  order by g;
+  from slots sl
+  order by sl.g;
 end
 $$;
 

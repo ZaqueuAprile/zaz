@@ -17,7 +17,7 @@ create function auth.role() returns text language sql stable as $$
 $$;
 create role anon nologin;
 create role authenticated nologin;
-create role service_role nologin;
+create role service_role nologin bypassrls;
 grant usage on schema auth to anon, authenticated, service_role;
 grant usage on schema public to anon, authenticated, service_role;
 -- Como no Supabase: tabelas novas do schema public já nascem com privilégios; quem filtra é o RLS.

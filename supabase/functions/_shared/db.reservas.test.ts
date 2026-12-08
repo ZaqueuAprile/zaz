@@ -262,6 +262,80 @@ describe('reservas no banco', () => {
     })
   })
 
+  describe('ajustes da revisão', () => {
+    it('equipe altera reserva do bot a menos de 2 h e acima do limite do bot (verifica como manual)', async () => {
+      await t.asService()
+      const id = await book(L('19:00'), 4)
+      await t.as(U.atendente)
+      await t.db.query(`select change_reservation($1, $2, $3, false, $4)`, [id, L('19:00'), 12, L('18:30')])
+      const r = await row(id)
+      expect(r.party).toBe(12)
+    })
+
+    it('service role lê reservations direto (BYPASSRLS como no Supabase)', async () => {
+      await t.asService()
+      await book(L('19:00'), 2)
+      await t.asService()
+      expect((await t.db.query('select id from reservations')).rows).toHaveLength(1)
+    })
+
+    describe('almoço e jantar no mesmo dia', () => {
+      beforeEach(async () => {
+        await t.db.query(`delete from reservation_windows`)
+        await t.db.query(`insert into reservation_windows (restaurant_id, weekday, starts, ends, seats) values
+          ($1, 2, '12:00', '14:30', 20), ($1, 2, '19:00', '22:00', 40)`, [a])
+      })
+
+      it('cada janela com seus lugares; fora das duas é fora_da_janela', async () => {
+        await t.as(U.atendente)
+        await book(L('12:00'), 20, { source: 'manual' })
+        expect((await check(L('12:00'), 1, 'manual')).reason).toBe('lotado')
+        await book(L('19:00'), 40, { source: 'manual' })
+        expect((await check(L('19:00'), 1, 'manual')).reason).toBe('lotado')
+        expect((await check(L('14:30'), 1, 'manual')).ok).toBe(true)
+        expect((await check(L('22:00'), 1, 'manual')).ok).toBe(true)
+        expect((await check(L('15:00'), 1, 'manual')).reason).toBe('fora_da_janela')
+        expect((await check(L('22:30'), 1, 'manual')).reason).toBe('fora_da_janela')
+      })
+
+      it('janelas que se sobrepõem no mesmo dia são recusadas', async () => {
+        await expect(t.db.query(`insert into reservation_windows (restaurant_id, weekday, starts, ends, seats) values ($1, 2, '14:00', '15:00', 10)`, [a])).rejects.toThrow()
+        await t.db.query(`insert into reservation_windows (restaurant_id, weekday, starts, ends, seats) values ($1, 3, '14:00', '15:00', 10)`, [a])
+      })
+
+      it('free_slots_near e reserved_seats_by_slot cobrem as duas janelas', async () => {
+        await t.as(U.atendente)
+        await book(L('12:00'), 20, { source: 'manual' })
+        await book(L('13:30'), 10, { source: 'manual' })
+        await book(L('14:30'), 10, { source: 'manual' })
+        const { rows } = await t.db.query<{ s: Date }>(`select free_slots_near($1, $2, 2, 3, $3) as s`, [a, L('14:00'), NOW])
+        expect(rows.map((r) => r.s.toISOString())).toEqual([L('19:00'), L('19:30'), L('20:00')].map((x) => new Date(x).toISOString()))
+        const seats = await t.db.query<{ slot: Date; seats: number }>(`select * from reserved_seats_by_slot($1, $2)`, [a, DAY])
+        const m = new Map(seats.rows.map((r) => [r.slot.toISOString(), r.seats]))
+        const at = (h: string) => m.get(new Date(L(h)).toISOString())
+        expect(at('12:00')).toBe(20)
+        expect(at('14:30')).toBe(20)
+        expect(at('15:00')).toBe(10) // sobra do almoço
+        expect(at('15:30')).toBe(10)
+        expect(at('16:00')).toBeUndefined()
+        expect(at('19:00')).toBe(0)
+        expect(at('22:00')).toBe(0)
+        expect(at('22:30')).toBeUndefined()
+      })
+    })
+
+    it('faixa de sobra ocupada por reservas de duas janelas usa o maior número de lugares', async () => {
+      await t.db.query(`delete from reservation_windows`)
+      await t.db.query(`insert into reservation_windows (restaurant_id, weekday, starts, ends, seats) values
+        ($1, 2, '12:00', '12:00', 10), ($1, 2, '12:30', '12:30', 30)`, [a])
+      await t.as(U.atendente)
+      await book(L('12:30'), 20, { source: 'manual' })
+      // 13:00 é sobra das duas (10 e 30 lugares): 20 + 10 cabem em 30, não nos 10 da janela das 12:00.
+      await book(L('12:00'), 10, { source: 'manual' })
+      expect((await check(L('12:00'), 1, 'manual')).reason).toBe('lotado')
+    })
+  })
+
   describe('bot_metrics', () => {
     it('conta reservas do bot no período', async () => {
       await t.asService()
