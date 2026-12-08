@@ -80,6 +80,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       if (!session) {
         setMembers([])
         setEstado('carregando')
+        setPrecisaNovaSenha(false)
         return
       }
       if (evento === 'PASSWORD_RECOVERY' || ((evento === 'SIGNED_IN' || evento === 'INITIAL_SESSION') && consumirTipoAuth())) {
@@ -112,6 +113,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
     setUser(null)
     setMembers([])
     setEstado('carregando')
+    setPrecisaNovaSenha(false)
   }, [sb])
 
   const reload = useCallback(() => void carregar('manual'), [carregar])

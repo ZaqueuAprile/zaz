@@ -121,4 +121,15 @@ describe('App', () => {
     await waitFor(() => expect(screen.getByRole('button', { name: 'Salvar senha' })).toBeTruthy())
     expect(location.hash).toBe('#/nova-senha')
   })
+
+  it('sair zera a exigência de nova senha: o próximo login normal não cai nela', async () => {
+    h.members = vi.fn().mockResolvedValue(linha)
+    render(<App />)
+    await act(() => h.cb!('PASSWORD_RECOVERY', { user: USER }))
+    await screen.findByRole('button', { name: 'Salvar senha' })
+    await act(() => h.cb!('SIGNED_OUT', null))
+    await entrar()
+    await waitFor(() => expect(screen.getByText(/Aprile Centro/)).toBeTruthy())
+    expect(screen.queryByRole('button', { name: 'Salvar senha' })).toBeNull()
+  })
 })

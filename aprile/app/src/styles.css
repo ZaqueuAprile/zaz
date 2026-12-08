@@ -61,3 +61,33 @@ input,select{padding:10px 12px;border:1px solid var(--line);border-radius:8px;ba
   .bottom svg{width:22px;height:22px}
   .bottom [aria-current="page"]{color:var(--fg);font-weight:700}
 }
+
+.head{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;flex-wrap:wrap}
+.btn-line{border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 14px;font-weight:600;font-size:14px}
+.btn-line:hover{background:var(--sand)}
+.btn.perigo{background:var(--bad)}
+.perigo-txt{color:var(--bad);border-color:var(--bad)}
+.ok{color:var(--ok);font-size:14px;margin:8px 0}
+.codigo{max-width:none;margin-bottom:16px;gap:6px}
+.codigo-linha{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.codigo-valor{font-family:var(--serif);font-size:34px;font-weight:500;letter-spacing:.14em}
+.novo{max-width:520px;margin:12px 0 18px}
+.novo h2{font-size:21px}
+.lista{list-style:none;display:flex;flex-direction:column;gap:8px;margin-top:12px}
+.pessoa{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.pessoa.inativa{opacity:.7}
+.pessoa-topo{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.pessoa-topo .grow{flex:1 1 160px;min-width:0}
+.pessoa-topo b{display:block;overflow-wrap:anywhere}
+.pessoa-topo small{display:block;color:var(--muted);font-size:13px;overflow-wrap:anywhere}
+.voce{font-weight:400;color:var(--muted)}
+.av{width:38px;height:38px;border-radius:50%;background:var(--sand);display:grid;place-items:center;font-weight:700;font-size:13px;flex:none}
+.pill{font-size:12px;font-weight:600;padding:3px 10px;border-radius:99px;background:var(--sand);color:var(--muted);white-space:nowrap}
+.pill.ok{background:#e4f1e9;color:var(--ok);margin:0}
+.pessoa-painel{margin-top:12px;padding-top:12px;border-top:1px solid var(--line);display:flex;flex-direction:column;gap:14px;max-width:520px}
+.confirma{display:flex;flex-direction:column;gap:8px}
+.acoes{display:flex;gap:8px;flex-wrap:wrap}
+.desativados{margin-top:18px}
+.desativados .link{align-self:flex-start;font-size:14px}
+.pessoa-fim{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-left:auto}
+.pessoa-topo .grow{flex:1 1 150px}
