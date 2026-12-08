@@ -193,6 +193,9 @@ App web do restaurante (login, Equipe e, depois, Bot e Reservas), publicado em
    npx supabase functions deploy whatsapp-webhook --no-verify-jwt
    npx supabase functions deploy reservation-reminders --no-verify-jwt
    ```
+   Publique `whatsapp-webhook` e `reservation-reminders` só quando o módulo do bot for ligado: sem os
+   segredos do passo 4 (`ANTHROPIC_API_KEY`, `UAZAPI_BASE_URL`, `WEBHOOK_SECRET`, `CRON_SECRET`) elas
+   falham ao iniciar.
    `staff-admin` exige login (JWT, o padrão). As outras três são abertas (`verify_jwt = false`, já em
    `supabase/config.toml`) e se protegem sozinhas: PIN com limite de tentativas, `WEBHOOK_SECRET`
    e `CRON_SECRET`.

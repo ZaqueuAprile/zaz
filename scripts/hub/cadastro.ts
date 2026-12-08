@@ -69,14 +69,20 @@ function check(what: string, error: { message: string } | null): void {
   if (error) throw new Error(`${what}: ${error.message}`)
 }
 
-async function findRestaurant(db: Db, input: CadastroInput): Promise<{ id: string; code: string } | null> {
-  const q = db.from('restaurants').select('id, code')
-  const { data, error } = await (input.cnpj ? q.eq('cnpj', input.cnpj) : q.eq('name', input.name)).maybeSingle()
+type Found = { id: string; code: string; instance: string | null }
+
+async function findRestaurant(db: Db, input: CadastroInput): Promise<Found | null> {
+  const q = db.from('restaurants').select('id, code, instance')
+  const { data, error } = await (input.cnpj ? q.eq('cnpj', input.cnpj) : q.eq('name', input.name))
   check('restaurants', error)
-  return (data as { id: string; code: string } | null) ?? null
+  const rows = (data as Found[] | null) ?? []
+  if (rows.length > 1) {
+    throw new Error(`Há ${rows.length} restaurantes com este ${input.cnpj ? 'CNPJ' : 'nome'}; informe o CNPJ (--cnpj) para identificar qual é.`)
+  }
+  return rows[0] ?? null
 }
 
-async function createRestaurant(db: Db, input: CadastroInput, random: () => number): Promise<{ id: string; code: string }> {
+async function createRestaurant(db: Db, input: CadastroInput, random: () => number): Promise<Found> {
   for (let attempt = 0; attempt < 20; attempt++) {
     const code = randomCode(random)
     const taken = await db.from('restaurants').select('id').eq('code', code).maybeSingle()
@@ -93,7 +99,7 @@ async function createRestaurant(db: Db, input: CadastroInput, random: () => numb
     }).select('id').single()
     if (error && (error as { code?: string }).code === '23505') continue // código (ou instância) tomado entre a checagem e o insert
     check('restaurants', error)
-    return { id: (data as { id: string }).id, code }
+    return { id: (data as { id: string }).id, code, instance: null }
   }
   throw new Error('Não consegui gerar um código livre para o restaurante.')
 }
@@ -116,8 +122,9 @@ async function ensureUser(db: Db, email: string, hubUrl: string, log: (m: string
     if (again) return again
   }
   check('inviteUserByEmail', error)
+  if (!data?.user) throw new Error('inviteUserByEmail: resposta sem usuário')
   log(`Convite enviado para ${email}.`)
-  return data.user!.id
+  return data.user.id
 }
 
 async function ensureMember(
@@ -131,6 +138,13 @@ async function ensureMember(
     return
   }
   const userId = await ensureUser(db, email, hubUrl, log)
+  const same = await db.from('members').select('id', { count: 'exact', head: true })
+    .eq('restaurant_id', restaurantId).eq('user_id', userId)
+  check('members', same.error)
+  if ((same.count ?? 0) > 0) {
+    log(`${email} já é membro deste restaurante com outro papel ou e-mail; não criei o membro ${role}.`)
+    return
+  }
   const ins = await db.from('members').insert({ restaurant_id: restaurantId, user_id: userId, role, name, email })
   check('members', ins.error)
 }
@@ -138,10 +152,28 @@ async function ensureMember(
 export async function cadastrar(db: Db, input: CadastroInput, opts: CadastroOptions): Promise<CadastroResult> {
   const log = opts.log ?? (() => {})
   const random = opts.random ?? Math.random
-  let restaurant = await findRestaurant(db, input)
-  const created = !restaurant
-  if (restaurant) log(`Restaurante já existe (código ${restaurant.code}); completando o que falta.`)
-  else restaurant = await createRestaurant(db, input, random)
+  const found = await findRestaurant(db, input)
+  const created = !found
+  let restaurant: Found
+  if (found) {
+    restaurant = found
+    log(`Restaurante já existe (código ${restaurant.code}); completando o que falta.`)
+    const patch: Record<string, unknown> = {}
+    if (input.instance) {
+      const old = restaurant.instance
+      if (old && old !== input.instance && !old.startsWith('pendente-')) {
+        log(`Aviso: a instância "${old}" está sendo substituída por "${input.instance}".`)
+      }
+      patch.instance = input.instance
+    }
+    if (input.teamPhone) patch.team_phone = input.teamPhone
+    if (Object.keys(patch).length) {
+      const up = await db.from('restaurants').update(patch).eq('id', restaurant.id)
+      check('restaurants', up.error)
+    }
+  } else {
+    restaurant = await createRestaurant(db, input, random)
+  }
   const { id } = restaurant
 
   if (input.instanceToken) {
