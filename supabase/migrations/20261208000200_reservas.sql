@@ -226,6 +226,9 @@ begin
   if p_starts is null or p_party is null or p_party <= 0 then
     raise exception 'reserva inválida' using errcode = '22023';
   end if;
+  -- null não pode pular checagens: force null = false, p_now null = now().
+  p_force := coalesce(p_force, false);
+  p_now := coalesce(p_now, now());
   s := public.reservation_settings_of(rid);
   dur := make_interval(mins => s.table_minutes);
   loc := p_starts at time zone tz;
@@ -323,6 +326,7 @@ declare
   new_id uuid;
 begin
   perform public.reservation_gate(rid, source);
+  force := coalesce(force, false);
   if force and not public.has_role(rid, array['dona', 'gerente', 'suporte']) then
     raise exception 'sem permissão para forçar' using errcode = '42501';
   end if;
@@ -360,6 +364,7 @@ begin
     raise exception 'reserva não encontrada' using errcode = 'P0002';
   end if;
   perform public.reservation_gate(r.restaurant_id, 'manual');
+  force := coalesce(force, false);
   if force and not public.has_role(r.restaurant_id, array['dona', 'gerente', 'suporte']) then
     raise exception 'sem permissão para forçar' using errcode = '42501';
   end if;
@@ -374,7 +379,8 @@ begin
 end
 $$;
 
--- Muda a situação. Voltar para uma situação ativa confere a lotação de novo (só lotado barra).
+-- Muda a situação. Voltar para uma situação ativa verifica a reserva de novo (como 'manual', sem force):
+-- qualquer razão (fora_da_janela, bloqueado, lotado) barra.
 create function public.set_reservation_status(id uuid, status text) returns void
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -392,7 +398,7 @@ begin
   if status in ('confirmada', 'chegou') and r.status not in ('confirmada', 'chegou') then
     perform public.reservation_lock(r.restaurant_id, r.starts_at);
     why := public.reservation_check_core(r.restaurant_id, r.starts_at, r.party, 'manual', r.id, now(), false);
-    if why = 'lotado' then
+    if why is not null then
       raise exception using message = why, errcode = 'RSV01';
     end if;
   end if;

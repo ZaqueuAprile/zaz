@@ -132,6 +132,18 @@ describe('reservas no banco', () => {
       expect(rows[0].slot.toISOString()).toBe(new Date(L('19:00')).toISOString())
     })
 
+    it('grupo que cabe em 23:00/23:30 mas estoura só na sobra 00:00 usa os lugares da terça', async () => {
+      await t.db.query(`update reservation_windows set ends = '23:30' where restaurant_id = $1`, [a])
+      await t.db.query(`insert into reservation_windows (restaurant_id, weekday, starts, ends, seats) values ($1, 3, '19:00', '21:30', 100)`, [a])
+      // Linha gravada direto (sem as funções) que ocupa só 00:00–01:30 de quarta, fora de qualquer janela.
+      await t.db.query(`insert into reservations (restaurant_id, name, phone, party, starts_at, source) values ($1, 'x', '1', 5, $2, 'manual')`,
+        [a, L('00:00', '2026-12-16')])
+      await t.as(U.atendente)
+      // 23:30: faixa 23:30 tem 26 (cabe); 00:00 tem 26 + 5 = 31 > 30 da terça.
+      expect((await check(L('23:30'), 26, 'manual')).reason).toBe('lotado')
+      expect((await check(L('23:30'), 25, 'manual')).ok).toBe(true)
+    })
+
     it('"hoje" no fuso: 22:00 UTC (19:00 local) aceita 21:30 local de hoje e amanhã às 21:30 é outro dia', async () => {
       const now = '2026-12-15T22:00:00Z'
       await t.asService()
@@ -175,13 +187,19 @@ describe('reservas no banco', () => {
     it('situações aceitas e updated_at', async () => {
       await t.as(U.atendente)
       const id = await book(L('19:00'), 4, { source: 'manual' })
+      // Recua updated_at (sem o trigger) para a asserção poder falhar.
+      await t.db.exec('reset role')
+      await t.db.exec(`set session_replication_role = replica`)
+      await t.db.query(`update reservations set updated_at = '2000-01-01T00:00:00Z' where id = $1`, [id])
+      await t.db.exec(`set session_replication_role = origin`)
       const before = (await row(id)).updated_at
+      expect(new Date(before).toISOString()).toBe('2000-01-01T00:00:00.000Z')
       await t.as(U.atendente)
       await expect(t.db.query(`select set_reservation_status($1, 'sumiu')`, [id])).rejects.toThrow()
       await t.db.query(`select set_reservation_status($1, 'chegou')`, [id])
       const r = await row(id)
       expect(r.status).toBe('chegou')
-      expect(new Date(r.updated_at).getTime()).toBeGreaterThanOrEqual(new Date(before).getTime())
+      expect(new Date(r.updated_at).getTime()).toBeGreaterThan(new Date(before).getTime())
     })
 
     it('reativar uma cancelada num horário lotado falha', async () => {
@@ -263,6 +281,35 @@ describe('reservas no banco', () => {
   })
 
   describe('ajustes da revisão', () => {
+    it('force = null não pula a lotação nem a permissão', async () => {
+      await t.as(U.atendente)
+      await book(L('19:00'), 30, { source: 'manual' })
+      await expect(t.db.query(`select book_reservation($1, $2, 50, 'X', '1', '', 'manual', null, null, $3)`, [a, L('19:00'), NOW]))
+        .rejects.toThrow('lotado')
+      const id = await book(L('21:30'), 2, { source: 'manual' })
+      await t.as(U.atendente)
+      await expect(t.db.query(`select change_reservation($1, $2, 50, null, $3)`, [id, L('19:00'), NOW])).rejects.toThrow('lotado')
+      await t.asService()
+      await expect(t.db.query(`select book_reservation($1, $2, 20, 'X', '1', '', 'bot', null, null, $3)`, [a, L('21:00'), NOW]))
+        .rejects.toThrow('grupo_grande')
+    })
+
+    it('p_now = null usa now() e não pula a antecedência', async () => {
+      await t.asService()
+      expect((await check('2028-12-12T19:00:00-03:00', 2, 'bot', null as unknown as string)).reason).toBe('antecedencia')
+    })
+
+    it('reativar falha por qualquer razão (bloqueio) e confere a lotação', async () => {
+      await t.as(U.atendente)
+      const id = await book(L('20:00'), 4, { source: 'manual' })
+      await t.db.query(`select cancel_reservation($1)`, [id])
+      await t.db.exec('reset role')
+      await t.db.query(`insert into reservation_blocks (restaurant_id, starts_at, ends_at) values ($1, $2, $3)`, [a, L('20:00'), L('21:00')])
+      await t.as(U.atendente)
+      await expect(t.db.query(`select set_reservation_status($1, 'confirmada')`, [id])).rejects.toThrow('bloqueado')
+      expect((await row(id)).status).toBe('cancelada')
+    })
+
     it('equipe altera reserva do bot a menos de 2 h e acima do limite do bot (verifica como manual)', async () => {
       await t.asService()
       const id = await book(L('19:00'), 4)
