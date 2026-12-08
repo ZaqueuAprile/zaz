@@ -66,3 +66,10 @@ it('service_role tem execute explícito nas duas funções', async () => {
     has_function_privilege('service_role', 'public.auth_user_id_by_email(text)', 'execute') as b`)
   expect(rows[0]).toEqual({ a: true, b: true })
 })
+
+it('o unique (restaurant_id, user_id) de members se chama members_restaurant_id_user_id_key', async () => {
+  const t = await createTestDb()
+  const { rows } = await t.db.query<{ conname: string }>(
+    `select conname from pg_constraint where conrelid = 'public.members'::regclass and contype = 'u'`)
+  expect(rows.map((r) => r.conname)).toContain('members_restaurant_id_user_id_key')
+})

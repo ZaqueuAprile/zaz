@@ -9,6 +9,8 @@ import type { Member, Role, StaffStore } from './staff.ts'
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const isUuid = (s: string) => UUID.test(s)
+/** Nome (padrão do Postgres) do unique (restaurant_id, user_id) de members, da migração 20261208000000_hub_base. */
+const MEMBER_USER_UNIQUE = 'members_restaurant_id_user_id_key'
 
 function check(what: string, error: { message: string } | null): void {
   if (error) throw new Error(`Supabase ${what}: ${error.message}`)
@@ -118,7 +120,9 @@ export function createStaffAdminOps(db: SupabaseClient): StaffAdminOps {
         restaurant_id: m.restaurantId, user_id: m.userId, name: m.name, phone: m.phone, role: m.role, email: m.email,
         pin_hash: m.pinHash,
       }).select('id').single()
-      if (error && (error as { code?: string }).code === '23505') throw new HttpError(409, 'already_member')
+      if (error && (error as { code?: string }).code === '23505' && error.message.includes(MEMBER_USER_UNIQUE)) {
+        throw new HttpError(409, 'already_member')
+      }
       check('members', error)
       return (data as { id: string }).id
     },
@@ -140,6 +144,8 @@ export function createStaffAdminOps(db: SupabaseClient): StaffAdminOps {
       if (patch.name !== undefined) row.name = patch.name
       if (patch.phone !== undefined) row.phone = patch.phone
       if (patch.pinHash !== undefined) row.pin_hash = patch.pinHash
+      if (patch.pinFailures !== undefined) row.pin_failures = patch.pinFailures
+      if (patch.pinLockedUntil !== undefined) row.pin_locked_until = patch.pinLockedUntil
       if (patch.active !== undefined) row.active = patch.active
       const { error } = await db.from('members').update(row).eq('id', id)
       check('members', error)

@@ -147,6 +147,8 @@ describe('createStaffAdminOps', () => {
     expect(f.tables.members.at(-1)).toMatchObject({
       user_id: 'u7', role: 'atendente', active: false, pin_hash: 'h2', name: 'Eva S', phone: null,
     })
+    await ops.updateMember(id, { pinFailures: 0, pinLockedUntil: null })
+    expect(f.log.at(-1)!.payload).toEqual({ pin_failures: 0, pin_locked_until: null })
     await ops.updateMember(id, { name: 'Só nome' })
     expect(f.log.at(-1)!.payload).toEqual({ name: 'Só nome' })
 
@@ -173,10 +175,21 @@ describe('createStaffAdminOps', () => {
 
   it('insertMember: violação de unique (restaurante, usuário) vira 409 already_member', async () => {
     const f = fake()
-    f.failNext = { table: 'members', error: { message: 'duplicate key', code: '23505' } }
-    await expect(createStaffAdminOps(client(f)).insertMember({
+    const row = { restaurantId: R1, userId: 'u2', name: 'Bia', phone: null, role: 'gerente' as const, email: 'b@x.com', pinHash: null }
+    const ops = createStaffAdminOps(client(f))
+    f.failNext = { table: 'members', error: {
+      message: 'duplicate key value violates unique constraint "members_restaurant_id_user_id_key"', code: '23505' } }
+    await expect(ops.insertMember(row)).rejects.toEqual(new HttpError(409, 'already_member'))
+  })
+
+  it('insertMember: outra violação de unique não vira already_member', async () => {
+    const f = fake()
+    f.failNext = { table: 'members', error: { message: 'duplicate key value violates unique constraint "members_pkey"', code: '23505' } }
+    const err = await createStaffAdminOps(client(f)).insertMember({
       restaurantId: R1, userId: 'u2', name: 'Bia', phone: null, role: 'gerente', email: 'b@x.com', pinHash: null,
-    })).rejects.toEqual(new HttpError(409, 'already_member'))
+    }).catch((e: unknown) => e)
+    expect(err).not.toBeInstanceOf(HttpError)
+    expect(String(err)).toMatch(/members_pkey/)
   })
 
   it('inviteUser convida por e-mail; e-mail já cadastrado vira 409 email_exists', async () => {

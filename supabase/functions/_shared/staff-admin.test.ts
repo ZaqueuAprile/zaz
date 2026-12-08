@@ -132,6 +132,16 @@ describe('staffAdmin: create', () => {
     expect(members).toHaveLength(1)
   })
 
+  it('e-mail do domínio sintético dos PINs -> 400 invalid_email', async () => {
+    const s = setup('dona')
+    s.authUsers['staff-x@hub.aprile.invalid'] = 'u-pin'
+    expect(await s.run(create({ role: 'gerente', pin: undefined, email: 'staff-x@HUB.Aprile.INVALID' })))
+      .toEqual({ status: 400, body: { error: 'invalid_email' } })
+    expect(await s.run(create({ email: 'staff-x@hub.aprile.invalid' }))).toEqual({ status: 400, body: { error: 'invalid_email' } })
+    expect(s.members).toHaveLength(1)
+    expect(s.calls).toEqual([])
+  })
+
   it('falha no Auth desfaz o membro criado', async () => {
     const s = setup('dona')
     s.fail.create = new Error('boom')
@@ -149,7 +159,7 @@ describe('staffAdmin: update', () => {
     const t = s.add({ role: 'atendente', userId: 'u5', pinHash: 'old' })
     const res = await s.run({ action: 'update', memberId: t.id, name: 'Novo', phone: null, pin: '654321', active: false, role: 'cozinha' })
     expect(res).toEqual({ status: 200, body: { ok: true } })
-    expect(t).toMatchObject({ name: 'Novo', phone: null, active: false, role: 'cozinha' })
+    expect(t).toMatchObject({ name: 'Novo', phone: null, active: false, role: 'cozinha', pinFailures: 0, pinLockedUntil: null })
     expect(await verifyPin('654321', t.pinHash!)).toBe(true)
   })
 
@@ -166,6 +176,15 @@ describe('staffAdmin: update', () => {
     const s = setup('dona')
     expect(await s.run({ action: 'update', memberId: s.members[0].id, role: 'suporte' })).toEqual({ status: 403, body: { error: 'own_role' } })
     expect((await s.run({ action: 'update', memberId: s.members[0].id, role: 'dona', name: 'Eu' })).status).toBe(200)
+  })
+
+  it('PIN novo zera falhas e destrava; sem PIN novo não mexe', async () => {
+    const s = setup('dona')
+    const t = s.add({ role: 'cozinha', pinHash: 'old' })
+    await s.run({ action: 'update', memberId: t.id, name: 'x' })
+    expect(s.calls.at(-1)).toBe('update name')
+    await s.run({ action: 'update', memberId: t.id, pin: '111222' })
+    expect(s.calls.at(-1)).toBe('update pinFailures,pinHash,pinLockedUntil')
   })
 
   it('ninguém desativa a si mesmo', async () => {

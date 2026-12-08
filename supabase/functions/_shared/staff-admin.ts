@@ -26,6 +26,8 @@ export type MemberPatch = Partial<{
   name: string
   phone: string | null
   pinHash: string
+  pinFailures: number
+  pinLockedUntil: null
   active: boolean
 }>
 
@@ -54,6 +56,8 @@ const ROLES: readonly Role[] = ['dona', 'gerente', 'atendente', 'cozinha', 'supo
 const PIN_ROLES: readonly Role[] = ['atendente', 'cozinha']
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
+/** Domínio dos e-mails sintéticos de quem entra por PIN (ver staffEmail). */
+const SYNTHETIC_DOMAIN = '@hub.aprile.invalid'
 
 const isRole = (v: unknown): v is Role => ROLES.includes(v as Role)
 const isPinRole = (r: Role) => PIN_ROLES.includes(r)
@@ -81,6 +85,8 @@ async function create(ops: StaffAdminOps, caller: string, b: Body): Promise<Http
   if (!isRole(b.role)) return fail(400, 'invalid_role')
   if (!validName(b.name)) return fail(400, 'invalid_name')
   if (!validPhone(b.phone)) return fail(400, 'invalid_phone')
+  // Nunca ligar um usuário de PIN a uma função de e-mail (nem reaproveitar o domínio sintético).
+  if (typeof b.email === 'string' && b.email.trim().toLowerCase().endsWith(SYNTHETIC_DOMAIN)) return fail(400, 'invalid_email')
   const restaurantId = b.restaurantId
   const role = b.role
 
@@ -152,7 +158,12 @@ async function update(ops: StaffAdminOps, caller: string, b: Body): Promise<Http
   if (b.name !== undefined) patch.name = (b.name as string).trim()
   if (b.phone !== undefined) patch.phone = b.phone as string | null
   if (b.active !== undefined) patch.active = b.active as boolean
-  if (b.pin !== undefined) patch.pinHash = await hashPin(b.pin as string)
+  if (b.pin !== undefined) {
+    // PIN novo recomeça do zero: zera as falhas e tira o bloqueio.
+    patch.pinHash = await hashPin(b.pin as string)
+    patch.pinFailures = 0
+    patch.pinLockedUntil = null
+  }
   await ops.updateMember(target.id, patch)
   return { status: 200, body: { ok: true } }
 }
