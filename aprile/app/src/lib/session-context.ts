@@ -1,0 +1,26 @@
+import type { User } from '@supabase/supabase-js'
+import { createContext, useContext } from 'react'
+import type { Role } from './can'
+
+export interface Membership {
+  restaurantId: string
+  name: string
+  role: Role
+}
+
+export interface SessionValue {
+  loading: boolean
+  user: User | null
+  members: Membership[]
+  current: { restaurantId: string; role: Role } | null
+  setCurrent(restaurantId: string): void
+  logout(): Promise<void>
+}
+
+export const Ctx = createContext<SessionValue | null>(null)
+
+export function useSession(): SessionValue {
+  const v = useContext(Ctx)
+  if (!v) throw new Error('useSession fora do SessionProvider')
+  return v
+}
