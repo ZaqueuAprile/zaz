@@ -45,21 +45,39 @@ export function parseWebhook(body: unknown): IncomingMessage | null {
 export interface UazapiClient {
   sendText(to: string, text: string): Promise<void>
   sendTyping(to: string, ms: number): Promise<void>
+  markRead(messageIds: string[]): Promise<void>
+  instanceStatus(): Promise<'connected' | 'disconnected' | 'connecting'>
+  connect(): Promise<{ status: 'connected' | 'connecting'; qrcode?: string }>
 }
 
 export function createUazapiClient(baseUrl: string, instanceToken: string, fetchFn: typeof fetch = fetch): UazapiClient {
   const base = baseUrl.replace(/\/+$/, '')
-  async function post(path: string, body: Obj) {
+  async function call(method: 'GET' | 'POST', path: string, body?: Obj): Promise<unknown> {
     const res = await fetchFn(base + path, {
-      method: 'POST',
+      method,
       headers: { 'Content-Type': 'application/json', token: instanceToken },
-      body: JSON.stringify(body),
+      body: body ? JSON.stringify(body) : undefined,
       signal: AbortSignal.timeout(10_000),
     })
     if (!res.ok) throw new Error(`uazapi ${path} respondeu ${res.status}`)
+    return await res.json().catch(() => ({}))
   }
+  const post = async (path: string, body: Obj) => { await call('POST', path, body) }
+  // A uazapi pode devolver o estado na raiz ou dentro de `instance`.
+  const inner = (v: unknown): Obj => (isObj(v) && isObj(v.instance) ? v.instance : isObj(v) ? v : {})
   return {
     sendText: (to, text) => post('/send/text', { number: to, text }),
     sendTyping: (to, ms) => post('/message/presence', { number: to, presence: 'composing', delay: ms }),
+    // Rotas assumidas da uazapi v2; confirmar com a documentação da instância.
+    markRead: (ids) => post('/message/markread', { id: ids }),
+    async instanceStatus() {
+      const s = str(inner(await call('GET', '/instance/status')).status).toLowerCase()
+      return s === 'connected' || s === 'connecting' ? s : 'disconnected'
+    },
+    async connect() {
+      const i = inner(await call('POST', '/instance/connect', {}))
+      const qrcode = str(i.qrcode) || undefined
+      return { status: str(i.status).toLowerCase() === 'connected' ? 'connected' : 'connecting', qrcode }
+    },
   }
 }

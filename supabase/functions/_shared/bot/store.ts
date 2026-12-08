@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import type { BrainReply } from './brain.ts'
-import { validateKnowledge, type Knowledge } from './knowledge.ts'
+import { validateKnowledge, type Knowledge, type OpeningRange } from './knowledge.ts'
 import type { Conversation, Lang, Restaurant, StoredMessage } from './types.ts'
 
 export type SaveInput = StoredMessage & { externalId?: string; tokens?: BrainReply['usage'] }
@@ -12,12 +12,17 @@ export interface Store {
   history(convId: string, limit: number): Promise<StoredMessage[]>
   setPause(convId: string, until: Date | null): Promise<void>
   setLang(convId: string, lang: Lang): Promise<void>
+  openingHours(rid: string): Promise<OpeningRange[]>
+  saveHandoff(rid: string, convId: string, reason: string, lastText: string): Promise<void>
+  instanceToken(rid: string): Promise<string>
 }
 
 export class FakeStore implements Store {
   restaurants: { restaurant: Restaurant; knowledge: Knowledge }[] = []
   conversations: Conversation[] = []
   messages: (SaveInput & { convId: string })[] = []
+  hours: Record<string, OpeningRange[]> = {}
+  handoffs: { restaurantId: string; convId: string; reason: string; lastText: string }[] = []
 
   seed(restaurant: Restaurant, knowledge: Knowledge) {
     this.restaurants.push({ restaurant, knowledge })
@@ -49,6 +54,17 @@ export class FakeStore implements Store {
   }
   async setLang(convId: string, lang: Lang) {
     this.conversations.find((x) => x.id === convId)!.lang = lang
+  }
+  async openingHours(rid: string) {
+    return this.hours[rid] ?? []
+  }
+  async saveHandoff(rid: string, convId: string, reason: string, lastText: string) {
+    this.handoffs.push({ restaurantId: rid, convId, reason, lastText })
+  }
+  async instanceToken(rid: string) {
+    const f = this.restaurants.find((x) => x.restaurant.id === rid)
+    if (!f) throw new Error(`Restaurante ${rid} não encontrado`)
+    return f.restaurant.instanceToken
   }
 }
 
@@ -113,6 +129,20 @@ export function createSupabaseStore(url: string, serviceKey: string): Store {
     async setLang(convId, lang) {
       const { error } = await db.from('conversations').update({ lang }).eq('id', convId)
       fail('setLang', error)
+    },
+    async openingHours(rid) {
+      const { data, error } = await db.from('opening_hours').select('weekday, opens, closes').eq('restaurant_id', rid)
+      fail('openingHours', error)
+      return (data ?? []).map((h) => ({ weekday: h.weekday, opens: String(h.opens).slice(0, 5), closes: String(h.closes).slice(0, 5) }))
+    },
+    async saveHandoff(rid, convId, reason, lastText) {
+      const { error } = await db.from('handoffs').insert({ restaurant_id: rid, conversation_id: convId, reason, last_text: lastText })
+      fail('saveHandoff', error)
+    },
+    async instanceToken(rid) {
+      const { data, error } = await db.from('restaurant_secrets').select('instance_token').eq('restaurant_id', rid).single()
+      fail('instanceToken', error)
+      return data!.instance_token as string
     },
   }
 }

@@ -72,3 +72,37 @@ describe('outros tipos', () => {
     expect(m.kind).toBe('other')
   })
 })
+
+describe('leitura e conexão', () => {
+  const mk = (resp: unknown) => {
+    const calls: { url: string; init: RequestInit }[] = []
+    const f = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init })
+      return new Response(JSON.stringify(resp), { status: 200 })
+    }) as unknown as typeof fetch
+    return { calls, c: createUazapiClient('https://x.uazapi.com', 'tok', f) }
+  }
+  it('markRead envia os ids', async () => {
+    const { calls, c } = mk({})
+    await c.markRead(['a', 'b'])
+    expect(calls[0].url).toBe('https://x.uazapi.com/message/markread')
+    expect(calls[0].init.method).toBe('POST')
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ id: ['a', 'b'] })
+  })
+  it('instanceStatus lê o estado', async () => {
+    const { calls, c } = mk({ instance: { status: 'connected' } })
+    expect(await c.instanceStatus()).toBe('connected')
+    expect(calls[0].url).toBe('https://x.uazapi.com/instance/status')
+    expect(calls[0].init.method).toBe('GET')
+    expect((calls[0].init.headers as Record<string, string>).token).toBe('tok')
+  })
+  it('instanceStatus desconhecido vira disconnected', async () => {
+    expect(await mk({ status: 'xyz' }).c.instanceStatus()).toBe('disconnected')
+  })
+  it('connect devolve o qrcode', async () => {
+    const { calls, c } = mk({ instance: { status: 'connecting', qrcode: 'data:image/png;base64,AAA' } })
+    expect(await c.connect()).toEqual({ status: 'connecting', qrcode: 'data:image/png;base64,AAA' })
+    expect(calls[0].url).toBe('https://x.uazapi.com/instance/connect')
+    expect(calls[0].init.method).toBe('POST')
+  })
+})

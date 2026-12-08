@@ -25,6 +25,8 @@ let sent: { to: string; text: string }[]
 let brainCalls: number
 let brainImpl: () => Promise<BrainReply>
 let now: Date
+let marked: string[][]
+let markReadImpl: () => Promise<void>
 
 const ok = (reply: string, handoff = false, reason = ''): BrainReply =>
   ({ reply, handoff, reason, lang: 'pt', usage: { input: 10, output: 5, cacheRead: 0 } })
@@ -35,6 +37,9 @@ function deps(): Deps {
     uazapi: () => ({
       sendText: async (to, text) => { sent.push({ to, text }) },
       sendTyping: async () => {},
+      markRead: async (ids) => { marked.push(ids); await markReadImpl() },
+      instanceStatus: async () => 'connected',
+      connect: async () => ({ status: 'connected' }),
     }),
     brain: async () => { brainCalls++; return brainImpl() },
     now: () => now,
@@ -47,12 +52,45 @@ beforeEach(() => {
   store = new FakeStore()
   store.seed({ ...r }, validateKnowledge(exemplo))
   sent = []
+  marked = []
+  markReadImpl = async () => {}
   brainCalls = 0
   brainImpl = async () => ok('Abrimos às 18h, até as 23h.')
   now = new Date('2026-11-20T21:00:00Z')
 })
 
 describe('handleWebhook', () => {
+  it('marca a mensagem como lida e segue se isso falhar', async () => {
+    const b = body()
+    await handleWebhook(deps(), b)
+    expect(marked).toEqual([[b.message.messageid]])
+    markReadImpl = async () => { throw new Error('uazapi fora') }
+    const res = await handleWebhook(deps(), body())
+    expect(res.outcome).toBe('replied')
+    expect(sent).toHaveLength(2)
+  })
+
+  it('registra a passagem pedida pelo cliente', async () => {
+    const res = await handleWebhook(deps(), body({ text: 'quero falar com um atendente' }))
+    expect(res.outcome).toBe('handoff')
+    expect(store.handoffs).toEqual([
+      { restaurantId: 'r1', convId: 'c1', reason: 'cliente pediu para falar com uma pessoa', lastText: 'quero falar com um atendente' },
+    ])
+  })
+
+  it('registra a passagem pedida pela IA, uma vez só', async () => {
+    brainImpl = async () => ok('Vou chamar a equipe.', true, 'reclamação')
+    await handleWebhook(deps(), body())
+    expect(store.handoffs.map((h) => h.reason)).toEqual(['reclamação'])
+  })
+
+  it('falha ao registrar a passagem não impede o alerta nem a resposta', async () => {
+    store.saveHandoff = async () => { throw new Error('banco fora') }
+    const res = await handleWebhook(deps(), body({ text: 'quero falar com um atendente' }))
+    expect(res.outcome).toBe('handoff')
+    expect(sent.some((s) => s.to === r.teamPhone)).toBe(true)
+  })
+
   it('responde o cliente e guarda a resposta', async () => {
     const res = await handleWebhook(deps(), body())
     expect(res).toEqual({ status: 200, outcome: 'replied' })
@@ -151,6 +189,9 @@ describe('correções da revisão', () => {
     d.uazapi = () => ({
       sendText: async (to, text) => { if (to === CLIENT) throw new Error('uazapi 500'); sent.push({ to, text }) },
       sendTyping: async () => {},
+      markRead: async () => {},
+      instanceStatus: async () => 'connected',
+      connect: async () => ({ status: 'connected' }),
     })
     const res = await handleWebhook(d, body())
     expect(res).toEqual({ status: 200, outcome: 'failure' })

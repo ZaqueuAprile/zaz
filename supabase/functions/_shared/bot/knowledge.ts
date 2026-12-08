@@ -44,7 +44,21 @@ export function validateKnowledge(data: unknown): Knowledge {
 
 const brl = (v: number) => 'R$ ' + v.toFixed(2).replace('.', ',').replace(/\B(?=(\d{3})+(?!\d))/g, '.')
 
-export function buildSystemPrompt(r: Restaurant, k: Knowledge): string {
+export interface OpeningRange { weekday: number; opens: string; closes: string }
+
+const DAY_NAMES = ['Domingo', 'Segunda', 'Terça', 'Quarta', 'Quinta', 'Sexta', 'Sábado']
+
+/** "Segunda: fechado", "Terça: 18:00–23:00", várias faixas separadas por ", ". */
+export function formatHours(hours: OpeningRange[]): string[] {
+  return DAY_NAMES.map((name, d) => {
+    const ranges = hours.filter((h) => h.weekday === d)
+      .sort((a, b) => a.opens.localeCompare(b.opens))
+      .map((h) => `${h.opens.slice(0, 5)}–${h.closes.slice(0, 5)}`)
+    return `${name}: ${ranges.length ? ranges.join(', ') : 'fechado'}`
+  })
+}
+
+export function buildSystemPrompt(r: Restaurant, k: Knowledge, hours: OpeningRange[] = []): string {
   const byCat = new Map<string, Dish[]>()
   for (const d of k.menu.filter((x) => x.available)) {
     if (!byCat.has(d.category)) byCat.set(d.category, [])
@@ -67,7 +81,7 @@ export function buildSystemPrompt(r: Restaurant, k: Knowledge): string {
     k.tone ? `- Tom: ${k.tone}` : '',
     '',
     `# ${r.name}`,
-    `Horário: ${k.hours}`,
+    ...(hours.length ? ['Horário:', ...formatHours(hours).map((l) => `- ${l}`)] : [`Horário: ${k.hours}`]),
     `Endereço: ${k.address}`,
     `Pagamento: ${k.payment}`,
     `Entrega: ${k.delivery}`,

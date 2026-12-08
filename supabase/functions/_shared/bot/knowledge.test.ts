@@ -41,6 +41,17 @@ describe('buildSystemPrompt', () => {
   it('é determinístico', () => {
     expect(buildSystemPrompt(r, k)).toBe(p)
   })
+  it('lista o horário estruturado por dia', () => {
+    const hs = buildSystemPrompt(r, k, [
+      { weekday: 2, opens: '18:00:00', closes: '23:00:00' },
+      { weekday: 3, opens: '12:00', closes: '15:00' },
+      { weekday: 3, opens: '18:00', closes: '23:00' },
+    ])
+    expect(hs).toContain('Segunda: fechado')
+    expect(hs).toContain('Terça: 18:00–23:00')
+    expect(hs).toContain('Quarta: 12:00–15:00, 18:00–23:00')
+    expect(hs).toContain('Domingo: fechado')
+  })
 })
 
 describe('buildMessages', () => {

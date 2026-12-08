@@ -16,7 +16,9 @@ create role anon nologin;
 create role authenticated nologin;
 create role service_role nologin;
 grant usage on schema auth to anon, authenticated;
-grant usage on schema public to anon, authenticated;
+grant usage on schema public to anon, authenticated, service_role;
+-- Como no Supabase: tabelas novas do schema public já nascem com privilégios; quem filtra é o RLS.
+alter default privileges in schema public grant select, insert, update, delete on tables to anon, authenticated, service_role;
 `
 
 export async function createTestDb(): Promise<{ db: PGlite; as(userId: string | null): Promise<void> }> {
