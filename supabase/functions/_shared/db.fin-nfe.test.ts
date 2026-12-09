@@ -170,6 +170,49 @@ describe('notas da SEFAZ (banco)', () => {
       expect((await t.db.query<{ uf: string }>(`select uf from fin_settings where restaurant_id = $1`, [b])).rows[0].uf).toBe('MG')
       expect((await t.db.query<{ uf: string }>(`select uf from fin_settings where restaurant_id = $1`, [a])).rows[0].uf).toBe('BA')
     })
+    it('trocar o CNPJ zera a busca; certificado de outra raiz é apagado', async () => {
+      await t.db.query(`update restaurants set cnpj = '12345678000195' where id = $1`, [a])
+      await t.as(U.suporte)
+      await t.db.query(`select fin_set_cnpj($1, '12345678000195', 'BA')`, [a])
+      await t.asService()
+      // mesmo CNPJ: nada muda
+      expect((await t.db.query<{ ult_nsu: string }>(`select ult_nsu from fin_nfe_sync where restaurant_id = $1`, [a])).rows[0].ult_nsu)
+        .toBe('000000000000010')
+      await t.as(U.suporte)
+      // mesma raiz (filial): busca zerada, certificado fica
+      await t.db.query(`select fin_set_cnpj($1, '12.345.678/0002-76', 'BA')`, [a])
+      await t.asService()
+      expect((await t.db.query(`select ult_nsu, max_nsu, proxima_em, ultimo_erro from fin_nfe_sync where restaurant_id = $1`, [a])).rows[0])
+        .toEqual({ ult_nsu: '000000000000000', max_nsu: '000000000000000', proxima_em: null, ultimo_erro: null })
+      expect(await contar('fin_nfe_certificados')).toBe(1)
+      await t.db.query(`update fin_nfe_sync set ult_nsu = '000000000000020' where restaurant_id = $1`, [a])
+      await t.as(U.suporte)
+      // outra raiz: certificado apagado e busca zerada
+      await t.db.query(`select fin_set_cnpj($1, '98765432000198', 'BA')`, [a])
+      await t.asService()
+      expect(await contar('fin_nfe_certificados')).toBe(0)
+      expect((await t.db.query<{ ult_nsu: string }>(`select ult_nsu from fin_nfe_sync where restaurant_id = $1`, [a])).rows[0].ult_nsu)
+        .toBe('000000000000000')
+    })
+
+    it('UF só muda pelo suporte (ou pelo servidor)', async () => {
+      await t.as(U.dona)
+      await expect(t.db.query(`update fin_settings set uf = 'SP' where restaurant_id = $1`, [a])).rejects.toMatchObject(priv)
+      // a dona continua mexendo no resto da configuração
+      await t.db.query(`update fin_settings set gerente_liberada = false where restaurant_id = $1`, [a])
+      await t.as(U.suporte)
+      await t.db.query(`update fin_settings set uf = 'SP' where restaurant_id = $1`, [a])
+      await t.asService()
+      await t.db.query(`update fin_settings set uf = 'RJ' where restaurant_id = $1`, [a])
+      expect((await t.db.query<{ uf: string }>(`select uf from fin_settings where restaurant_id = $1`, [a])).rows[0].uf).toBe('RJ')
+    })
+  })
+
+  describe('ciência', () => {
+    it('fin_nfe tem ciencia_em, nula ao nascer', async () => {
+      await t.asService()
+      expect((await t.db.query(`select ciencia_em from fin_nfe where id = $1`, [nfe])).rows[0]).toEqual({ ciencia_em: null })
+    })
   })
 
   describe('fin_nfe_cert_status', () => {
@@ -223,6 +266,16 @@ describe('notas da SEFAZ (banco)', () => {
       expect(await pode(arq)).toEqual({ ler: true, gravar: false })
       expect(await pode(solto)).toEqual({ ler: false, gravar: false })
       await t.as(U.donaB)
+      expect(await pode(arq)).toEqual({ ler: false, gravar: false })
+    })
+
+    it('lançamento manual confirmado apontando para nfe/ não abre o arquivo para a gerente', async () => {
+      const arq = `${a}/nfe/${CHAVE2}.xml`
+      await t.as(U.dona)
+      await t.db.query(
+        `insert into fin_entries (restaurant_id, kind, amount_cents, description, competence_on, status, origin, receipt_path, account_id)
+         values ($1, 'saida', 100, 'manual', '2026-10-05', 'confirmado', 'manual', $2, $3)`, [a, arq, carnes])
+      await t.as(U.gerente)
       expect(await pode(arq)).toEqual({ ler: false, gravar: false })
     })
   })
