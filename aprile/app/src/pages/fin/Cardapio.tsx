@@ -1,5 +1,10 @@
 import { useEffect, useMemo, useState } from 'react'
 import { cardapio as carregarCardapio, mensagemErro, salvarPreco, vendasCardapio } from '../../fin/api'
+import EditorReceita from '../../components/fin/EditorReceita'
+import {
+  custos as carregarCustos, insumos as carregarInsumos, linhas as carregarLinhas, mensagemFicha, preparos as carregarPreparos, salvarLinhas,
+  type CustoFicha, type Insumo, type LinhaReceita, type Preparo,
+} from '../../fin/apiFicha'
 import { matriz, precoVigente, type Classe } from '../../fin/cardapio'
 import { hojeNoFuso, PADRAO_FUSO } from '../../fin/mes'
 import { formatBRL, formatPct, parseBRL } from '../../fin/money'
@@ -18,6 +23,12 @@ const CLASSES: { id: Exclude<Classe, 'sem_custo'>; nome: string }[] = [
 const NOME_CLASSE: Record<Classe, string> = {
   estrela: 'Estrela', burro_de_carga: 'Burro de carga', quebra_cabeca: 'Quebra-cabeça', cao: 'Cão', sem_custo: 'Sem custo',
 }
+interface Ficha { chave: string; falhou: boolean; custos: CustoFicha[]; insumos: Insumo[]; preparos: Preparo[] }
+
+const pctFicha = (ficha: number, registrado: number) => {
+  const p = Math.round(((ficha - registrado) / registrado) * 100)
+  return `${p > 0 ? '+' : ''}${p}%`
+}
 const AVISO_SEM_VENDAS = 'Ainda não há vendas de produtos. Importar produtos do Saipos: em breve'
 const periodoRotulo = (p: string) => {
   const [a, b] = p.split('|')
@@ -32,6 +43,8 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
   const [categoria, setCategoria] = useState('')
   const [edicao, setEdicao] = useState<{ id: string; preco: string; custo: string } | null>(null)
   const [erro, setErro] = useState<string | null>(null)
+  const [fichas, setFichas] = useState<Ficha | null>(null)
+  const [aberta, setAberta] = useState<{ id: string; linhas: LinhaReceita[] } | null>(null)
   const hoje = hojeNoFuso(timezone)
   const chave = `${rid}|${recarga}`
 
@@ -47,6 +60,24 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
     })()
     return () => { vivo = false }
   }, [rid, chave])
+
+  // A ficha é só da dona/suporte; se falhar, a tabela do Cardápio segue funcionando.
+  useEffect(() => {
+    if (!admin) return
+    let vivo = true
+    void (async () => {
+      try {
+        const [c, i, p] = await Promise.all([carregarCustos(rid), carregarInsumos(rid), carregarPreparos(rid)])
+        if (!vivo) return
+        setFichas({ chave, falhou: !!c.error || !!i.error || !!p.error, custos: c.data ?? [], insumos: i.data ?? [], preparos: p.data ?? [] })
+      } catch {
+        if (vivo) setFichas({ chave, falhou: true, custos: [], insumos: [], preparos: [] })
+      }
+    })()
+    return () => { vivo = false }
+  }, [rid, chave, admin])
+  const ficha = admin && fichas?.chave === chave ? fichas : null
+  const custoPrato = useMemo(() => new Map((ficha?.custos ?? []).filter((c) => c.tipo === 'prato').map((c) => [c.id, c])), [ficha])
 
   const pronto = carga?.chave === chave ? carga : null
 
@@ -87,6 +118,43 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
     setRecarga((n) => n + 1)
   }
 
+  async function abrirFicha(id: string) {
+    setErro(null)
+    const r = await carregarLinhas(rid, { menuItemId: id })
+    if (r.error) return setErro(mensagemFicha(r.error))
+    setAberta({ id, linhas: r.data ?? [] })
+  }
+
+  async function gravarFicha(id: string, novas: LinhaReceita[]) {
+    const r = await salvarLinhas(rid, { menuItemId: id }, novas)
+    if (r.error) return setErro(mensagemFicha(r.error))
+    setErro(null)
+    setAberta(null)
+    setRecarga((n) => n + 1)
+  }
+
+  async function atualizarCusto(id: string, precoCents: number, custoCents: number) {
+    setErro(null)
+    const r = await salvarPreco(id, hoje, precoCents, custoCents)
+    if (r.error) return setErro(mensagemErro(r.error))
+    setRecarga((n) => n + 1)
+  }
+
+  function celulaFicha(id: string, vig: Preco | null) {
+    const c = custoPrato.get(id)
+    if (!c) return <span className="muted">sem ficha</span>
+    if (!c.completo || c.custo === null) return <span className="muted" title={`Falta: ${(c.faltando ?? []).join(', ')}`}>incompleta</span>
+    const reg = vig?.cost_cents == null ? null : Number(vig.cost_cents)
+    return (
+      <>
+        {formatBRL(c.custo)}{reg !== null && reg > 0 && <span className="muted"> {pctFicha(c.custo, reg)}</span>}
+        {vig && reg !== c.custo && (
+          <div><button type="button" aria-label={`Atualizar custo de ${c.nome}`} onClick={() => void atualizarCusto(id, Number(vig.price_cents), c.custo as number)}>Atualizar custo</button></div>
+        )}
+      </>
+    )
+  }
+
   const semVendas = pronto && !pronto.falhou && periodos.length === 0
 
   return (
@@ -124,12 +192,13 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
             <ul>{visiveis.filter((l) => l.classe === 'sem_custo').map((l) => <li key={l.item.id}>{l.item.name}</li>)}</ul>
           </section>
           {erro && <p className="erro" role="alert">{erro}</p>}
+          {ficha?.falhou && <p className="erro">Não foi possível carregar as fichas técnicas.</p>}
           <div className="tabela-rolagem">
             <table className="livro-tabela">
               <thead>
                 <tr>
                   <th>Item</th><th>Categoria</th><th className="num">Preço</th><th className="num">Custo</th><th className="num">CMV %</th>
-                  <th className="num">Margem</th><th className="num">Quantidade</th><th className="num">Participação</th><th>Classe</th>{admin && <th />}
+                  <th className="num">Margem</th><th className="num">Quantidade</th><th className="num">Participação</th><th>Classe</th>{admin && <th>Ficha</th>}{admin && <th />}
                 </tr>
               </thead>
               <tbody>
@@ -156,6 +225,7 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
                       <td className="num">{l.quantity}</td>
                       <td className="num">{formatPct(l.participacao)}</td>
                       <td>{NOME_CLASSE[l.classe]}</td>
+                      {admin && <td className="num">{ficha && !ficha.falhou ? celulaFicha(l.item.id, precoVigente(l.item.menu_item_prices ?? [], hoje)) : null}</td>}
                       {admin && (
                         <td>
                           {editando ? (
@@ -173,6 +243,9 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
                               }}
                             >Editar</button>
                           )}
+                          {!editando && (
+                            <button type="button" aria-label={`Ficha técnica de ${l.item.name}`} onClick={() => void abrirFicha(l.item.id)}>Ficha técnica</button>
+                          )}
                         </td>
                       )}
                     </tr>
@@ -181,6 +254,17 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
               </tbody>
             </table>
           </div>
+          {admin && ficha && !ficha.falhou && aberta && (
+            <section aria-label="Ficha técnica">
+              <h2>Ficha técnica: {pronto.itens.find((i) => i.id === aberta.id)?.name}</h2>
+              <EditorReceita
+                key={`${aberta.id}|${JSON.stringify(aberta.linhas)}`}
+                insumos={ficha.insumos} preparos={ficha.preparos} custos={ficha.custos} linhas={aberta.linhas}
+                onSalvar={(l) => gravarFicha(aberta.id, l)}
+              />
+              <button type="button" onClick={() => setAberta(null)}>Fechar</button>
+            </section>
+          )}
         </>
       )}
     </div>

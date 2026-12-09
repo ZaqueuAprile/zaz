@@ -6,6 +6,9 @@ const h = vi.hoisted(() => ({
   vendas: [] as Record<string, unknown>[],
   upsert: vi.fn(),
   erro: false,
+  custos: [] as Record<string, unknown>[],
+  custosErro: false,
+  salvarLinhas: vi.fn(),
 }))
 
 const P = (price: number, cost: number | null) => [{ item_id: 'x', since: '2026-01-01', price_cents: price, cost_cents: cost }]
@@ -28,6 +31,15 @@ function tabela(t: string) {
 }
 vi.mock('../../lib/supabase', () => ({ getSupabase: () => ({ from: (t: string) => tabela(t) }) }))
 
+vi.mock('../../fin/apiFicha', async (orig) => ({
+  ...(await orig<typeof import('../../fin/apiFicha')>()),
+  custos: async () => (h.custosErro ? { data: null, error: { message: 'x' } } : { data: h.custos, error: null }),
+  insumos: async () => ({ data: [{ id: 'i1', nome: 'Farinha', unidade: 'kg', ativo: true, precos: [{ desde: '2026-01-01', preco_cents: 500, origem: 'manual', nfe_item_id: null, fornecedor: null }] }], error: null }),
+  preparos: async () => ({ data: [], error: null }),
+  linhas: async () => ({ data: [{ insumoId: 'i1', quantidade: 100, fatorCorrecao: 1, ordem: 0 }], error: null }),
+  salvarLinhas: (...a: unknown[]) => { h.salvarLinhas(...a); return Promise.resolve({ data: null, error: null }) },
+}))
+
 import Cardapio from './Cardapio'
 
 const S = (item_id: string, quantity: number, start = '2026-08-01', end = '2026-08-31') => ({ item_id, quantity, amount_cents: 0, period_start: start, period_end: end })
@@ -36,6 +48,13 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-09-15T15:00:00Z'))
   h.erro = false
+  h.custosErro = false
+  h.custos = [
+    { tipo: 'prato', id: 'a', nome: 'Estrela1', custo: 1120, completo: true, faltando: null },
+    { tipo: 'prato', id: 'b', nome: 'Burro1', custo: 1500, completo: false, faltando: ['Sal'] },
+    { tipo: 'prato', id: 'c', nome: 'Quebra1', custo: 1000, completo: true, faltando: null },
+    { tipo: 'prato', id: 'e', nome: 'Semcusto1', custo: 800, completo: true, faltando: null },
+  ]
   h.vendas = [S('a', 100), S('b', 80), S('c', 5), S('d', 5), S('e', 50), S('f', 10), S('a', 1, '2026-07-01', '2026-07-31')]
 })
 afterEach(() => {
@@ -119,5 +138,78 @@ describe('Cardapio', () => {
     } finally {
       ITENS[0].menu_item_prices = precos
     }
+  })
+
+  describe('ficha técnica (admin)', () => {
+    const linhaDe = async (nome: string) => (await screen.findByRole('button', { name: `Editar ${nome}` })).closest('tr')!
+
+    it('mostra o custo pela ficha com a diferença %', async () => {
+      render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+      const l = await linhaDe('Estrela1')
+      await waitFor(() => expect(l.textContent).toContain('R$ 11,20'))
+      expect(l.textContent).toContain('+12%')
+    })
+
+    it('sem custo registrado mostra só o custo da ficha, sem %', async () => {
+      render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+      const l = await linhaDe('Semcusto1')
+      await waitFor(() => expect(l.textContent).toContain('R$ 8,00'))
+      expect(l.textContent).not.toContain('%R')
+      expect(within(l).queryByText(/[+-]\d+%/)).toBeNull()
+    })
+
+    it('prato sem linhas mostra sem ficha', async () => {
+      render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+      const l = await linhaDe('Cao1')
+      await waitFor(() => expect(l.textContent).toContain('sem ficha'))
+    })
+
+    it('ficha incompleta mostra o que falta e não oferece Atualizar custo', async () => {
+      render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+      const l = await linhaDe('Burro1')
+      const aviso = await within(l).findByText('incompleta')
+      expect(aviso.getAttribute('title')).toContain('Sal')
+      expect(within(l).queryByRole('button', { name: /Atualizar custo/ })).toBeNull()
+    })
+
+    it('ficha igual ao registrado não oferece Atualizar custo', async () => {
+      render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+      const l = await linhaDe('Quebra1')
+      await waitFor(() => expect(l.textContent).toContain('R$ 10,00'))
+      expect(within(l).queryByRole('button', { name: /Atualizar custo/ })).toBeNull()
+    })
+
+    it('Atualizar custo grava com data de hoje, preço vigente e custo da ficha', async () => {
+      render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Atualizar custo de Estrela1' }))
+      await waitFor(() => expect(h.upsert).toHaveBeenCalled())
+      expect(h.upsert.mock.calls[0][0]).toBe('menu_item_prices')
+      expect(h.upsert.mock.calls[0][1]).toEqual({ item_id: 'a', since: '2026-09-15', price_cents: 5000, cost_cents: 1120 })
+    })
+
+    it('abrir a ficha e salvar chama salvarLinhas do prato', async () => {
+      render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Ficha técnica de Estrela1' }))
+      fireEvent.click(await screen.findByRole('button', { name: 'Salvar receita' }))
+      await waitFor(() => expect(h.salvarLinhas).toHaveBeenCalled())
+      expect(h.salvarLinhas.mock.calls[0].slice(0, 2)).toEqual(['r1', { menuItemId: 'a' }])
+      expect(h.salvarLinhas.mock.calls[0][2]).toEqual([{ insumoId: 'i1', quantidade: 100, fatorCorrecao: 1, ordem: 0 }])
+    })
+
+    it('falha ao carregar as fichas não derruba a tabela', async () => {
+      h.custosErro = true
+      render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+      expect(await screen.findByText('Não foi possível carregar as fichas técnicas.')).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Editar Estrela1' })).toBeTruthy()
+    })
+
+    it('gerente não vê a coluna nem os botões da ficha', async () => {
+      render(<Cardapio rid="r1" timezone="America/Bahia" admin={false} />)
+      await screen.findByRole('region', { name: 'Estrela' })
+      expect(screen.queryByText('Ficha')).toBeNull()
+      expect(screen.queryByRole('button', { name: /Ficha técnica/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: /Atualizar custo/ })).toBeNull()
+      expect(screen.queryByText('sem ficha')).toBeNull()
+    })
   })
 })
