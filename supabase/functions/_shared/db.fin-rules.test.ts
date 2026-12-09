@@ -59,6 +59,7 @@ describe('travas do financeiro', () => {
     await expect(lancar(t, a, carnes, '2026-07-15')).rejects.toMatchObject(fin01)
     await expect(t.db.query(`update fin_entries set amount_cents = 5 where id = $1`, [jul])).rejects.toMatchObject(fin01)
     await expect(t.db.query(`update fin_entries set competence_on = '2026-07-20' where id = $1`, [jun])).rejects.toMatchObject(fin01)
+    await expect(t.db.query(`update fin_entries set competence_on = '2026-06-20' where id = $1`, [jul])).rejects.toMatchObject(fin01)
     await expect(t.db.query(`delete from fin_entries where id = $1`, [jul])).rejects.toMatchObject(fin01)
     await expect(venda(t, a, '2026-07-04')).rejects.toMatchObject(fin01)
     await expect(t.db.query(`update fin_sales_daily set amount_cents = 1 where day = '2026-07-03'`)).rejects.toMatchObject(fin01)
@@ -148,19 +149,80 @@ describe('travas do financeiro', () => {
 
   it('folha nova no grupo retirada é de sócio mesmo sem partner_kind', async () => {
     await t.db.exec('reset role')
-    const contaPro = await conta(t, a, 'Pró-labore', 'conta')
+    // Conta e folha novas no grupo retirada, sem partner_kind em nenhuma das duas.
+    const contaNova = (await t.db.query<{ id: string }>(
+      `insert into fin_accounts (restaurant_id, level, name, dre_group) values ($1, 'conta', 'Retiradas extras', 'retirada') returning id`, [a])).rows[0].id
     const nova = (await t.db.query<{ id: string }>(
       `insert into fin_accounts (restaurant_id, parent_id, level, name, dre_group) values ($1, $2, 'folha', 'Retirada extra', 'retirada') returning id`,
-      [a, contaPro])).rows[0].id
+      [a, contaNova])).rows[0].id
     await t.db.query(`insert into fin_partners (restaurant_id, name) values ($1, 'Marina')`, [a])
     const socio = (await t.db.query<{ id: string }>(`select id from fin_partners where restaurant_id = $1`, [a])).rows[0].id
     await t.as(U.dona)
-    await expect(lancar(t, a, nova, '2026-07-10')).rejects.toMatchObject({ code: 'FIN02' })
+    await expect(lancar(t, a, nova, '2026-07-10')).rejects.toMatchObject({ code: 'FIN02', message: 'socio_obrigatorio' })
     await lancar(t, a, nova, '2026-07-10', 4200, socio)
     await t.db.query(`update fin_settings set gerente_liberada = true where restaurant_id = $1`, [a])
     await t.as(U.gerente)
-    expect((await t.db.query(`select 1 from fin_accounts where id = $1`, [nova])).rows).toHaveLength(0)
+    expect((await t.db.query(`select 1 from fin_accounts where id in ($1, $2)`, [nova, contaNova])).rows).toHaveLength(0)
     expect((await t.db.query(`select 1 from fin_entries`)).rows).toHaveLength(0)
+  })
+
+  it('só a ação de chave estrangeira passa pela trava: anular coluna com a linha viva não', async () => {
+    await t.as(U.dona)
+    const rec = (await t.db.query<{ id: string }>(
+      `insert into fin_recurring (restaurant_id, description, account_id, amount_cents, due_day, starts_on)
+       values ($1, 'Carne', $2, 100, 5, '2026-07-01') returning id`, [a, carnes])).rows[0].id
+    await t.db.exec('reset role')
+    const imp = (await t.db.query<{ id: string }>(
+      `insert into fin_imports (restaurant_id, kind, file_name) values ($1, 'historico', 'x.xlsx') returning id`, [a])).rows[0].id
+    await t.as(U.dona)
+    const julId = (await t.db.query<{ id: string }>(
+      `insert into fin_entries (restaurant_id, kind, amount_cents, account_id, competence_on, import_id) values ($1, 'saida', 1, $2, '2026-07-10', $3) returning id`,
+      [a, carnes, imp])).rows[0].id
+    const agoId = (await t.db.query<{ id: string }>(
+      `insert into fin_entries (restaurant_id, kind, amount_cents, account_id, competence_on, recurring_id) values ($1, 'saida', 1, $2, '2026-08-10', $3) returning id`,
+      [a, carnes, rec])).rows[0].id
+    await t.db.query(`select fin_close_month($1, '2026-07-01')`, [a])
+    await expect(t.db.query(`update fin_entries set import_id = null where id = $1`, [julId])).rejects.toMatchObject({ code: 'FIN01' })
+    // Mês aberto: anular a recorrência é edição comum e fica na auditoria.
+    await t.db.query(`update fin_entries set recurring_id = null where id = $1`, [agoId])
+    const au = await t.db.query<{ action: string; by: string }>(`select action, by from fin_audit where entry_id = $1`, [agoId])
+    expect(au.rows).toEqual([{ action: 'update', by: U.dona }])
+    // Apagar a importação de verdade (ação de chave estrangeira) não esbarra no mês fechado.
+    await t.db.exec('reset role')
+    await t.db.query(`delete from fin_imports where id = $1`, [imp])
+    expect((await t.db.query(`select import_id from fin_entries where id = $1`, [julId])).rows).toEqual([{ import_id: null }])
+  })
+
+  it('recorrência de folha de sócio guarda o sócio e o repassa ao lançamento', async () => {
+    await t.db.query(`insert into fin_partners (restaurant_id, name) values ($1, 'Marina'), ($2, 'Outro')`, [a, b])
+    const socio = (await t.db.query<{ id: string }>(`select id from fin_partners where restaurant_id = $1`, [a])).rows[0].id
+    await t.as(U.dona)
+    const ins = (acc: string, partner: string | null) => t.db.query(
+      `insert into fin_recurring (restaurant_id, description, account_id, amount_cents, due_day, starts_on, partner_id)
+       values ($1, 'x', $2, 9000, 5, '2026-07-01', $3)`, [a, acc, partner])
+    await expect(ins(pro, null)).rejects.toMatchObject({ code: 'FIN02', message: 'socio_obrigatorio' })
+    await expect(ins(carnes, socio)).rejects.toMatchObject({ code: 'FIN02', message: 'socio_indevido' })
+    await ins(pro, socio)
+    const n = (await t.db.query<{ n: number }>(`select fin_ensure_recurring($1, '2026-08-01') as n`, [a])).rows[0].n
+    expect(n).toBe(1)
+    const e = await t.db.query<{ partner_id: string }>(`select partner_id from fin_entries where origin = 'recorrencia'`)
+    expect(e.rows).toEqual([{ partner_id: socio }])
+  })
+
+  it('fechar de novo não muda quem fechou; reabrir mês aberto não vale', async () => {
+    await t.as(U.dona)
+    await t.db.query(`select fin_close_month($1, '2026-07-01')`, [a])
+    await t.db.exec('reset role')
+    await t.db.query(`update fin_months set closed_at = '2026-08-01T00:00:00Z', closed_by = null where restaurant_id = $1`, [a])
+    await t.as(U.dona)
+    await t.db.query(`select fin_close_month($1, '2026-07-01')`, [a])
+    const m = await t.db.query<{ at: string; by: string | null }>(`select closed_at::text as at, closed_by as by from fin_months where restaurant_id = $1`, [a])
+    expect(m.rows[0].at).toContain('2026-08-01')
+    expect(m.rows[0].by).toBeNull()
+    await expect(t.db.query(`select fin_reopen_month($1, '2026-09-01', 'motivo')`, [a])).rejects.toThrow()
+    await t.db.query(`select fin_reopen_month($1, '2026-07-01', 'motivo')`, [a])
+    await expect(t.db.query(`select fin_reopen_month($1, '2026-07-01', 'de novo')`, [a])).rejects.toThrow()
+    expect((await t.db.query(`select 1 from fin_month_reopenings`)).rows).toHaveLength(1)
   })
 
   it('recorrência gera uma vez por mês', async () => {

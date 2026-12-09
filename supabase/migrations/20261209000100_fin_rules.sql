@@ -20,21 +20,35 @@ create index fin_sales_daily_import on public.fin_sales_daily (import_id);
 create index menu_sales_import on public.menu_sales (import_id);
 create index fin_aliases_account on public.fin_aliases (account_id);
 
+-- Recorrência de folha de sócio guarda o sócio (mesmas regras do lançamento).
+alter table public.fin_recurring add column partner_id uuid;
+alter table public.fin_recurring add foreign key (restaurant_id, partner_id) references public.fin_partners (restaurant_id, id);
+
 -- Uma recorrência gera no máximo um lançamento por mês de competência.
 create unique index fin_entries_recurring_month on public.fin_entries (recurring_id, competence_on);
 
 -- ---------------------------------------------------------------------------------------------
 -- Mês fechado: nada de inserir, editar nem excluir (data antiga ou nova dentro de mês fechado).
--- Passam só as ações de chave estrangeira: apagar o restaurante (cascata) e anular quem criou, conferiu,
--- a importação ou a recorrência (alteração que só zera essas colunas).
+-- Passam só as ações de chave estrangeira: apagar o restaurante (cascata) e, em fin_entries, a coluna que
+-- vira nula porque a linha apontada (usuário, importação, recorrência) deixou de existir. Zerar a coluna com a
+-- linha ainda existindo é edição comum e segue travada e auditada. Em fin_sales_daily só vale a cascata do
+-- restaurante: apagar uma importação cujas vendas caem em mês fechado dá FIN01, de propósito.
 create function public.fin_fk_action(rest uuid, o jsonb, n jsonb) returns boolean
 language sql stable security definer set search_path = '' as $$
   select case when n is null then not exists (select 1 from public.restaurants r where r.id = rest)
     else (o - 'created_by' - 'reviewed_by' - 'import_id' - 'recurring_id') = (n - 'created_by' - 'reviewed_by' - 'import_id' - 'recurring_id')
-      and (n->'created_by' = 'null'::jsonb or n->'created_by' = o->'created_by')
-      and (n->'reviewed_by' = 'null'::jsonb or n->'reviewed_by' = o->'reviewed_by')
-      and (n->'import_id' = 'null'::jsonb or n->'import_id' = o->'import_id')
-      and (n->'recurring_id' = 'null'::jsonb or n->'recurring_id' = o->'recurring_id')
+      and (n->'created_by' is not distinct from o->'created_by'
+        or (n->'created_by' = 'null'::jsonb and o->>'created_by' is not null
+            and not exists (select 1 from auth.users u where u.id = (o->>'created_by')::uuid)))
+      and (n->'reviewed_by' is not distinct from o->'reviewed_by'
+        or (n->'reviewed_by' = 'null'::jsonb and o->>'reviewed_by' is not null
+            and not exists (select 1 from auth.users u where u.id = (o->>'reviewed_by')::uuid)))
+      and (n->'import_id' is not distinct from o->'import_id'
+        or (n->'import_id' = 'null'::jsonb and o->>'import_id' is not null
+            and not exists (select 1 from public.fin_imports i where i.id = (o->>'import_id')::uuid)))
+      and (n->'recurring_id' is not distinct from o->'recurring_id'
+        or (n->'recurring_id' = 'null'::jsonb and o->>'recurring_id' is not null
+            and not exists (select 1 from public.fin_recurring r where r.id = (o->>'recurring_id')::uuid)))
   end
 $$;
 revoke execute on function public.fin_fk_action(uuid, jsonb, jsonb) from public, anon, authenticated, service_role;
@@ -57,7 +71,7 @@ begin
   if tg_op = 'DELETE' and public.fin_fk_action(old.restaurant_id, to_jsonb(old), null) then
     return old;
   end if;
-  if tg_op = 'UPDATE' and public.fin_fk_action(old.restaurant_id, to_jsonb(old), to_jsonb(new)) then
+  if tg_op = 'UPDATE' and tg_table_name = 'fin_entries' and public.fin_fk_action(old.restaurant_id, to_jsonb(old), to_jsonb(new)) then
     return new;
   end if;
   if tg_table_name = 'fin_entries' then
@@ -126,6 +140,8 @@ revoke execute on function public.fin_entries_partner_check() from public, anon,
 
 create trigger fin_entries_partner_check before insert or update on public.fin_entries
   for each row execute function public.fin_entries_partner_check();
+create trigger fin_recurring_partner_check before insert or update on public.fin_recurring
+  for each row execute function public.fin_entries_partner_check();
 
 -- ---------------------------------------------------------------------------------------------
 -- Fechar e reabrir mês (só dona/suporte)
@@ -137,7 +153,8 @@ begin
   end if;
   insert into public.fin_months (restaurant_id, month, closed_at, closed_by)
   values (rid, date_trunc('month', p_month)::date, now(), auth.uid())
-  on conflict (restaurant_id, month) do update set closed_at = now(), closed_by = auth.uid();
+  on conflict (restaurant_id, month) do update set closed_at = now(), closed_by = auth.uid()
+    where public.fin_months.closed_at is null;
 end
 $$;
 
@@ -152,6 +169,9 @@ begin
   if p_reason is null or btrim(p_reason) = '' then
     raise exception 'diga o motivo para reabrir o mês' using errcode = '22023';
   end if;
+  if not public.fin_month_closed(rid, m) then
+    raise exception 'o mês não está fechado' using errcode = '22023';
+  end if;
   update public.fin_months set closed_at = null, closed_by = null where restaurant_id = rid and month = m;
   insert into public.fin_month_reopenings (restaurant_id, month, reason, by)
   values (rid, m, btrim(p_reason), auth.uid());
@@ -160,7 +180,7 @@ $$;
 
 -- ---------------------------------------------------------------------------------------------
 -- Gera os lançamentos recorrentes do mês; devolve quantos criou. Pula mês fechado, recorrência parada,
--- ainda não iniciada e a de folha de sócio (precisaria de um sócio, que a recorrência não guarda).
+-- ainda não iniciada.
 create function public.fin_ensure_recurring(rid uuid, p_month date) returns int
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -173,13 +193,12 @@ begin
   if public.fin_month_closed(rid, m) then
     return 0;
   end if;
-  insert into public.fin_entries (restaurant_id, kind, amount_cents, description, supplier, account_id,
+  insert into public.fin_entries (restaurant_id, kind, amount_cents, description, supplier, account_id, partner_id,
     competence_on, due_on, payment_method, status, origin, recurring_id, created_by)
-  select r.restaurant_id, 'saida', r.amount_cents, r.description, r.supplier, r.account_id,
+  select r.restaurant_id, 'saida', r.amount_cents, r.description, r.supplier, r.account_id, r.partner_id,
     m, m + (r.due_day - 1), r.payment_method, 'confirmado', 'recorrencia', r.id, null
   from public.fin_recurring r
   where r.restaurant_id = rid and r.active and r.starts_on < (m + interval '1 month')::date
-    and not public.fin_is_partner_account(r.account_id)
   on conflict (recurring_id, competence_on) do nothing;
   get diagnostics n = row_count;
   return n;

@@ -152,8 +152,8 @@ describe('banco do financeiro', () => {
     await lancar(t, a, carnes, 1000, { receipt: `${a}/2026/07/x-carnes.pdf` })
     await lancar(t, a, pro, 9000, { partnerId: socio, receipt: `${a}/2026/07/y-pro.pdf` })
     await lancar(t, a, consumo, 300, { partnerId: socio })
-    await t.db.query(`insert into fin_recurring (restaurant_id, description, account_id, amount_cents, due_day, starts_on)
-      values ($1, 'Aluguel', $2, 2000, 5, '2026-07-01'), ($1, 'Pró-labore', $3, 9000, 5, '2026-07-01')`, [a, carnes, pro])
+    await t.db.query(`insert into fin_recurring (restaurant_id, description, account_id, amount_cents, due_day, starts_on, partner_id)
+      values ($1, 'Aluguel', $2, 2000, 5, '2026-07-01', null), ($1, 'Pró-labore', $3, 9000, 5, '2026-07-01', $4)`, [a, carnes, pro, socio])
     await t.db.query(`insert into fin_aliases (restaurant_id, text_norm, account_id) values ($1, 'acougue', $2), ($1, 'pro labore', $3)`,
       [a, carnes, pro])
 
