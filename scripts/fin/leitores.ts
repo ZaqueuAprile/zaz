@@ -123,11 +123,18 @@ function acharCabecalho(ws: Worksheet, obrigatorios: string[]): { linha: number;
 
 // ---------- livro caixa ----------
 
-export function lerLivroCaixa(ws: Worksheet): Leitura<LinhaLivro[]> {
+/** Fórmula sem resultado em cache (o exceljs devolve só { formula }). */
+function formulaSemResultado(cell: Cell): boolean {
+  const v = cell.value as unknown
+  return !!v && typeof v === 'object' && !(v instanceof Date) && ('formula' in v || 'sharedFormula' in v) && (v as { result?: unknown }).result == null
+}
+
+export function lerLivroCaixa(ws: Worksheet): Leitura<LinhaLivro[]> & { diasVendas: string[] } {
   const aba = ws.name
   const pendencias: Pendencia[] = []
   const cab = acharCabecalho(ws, ['DATA', 'DESCRICAO', 'SAIDA', 'ENTRADA'])
-  if (!cab) return { itens: [], pendencias: [{ aba, linha: 0, motivo: 'Cabeçalho não encontrado' }] }
+  const diasVendas: string[] = []
+  if (!cab) return { itens: [], pendencias: [{ aba, linha: 0, motivo: 'Cabeçalho não encontrado' }], diasVendas }
   const c = cab.cols
   const colData = c.get('DATA')!
   const colDesc = c.get('DESCRICAO')!
@@ -175,10 +182,21 @@ export function lerLivroCaixa(ws: Worksheet): Leitura<LinhaLivro[]> {
     if (x.mes !== null) {
       const y = Number(x.data.slice(0, 4))
       const m = Number(x.data.slice(5, 7))
-      if (m !== x.mes || y !== anoDoBloco(x.bloco)) {
+      // Aceita o mês do bloco e o vizinho (conta de fim de mês paga no mês seguinte, e vice-versa).
+      const ya = anoDoBloco(x.bloco)
+      if (ya === null || Math.abs((y * 12 + m) - (ya * 12 + x.mes)) > 1) {
         pendencias.push({ aba, linha: x.linha, motivo: 'Data fora do mês', texto })
         continue
       }
+    }
+    // VENDAS: o valor vem do mapa (fórmula sem resultado); só guardamos o dia para conferência.
+    if (norm(cru(row.getCell(colDesc))) === 'VENDAS') {
+      diasVendas.push(x.data)
+      continue
+    }
+    if (formulaSemResultado(row.getCell(colSaida)) || formulaSemResultado(row.getCell(colEntrada))) {
+      pendencias.push({ aba, linha: x.linha, motivo: 'Valor inválido', texto: 'fórmula sem resultado' })
+      continue
     }
     const vs = cru(row.getCell(colSaida))
     const ve = cru(row.getCell(colEntrada))
@@ -223,7 +241,7 @@ export function lerLivroCaixa(ws: Worksheet): Leitura<LinhaLivro[]> {
     })
   }
   pendencias.sort((a, b) => a.linha - b.linha)
-  return { itens, pendencias }
+  return { itens, pendencias, diasVendas }
 }
 
 // ---------- mapa de faturamento ----------

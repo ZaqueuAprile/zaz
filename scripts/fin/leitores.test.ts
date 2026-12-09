@@ -41,20 +41,20 @@ describe('lerLivroCaixa', () => {
     ws.addRow([' data ', 'Descrição', 'Saída', 'Entrada', 'Saldo', 'Pagamento', 'Forma', 'Classificação'])
     ws.addRow(['JUNHO'])
     ws.addRow([d(2026, 6, 10), 'Feira', 50.5, null, null, 'PAGO 25/06', 'C', 'Insumos'])
-    ws.addRow([d(2026, 6, 11), 'Vendas', null, { formula: '100+20.5', result: 120.5 }, null, null, null, null])
+    ws.addRow([d(2026, 6, 11), 'Recebimento', null, { formula: '100+20.5', result: 120.5 }, null, null, null, null])
     ws.addRow([d(2023, 6, 12), 'Data de outro ano', 10, null])
     ws.addRow([d(2026, 6, 13), 'Quebrado', { error: '#REF!' }, null])
     ws.addRow([d(2026, 6, 14), 'Sem nada', null, null])
     ws.addRow([null, 'Sem data', 9, null])
     ws.addRow([d(2026, 6, 15), 'Texto', 'abc', null])
     ws.addRow(['JULHO'])
-    ws.addRow([d(2026, 6, 30), 'Mês errado', 5, null])
+    ws.addRow([d(2026, 5, 30), 'Mês errado', 5, null])
     ws.addRow([d(2026, 7, 2), 'Julho ok', 7, null, null, d(2026, 7, 5)])
     return ws
   }
   it('lê linhas, ajusta pagoEm e lista pendências com aba e linha', () => {
     const { itens, pendencias } = lerLivroCaixa(livro())
-    expect(itens.map((i) => i.descricao)).toEqual(['Feira', 'Vendas', 'Julho ok'])
+    expect(itens.map((i) => i.descricao)).toEqual(['Feira', 'Recebimento', 'Julho ok'])
     expect(itens[0]).toMatchObject({
       aba: '2026', linha: 4, data: '2026-06-10', saida: 5050, entrada: 0,
       pagoEm: '2026-06-25', letraForma: 'C', classificacao: 'Insumos',
@@ -70,6 +70,36 @@ describe('lerLivroCaixa', () => {
     ])
     expect(pendencias[0]).toMatchObject({ aba: '2026', texto: '2023-06-12' })
     expect(pendencias[1].texto).toBe('#REF!')
+  })
+  it('ignora linhas VENDAS (fórmula sem resultado) e devolve as datas delas', () => {
+    const ws = nova('2026')
+    ws.addRow(['DATA', 'DESCRIÇÃO', 'SAÍDA', 'ENTRADA'])
+    ws.addRow(['JUNHO'])
+    ws.addRow([d(2026, 6, 1), ' Vendas ', null, { formula: "'Mapa'!F64" }])
+    ws.addRow([d(2026, 6, 2), 'Feira', null, { formula: "'Mapa'!F65" }])
+    ws.addRow([d(2026, 6, 3), 'Feira', 10, null])
+    const r = lerLivroCaixa(ws)
+    expect(r.diasVendas).toEqual(['2026-06-01'])
+    expect(r.itens.map((i) => i.linha)).toEqual([5])
+    expect(r.pendencias.map((p) => [p.linha, p.motivo])).toEqual([[4, 'Valor inválido']])
+  })
+  it('aceita data do mês vizinho no bloco; dois meses de distância é pendência', () => {
+    const ws = nova('2026')
+    ws.addRow(['DATA', 'DESCRIÇÃO', 'SAÍDA', 'ENTRADA', 'SALDO', 'PAGAMENTO'])
+    ws.addRow(['AGOSTO'])
+    ws.addRow([d(2026, 7, 31), 'Conta de luz', 80, null, null, 'PAGO 01/08'])
+    ws.addRow([d(2026, 9, 1), 'Mês seguinte', 5, null])
+    ws.addRow([d(2026, 6, 30), 'Dois meses antes', 5, null])
+    ws.addRow([d(2026, 10, 1), 'Dois meses depois', 5, null])
+    const { itens, pendencias } = lerLivroCaixa(ws)
+    expect(itens.map((i) => [i.data, i.pagoEm])).toEqual([
+      ['2026-07-31', '2026-08-01'],
+      ['2026-09-01', '2026-09-01'],
+    ])
+    expect(pendencias.map((p) => [p.linha, p.motivo])).toEqual([
+      [5, 'Data fora do mês'],
+      [6, 'Data fora do mês'],
+    ])
   })
   it('sem cabeçalho vira pendência', () => {
     const { itens, pendencias } = lerLivroCaixa(nova('x'))
