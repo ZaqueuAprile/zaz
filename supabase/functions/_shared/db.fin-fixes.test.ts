@@ -64,12 +64,15 @@ describe('correções do financeiro', () => {
       expect(audit.rows[0].after.paid_on).toBe('2026-08-05')
     })
 
-    it('a conferir pode ser aprovado', async () => {
-      await t.db.query(
-        `update fin_entries set status = 'confirmado', reviewed_by = $2, reviewed_at = now() where id = $1`, [conferir, U.dona])
+    it('a conferir não pode ser aprovado (mudaria o DRE do mês fechado); a data de pagamento muda', async () => {
+      await expect(t.db.query(
+        `update fin_entries set status = 'confirmado', reviewed_by = $2, reviewed_at = now() where id = $1`, [conferir, U.dona]))
+        .rejects.toMatchObject(fin01)
+      await expect(t.db.query(`update fin_entries set reviewed_at = now() where id = $1`, [conferir])).rejects.toMatchObject(fin01)
+      await t.db.query(`update fin_entries set paid_on = '2026-08-01' where id = $1`, [conferir])
       await t.db.exec('reset role')
-      expect((await t.db.query<{ status: string }>(`select status from fin_entries where id = $1`, [conferir])).rows[0].status)
-        .toBe('confirmado')
+      const r = await t.db.query<{ status: string; paid_on: string }>(`select status, paid_on::text from fin_entries where id = $1`, [conferir])
+      expect(r.rows[0]).toEqual({ status: 'a_conferir', paid_on: '2026-08-01' })
     })
 
     it('valor, descrição, conta, competência e descarte seguem travados', async () => {
@@ -110,6 +113,8 @@ describe('correções do financeiro', () => {
     await t.as(U.dona)
     await expect(t.db.query(`update fin_accounts set dre_group = 'pessoal' where id = $1`, [carnes])).rejects.toMatchObject(semPermissao)
     await expect(t.db.query(`update fin_accounts set partner_kind = null where id = $1`, [pro])).rejects.toMatchObject(semPermissao)
+    await expect(t.db.query(`update fin_accounts set sort = 99 where id = $1`, [carnes])).rejects.toMatchObject(semPermissao)
+    await expect(t.db.query(`update fin_accounts set affects_cash = false where id = $1`, [carnes])).rejects.toMatchObject(semPermissao)
     await t.db.query(`update fin_accounts set name = 'Carnes', active = false where id = $1`, [carnes])
     await t.db.exec('reset role')
     expect((await t.db.query<{ name: string }>(`select name from fin_accounts where id = $1`, [carnes])).rows[0].name).toBe('Carnes')

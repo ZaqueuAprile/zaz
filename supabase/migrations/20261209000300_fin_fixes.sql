@@ -1,15 +1,13 @@
 -- Hub da Aprile, financeiro (correções da revisão final).
 
 -- ---------------------------------------------------------------------------------------------
--- Mês fechado: pagar uma conta de mês fechado continua possível. Passa a alteração que só mexe no pagamento
--- (paid_on, payment_method, receipt_path), na revisão (reviewed_by, reviewed_at) e no status de
--- 'a_conferir' para 'confirmado'. Competência, valor, conta, tipo, sócio, descrição e todo o resto seguem
--- travados. A auditoria continua registrando a alteração (gatilho fin_entries_audit, sem mudança).
+-- Mês fechado: pagar uma conta de mês fechado continua possível. Passa só a alteração que mexe no pagamento
+-- (paid_on, payment_method, receipt_path). Status (aprovar um 'a_conferir' mudaria o DRE do mês), revisão,
+-- competência, valor, conta, tipo, sócio, descrição e todo o resto seguem travados. A auditoria continua
+-- registrando a alteração (gatilho fin_entries_audit, sem mudança).
 create function public.fin_payment_only(o jsonb, n jsonb) returns boolean
 language sql immutable security definer set search_path = '' as $$
-  select (o - 'paid_on' - 'payment_method' - 'receipt_path' - 'reviewed_by' - 'reviewed_at' - 'status')
-       = (n - 'paid_on' - 'payment_method' - 'receipt_path' - 'reviewed_by' - 'reviewed_at' - 'status')
-    and (n->'status' = o->'status' or (o->>'status' = 'a_conferir' and n->>'status' = 'confirmado'))
+  select (o - 'paid_on' - 'payment_method' - 'receipt_path') = (n - 'paid_on' - 'payment_method' - 'receipt_path')
 $$;
 revoke execute on function public.fin_payment_only(jsonb, jsonb) from public, anon, authenticated, service_role;
 
@@ -52,9 +50,10 @@ grant insert (restaurant_id, month, staff_count, orders, ticket_salao_cents, tic
   on public.fin_months to authenticated;
 grant update (staff_count, orders, ticket_salao_cents, ticket_delivery_cents) on public.fin_months to authenticated;
 
--- Plano de contas: grupo do DRE e tipo de sócio não mudam pelo app (nem conta mãe, nível ou restaurante).
+-- Plano de contas: o app só renomeia e ativa/desativa. Grupo do DRE, tipo de sócio, conta mãe, nível,
+-- restaurante, ordem e efeito no caixa não mudam pelo app.
 revoke update on public.fin_accounts from authenticated;
-grant update (name, active, sort, affects_cash) on public.fin_accounts to authenticated;
+grant update (name, active) on public.fin_accounts to authenticated;
 
 -- Vendas do cardápio: quem vê lê; só a dona/suporte gravam.
 drop policy menu_sales_all on public.menu_sales;
