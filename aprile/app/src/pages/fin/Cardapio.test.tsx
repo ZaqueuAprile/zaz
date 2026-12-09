@@ -227,6 +227,24 @@ describe('Cardapio', () => {
       expect(h.upsert.mock.calls[0][1]).toEqual({ item_id: 'a', since: '2026-09-15', price_cents: 5000, cost_cents: 1120 })
     })
 
+    it('com preço agendado para depois de hoje, avisa que ele vai substituir o custo na data', async () => {
+      const precos = ITENS[0].menu_item_prices
+      ITENS[0].menu_item_prices = [...P(5000, 1000), { item_id: 'a', since: '2026-10-01', price_cents: 5500, cost_cents: 1000 }]
+      try {
+        render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+        const l = await linhaDe('Estrela1')
+        await within(l).findByRole('button', { name: 'Atualizar custo de Estrela1' })
+        expect(l.textContent).toContain('Há um preço agendado para 01/10/2026; nessa data ele substitui este custo.')
+      } finally { ITENS[0].menu_item_prices = precos }
+    })
+
+    it('sem preço agendado não mostra o aviso', async () => {
+      render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+      const l = await linhaDe('Estrela1')
+      await within(l).findByRole('button', { name: 'Atualizar custo de Estrela1' })
+      expect(l.textContent).not.toContain('agendado')
+    })
+
     it('abrir a ficha e salvar chama salvarLinhas do prato', async () => {
       render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
       fireEvent.click(await screen.findByRole('button', { name: 'Ficha técnica de Estrela1' }))

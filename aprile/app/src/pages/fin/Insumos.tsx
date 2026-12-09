@@ -1,20 +1,27 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  custos as carregarCustos, insumos as carregarInsumos, itensSemInsumo as carregarItens, ligarItem, mensagemFicha, preparos as carregarPreparos,
-  precosOrdenados, salvarInsumo, salvarLinhas, salvarPrecoManual, salvarPreparo,
-  type CustoFicha, type Insumo, type ItemSemInsumo, type LinhaReceita, type Preparo, type UnidadeRendimento,
+  custos as carregarCustos, desligar, insumos as carregarInsumos, itensSemInsumo as carregarItens, ligacoes as carregarLigacoes, ligarItem,
+  mensagemFicha, preparos as carregarPreparos, precosOrdenados, salvarInsumo, salvarLinhas, salvarPrecoManual, salvarPreparo,
+  type CustoFicha, type Insumo, type ItemSemInsumo, type Ligacao, type LinhaReceita, type Preparo, type UnidadeRendimento,
 } from '../../fin/apiFicha'
+import type { ErroApi } from '../../fin/api'
 import { hojeNoFuso, PADRAO_FUSO } from '../../fin/mes'
 import { formatBRL, formatPct, parseBRL } from '../../fin/money'
 import { sugerirInsumo, textoConta, type UnidadeInsumo } from '../../fin/unidades'
 import EditorReceita from '../../components/fin/EditorReceita'
 
-interface Carga { chave: string; falhou: boolean; insumos: Insumo[]; preparos: Preparo[]; custos: CustoFicha[]; itens: ItemSemInsumo[] }
+interface Carga {
+  chave: string; falhou: boolean; insumos: Insumo[]; preparos: Preparo[]; custos: CustoFicha[]; itens: ItemSemInsumo[]; ligacoes: Ligacao[]
+}
 
 const ddmm = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}`
 const NOVO = '__novo'
-const chaveItem = (i: ItemSemInsumo) => `${i.emitente_cnpj}|${i.codigo}`
-const nomeItem = (i: ItemSemInsumo) => i.descricao || i.codigo
+const normUn = (u: string | null) => (u ?? '').trim().toUpperCase()
+const chaveItem = (i: ItemSemInsumo) => `${i.emitente_cnpj}|${i.codigo}|${normUn(i.unidade)}`
+const chaveLigacao = (l: Ligacao) => `${l.emitente_cnpj}|${l.codigo}|${l.unidade_nota}`
+const unLigacao = (l: Ligacao) => l.unidade_nota || 'sem unidade'
+const rotuloLigacao = (l: Ligacao) => `${l.descricao || l.codigo} (${unLigacao(l)})`
+const fatorTexto = (f: number) => String(f).replace('.', ',')
 const num = (t: string) => Number(t.trim().replace(',', '.'))
 
 function unidadeDaNota(u: string | null): UnidadeInsumo | '' {
@@ -37,11 +44,13 @@ export default function Insumos({ rid, timezone = PADRAO_FUSO }: { rid: string; 
   useEffect(() => {
     let vivo = true
     void (async () => {
-      const [i, p, c, it] = await Promise.all([carregarInsumos(rid), carregarPreparos(rid), carregarCustos(rid), carregarItens(rid)])
+      const [i, p, c, it, lg] = await Promise.all([
+        carregarInsumos(rid), carregarPreparos(rid), carregarCustos(rid), carregarItens(rid), carregarLigacoes(rid),
+      ])
       if (!vivo) return
       setCarga({
-        chave, falhou: !!(i.error || p.error || c.error || it.error),
-        insumos: i.data ?? [], preparos: p.data ?? [], custos: c.data ?? [], itens: it.data ?? [],
+        chave, falhou: !!(i.error || p.error || c.error || it.error || lg.error),
+        insumos: i.data ?? [], preparos: p.data ?? [], custos: c.data ?? [], itens: it.data ?? [], ligacoes: lg.data ?? [],
       })
     })()
     return () => { vivo = false }
@@ -56,6 +65,7 @@ export default function Insumos({ rid, timezone = PADRAO_FUSO }: { rid: string; 
       <Aviso aviso={aviso} />
       <SecaoInsumos rid={rid} timezone={timezone} insumos={pronto.insumos} onAviso={setAviso} onMudou={recarregar} />
       <SecaoItens rid={rid} itens={pronto.itens} insumos={pronto.insumos} onAviso={setAviso} onMudou={recarregar} />
+      <SecaoLigacoes rid={rid} ligacoes={pronto.ligacoes} insumos={pronto.insumos} onAviso={setAviso} onMudou={recarregar} />
       <SecaoPreparos rid={rid} preparos={pronto.preparos} insumos={pronto.insumos} custos={pronto.custos} onAviso={setAviso} onMudou={recarregar} />
     </div>
   )
@@ -133,10 +143,11 @@ function SecaoInsumos({ rid, timezone, insumos, onAviso, onMudou }: Comum & { ti
             <input value={edicao.nome} onChange={(e) => setEdicao({ ...edicao, nome: e.target.value })} />
           </label>
           <label>Unidade do insumo
-            <select value={edicao.unidade} onChange={(e) => setEdicao({ ...edicao, unidade: e.target.value as UnidadeInsumo })}>
+            <select value={edicao.unidade} disabled={!!edicao.id} onChange={(e) => setEdicao({ ...edicao, unidade: e.target.value as UnidadeInsumo })}>
               <option value="kg">kg</option><option value="L">L</option><option value="un">un</option>
             </select>
           </label>
+          {edicao.id && <span className="muted">A unidade não muda depois de criado o insumo.</span>}
           {edicao.id && <label className="cfg-check"><input type="checkbox" checked={edicao.ativo} onChange={(e) => setEdicao({ ...edicao, ativo: e.target.checked })} />Ativo</label>}
           <button type="button" onClick={() => void gravarInsumo()}>Salvar insumo</button>
           <button type="button" onClick={() => setEdicao(null)}>Cancelar</button>
@@ -150,6 +161,14 @@ function SecaoItens({ rid, itens, insumos, onAviso, onMudou }: Comum & { itens: 
   const [aberto, setAberto] = useState<{ chave: string; insumo: string; nome: string; unidade: UnidadeInsumo | ''; fator: string } | null>(null)
   const [ocupado, setOcupado] = useState(false)
   const ativos = useMemo(() => insumos.filter((i) => i.ativo), [insumos])
+  // O mesmo produto pode vir em mais de uma unidade (ex.: CX e UN); aí o nome leva a unidade.
+  const repetidos = useMemo(() => {
+    const vistos = new Map<string, number>()
+    for (const i of itens) vistos.set(`${i.emitente_cnpj}|${i.codigo}`, (vistos.get(`${i.emitente_cnpj}|${i.codigo}`) ?? 0) + 1)
+    return vistos
+  }, [itens])
+  const nomeItem = (i: ItemSemInsumo) =>
+    (repetidos.get(`${i.emitente_cnpj}|${i.codigo}`) ?? 0) > 1 ? `${i.descricao || i.codigo} (${normUn(i.unidade) || 'sem unidade'})` : i.descricao || i.codigo
 
   function abrir(item: ItemSemInsumo) {
     const sug = sugerirInsumo(item.descricao ?? '', ativos)
@@ -157,7 +176,8 @@ function SecaoItens({ rid, itens, insumos, onAviso, onMudou }: Comum & { itens: 
   }
 
   async function ignorar(item: ItemSemInsumo) {
-    const r = await ligarItem(rid, item.emitente_cnpj, item.codigo, null, null)
+    if (!window.confirm(`Ignorar ${nomeItem(item)}? Ele deixa de aparecer aqui e não gera preço. Dá para desfazer em Ligações.`)) return
+    const r = await ligarItem(rid, item.emitente_cnpj, item.codigo, item.unidade, null, null)
     if (r.error) return onAviso({ ok: false, texto: mensagemFicha(r.error) })
     onAviso({ ok: true, texto: 'Item ignorado.' })
     onMudou()
@@ -181,7 +201,7 @@ function SecaoItens({ rid, itens, insumos, onAviso, onMudou }: Comum & { itens: 
       insumoId = c.data.id
       criou = true
     }
-    const r = await ligarItem(rid, item.emitente_cnpj, item.codigo, insumoId, fator)
+    const r = await ligarItem(rid, item.emitente_cnpj, item.codigo, item.unidade, insumoId, fator)
     // O insumo novo já existe: recarrega para a nova tentativa usá-lo em vez de criar o mesmo nome de novo.
     if (r.error && criou) onMudou()
     if (r.error) return onAviso({ ok: false, texto: mensagemFicha(r.error) })
@@ -235,6 +255,70 @@ function SecaoItens({ rid, itens, insumos, onAviso, onMudou }: Comum & { itens: 
                   {fatorOk && un && <span className="muted">{textoConta(item.unidade ?? 'un', fator, un, item.valor_unit_cents)}</span>}
                   <button type="button" disabled={!ok || ocupado} onClick={() => void ligar(item)}>Confirmar ligação</button>
                   <button type="button" onClick={() => setAberto(null)}>Cancelar</button>
+                </span>
+              )}
+            </li>
+          )
+        })}
+      </ul>
+    </section>
+  )
+}
+
+function SecaoLigacoes({ rid, ligacoes, insumos, onAviso, onMudou }: Comum & { ligacoes: Ligacao[]; insumos: Insumo[] }) {
+  const [edicao, setEdicao] = useState<{ chave: string; fator: string } | null>(null)
+  const [ocupado, setOcupado] = useState(false)
+
+  async function agir(f: () => Promise<{ error: ErroApi | null }>, ok: string) {
+    if (ocupado) return
+    setOcupado(true)
+    try {
+      const r = await f()
+      if (r.error) return onAviso({ ok: false, texto: mensagemFicha(r.error) })
+      onAviso({ ok: true, texto: ok })
+      setEdicao(null)
+      onMudou()
+    } finally { setOcupado(false) }
+  }
+
+  const salvarFator = (l: Ligacao, fator: number) =>
+    agir(() => ligarItem(rid, l.emitente_cnpj, l.codigo, l.unidade_nota, l.insumo_id, fator), 'Fator alterado.')
+
+  function desfazer(l: Ligacao) {
+    if (!window.confirm(`Desligar ${rotuloLigacao(l)}? Ele volta para os itens sem insumo; os preços já registrados ficam.`)) return
+    void agir(() => desligar(rid, l), 'Ligação desfeita.')
+  }
+
+  return (
+    <section aria-label="Ligações" className="cfg-secao">
+      <h2>Ligações</h2>
+      {ligacoes.length === 0 && <p className="muted">Nenhum item de nota ligado ou ignorado.</p>}
+      <ul className="cfg-lista">
+        {ligacoes.map((l) => {
+          const rotulo = rotuloLigacao(l)
+          const un = unLigacao(l)
+          const insumoUn = insumos.find((i) => i.id === l.insumo_id)?.unidade
+          const sel = edicao?.chave === chaveLigacao(l) ? edicao : null
+          const novo = sel ? num(sel.fator) : 0
+          const novoOk = Number.isFinite(novo) && novo > 0
+          return (
+            <li key={chaveLigacao(l)}>
+              <strong>{l.descricao || l.codigo}</strong>
+              <span className="muted">{l.emitente_nome ?? l.emitente_cnpj} · código {l.codigo} · {un}</span>
+              {l.insumo_id && l.fator !== null
+                ? <span>{l.insumo_nome} · 1 {un} = {fatorTexto(l.fator)}{insumoUn ? ` ${insumoUn}` : ''}</span>
+                : <span className="muted">ignorado</span>}
+              {l.insumo_id && l.fator !== null && (
+                <button type="button" onClick={() => setEdicao({ chave: chaveLigacao(l), fator: fatorTexto(l.fator as number) })} aria-label={`Alterar fator de ${rotulo}`}>Alterar fator</button>
+              )}
+              <button type="button" disabled={ocupado} onClick={() => desfazer(l)} aria-label={`Desligar ${rotulo}`}>Desligar</button>
+              {sel && (
+                <span className="livro-filtros">
+                  <label>Quantas unidades do insumo vêm em 1 {un} da nota
+                    <input inputMode="decimal" value={sel.fator} onChange={(e) => setEdicao({ ...sel, fator: e.target.value })} aria-label={`Novo fator de ${rotulo}`} />
+                  </label>
+                  <button type="button" disabled={!novoOk || ocupado} onClick={() => void salvarFator(l, novo)}>Salvar fator</button>
+                  <button type="button" onClick={() => setEdicao(null)}>Cancelar</button>
                 </span>
               )}
             </li>

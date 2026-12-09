@@ -13,7 +13,7 @@ function tabela(t: string) {
 }
 vi.mock('../lib/supabase', () => ({ getSupabase: () => ({ from: tabela, rpc: (...a: unknown[]) => h.rpc(...a) }) }))
 
-import { custos, itensSemInsumo, ligarItem, mensagemFicha, preparos, salvarLinhas, salvarPrecoManual } from './apiFicha'
+import { custos, desligar, itensSemInsumo, ligacoes, ligarItem, mensagemFicha, preparos, salvarLinhas, salvarPrecoManual } from './apiFicha'
 
 beforeEach(() => { h.calls = []; h.resp = {}; h.falha = {}; h.rpc.mockReset(); h.rpc.mockResolvedValue({ data: [], error: null }) })
 
@@ -49,14 +49,30 @@ describe('apiFicha', () => {
   it('custos, itensSemInsumo e ligarItem chamam as RPCs', async () => {
     await custos('r1')
     await itensSemInsumo('r1')
-    await ligarItem('r1', '111', 'A1', null, null)
+    await ligarItem('r1', '111', 'A1', 'CX', null, null)
+    await ligacoes('r1')
     expect(h.rpc).toHaveBeenCalledWith('fin_custo_fichas', { rid: 'r1' })
     expect(h.rpc).toHaveBeenCalledWith('fin_itens_sem_insumo', { rid: 'r1' })
-    expect(h.rpc).toHaveBeenCalledWith('fin_ligar_item', { rid: 'r1', p_cnpj: '111', p_codigo: 'A1', p_insumo: null, p_fator: null })
+    expect(h.rpc).toHaveBeenCalledWith('fin_ligar_item', { rid: 'r1', p_cnpj: '111', p_codigo: 'A1', p_unidade: 'CX', p_insumo: null, p_fator: null })
+    expect(h.rpc).toHaveBeenCalledWith('fin_ligacoes', { rid: 'r1' })
+  })
+
+  it('ligacoes converte o fator para número', async () => {
+    h.rpc.mockResolvedValue({ data: [{ emitente_cnpj: '1', emitente_nome: null, codigo: 'A', unidade_nota: 'CX', descricao: null, insumo_id: 'i1', insumo_nome: 'Ovo', fator: '12' }], error: null })
+    expect((await ligacoes('r1')).data?.[0].fator).toBe(12)
+  })
+
+  it('desligar apaga a ligação pela chave (fornecedor, código, unidade)', async () => {
+    await desligar('r1', { emitente_cnpj: '111', codigo: 'A1', unidade_nota: 'CX' })
+    expect(h.calls.filter((x) => x[0] === 'fin_insumo_ligacoes').map((x) => x.slice(1))).toEqual([
+      ['delete'], ['eq', 'restaurant_id', 'r1'], ['eq', 'emitente_cnpj', '111'], ['eq', 'codigo', 'A1'], ['eq', 'unidade_nota', 'CX'],
+    ])
   })
 
   it('mensagemFicha traduz o ciclo', () => {
     expect(mensagemFicha({ message: 'ciclo_preparo' })).toBe('Um preparo não pode usar a si mesmo.')
     expect(mensagemFicha({ message: 'x' })).toBe('Não foi possível salvar. Tente de novo.')
+    expect(mensagemFicha({ message: 'unidade_em_uso', code: '55006' })).toBe(
+      'A unidade não pode mudar: este insumo já tem preço, receita ou ligação com nota. Crie outro insumo.')
   })
 })

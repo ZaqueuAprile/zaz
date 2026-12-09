@@ -185,23 +185,26 @@ describe('ficha técnica (banco)', () => {
     }
     const de = (rows: Linha[], id: string) => rows.find((r) => r.id === id)
 
-    // Nota com itens; emitida há `dias` dias. Itens: [n, codigo, valor_unit_cents].
-    const nota = async (cnpj: string, dias: number, itens: [number, string | null, number][], situacao = 'lancada', rid = a) => {
+    // Nota com itens; emitida há `dias` dias. Itens: [n, codigo, valor_unit_cents, unidade = 'CX', quantidade = 1, valor_cents = null].
+    type ItemNota = [number, string | null, number | null, string?, number?, number?]
+    const nota = async (cnpj: string, dias: number, itens: ItemNota[], situacao = 'lancada', rid = a) => {
       chaves += 1
       const id = (await t.db.query<{ id: string }>(
         `insert into fin_nfe (restaurant_id, chave, emitida_em, emitente_cnpj, emitente_nome, valor_cents, situacao, origem)
          values ($1, $2, current_date - $3::int, $4, 'Fornecedor ' || $4, 1, $5, 'xml') returning id`,
         [rid, String(chaves).padStart(44, '0'), dias, cnpj, situacao])).rows[0].id
-      for (const [n, codigo, v] of itens) {
+      for (const [n, codigo, v, un = 'CX', q = 1, total = null] of itens) {
         await t.db.query(
-          `insert into fin_nfe_itens (nfe_id, n, codigo, descricao, unidade, quantidade, valor_unit_cents) values ($1, $2, $3, $4, 'CX', 1, $5)`,
-          [id, n, codigo, `Produto ${codigo}`, v])
+          `insert into fin_nfe_itens (nfe_id, n, codigo, descricao, unidade, quantidade, valor_unit_cents, valor_cents) values ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [id, n, codigo, `Produto ${codigo}`, un, q, v, total])
       }
       return id
     }
-    const ligar = (cnpj: string, codigo: string, ins: string | null, fator: number | null) => t.db.query(
-      `insert into fin_insumo_ligacoes (restaurant_id, emitente_cnpj, codigo, insumo_id, fator) values ($1, $2, $3, $4, $5)`,
-      [a, cnpj, codigo, ins, fator])
+    const ligar = (cnpj: string, codigo: string, ins: string | null, fator: number | null, unidade = 'CX') => t.db.query(
+      `insert into fin_insumo_ligacoes (restaurant_id, emitente_cnpj, codigo, unidade_nota, insumo_id, fator) values ($1, $2, $3, $4, $5, $6)`,
+      [a, cnpj, codigo, unidade, ins, fator])
+    const semInsumo = async () => (await t.db.query<{ emitente_cnpj: string; codigo: string; unidade: string }>(
+      `select * from fin_itens_sem_insumo($1)`, [a])).rows.map((r) => [r.emitente_cnpj, r.codigo, r.unidade])
     const precosDe = async (ins: string) => (await t.db.query<{ desde: string; preco_cents: string; origem: string; nfe_item_id: string | null }>(
       `select desde::text, preco_cents::text, origem, nfe_item_id from fin_insumo_precos where insumo_id = $1 order by desde`, [ins])).rows
 
@@ -415,23 +418,131 @@ describe('ficha técnica (banco)', () => {
       const semValor = await nota('111', 2, [[1, 'OVO12', 1]])
       await t.db.query(`update fin_nfe_itens set valor_unit_cents = null where nfe_id = $1`, [semValor])
       await t.as(U.dona)
-      await t.db.query(`select fin_ligar_item($1, '111', 'OVO12', $2, 12)`, [a, ovo])
+      await t.db.query(`select fin_ligar_item($1, '111', 'OVO12', 'CX', $2, 12)`, [a, ovo])
       const pr = (await t.db.query<{ preco_cents: string; origem: string; desde: string; hoje: string }>(
         `select preco_cents::text, origem, desde::text, (current_date - 3)::text as hoje from fin_insumo_precos where insumo_id = $1`, [ovo])).rows
       expect(pr).toHaveLength(1)
       expect(pr[0]).toMatchObject({ preco_cents: '450', origem: 'nota' })
       expect(pr[0].desde).toBe(pr[0].hoje)
 
-      await t.db.query(`select fin_ligar_item($1, '111', 'OUTRO', null, null)`, [a])
+      await t.db.query(`select fin_ligar_item($1, '111', 'OUTRO', 'CX', null, null)`, [a])
       const lg = (await t.db.query(`select insumo_id, fator from fin_insumo_ligacoes where codigo = 'OUTRO'`)).rows
       expect(lg).toEqual([{ insumo_id: null, fator: null }])
       // Religar troca a ligação (upsert).
-      await t.db.query(`select fin_ligar_item($1, '111', 'OUTRO', $2, 1)`, [a, ovo])
+      await t.db.query(`select fin_ligar_item($1, '111', 'OUTRO', 'CX', $2, 1)`, [a, ovo])
       expect(await contar('fin_insumo_ligacoes')).toBe(2)
 
-      await expect(t.db.query(`select fin_ligar_item($1, '111', 'X', $2, 0)`, [a, ovo])).rejects.toMatchObject({ code: '23514' })
+      await expect(t.db.query(`select fin_ligar_item($1, '111', 'X', 'CX', $2, 0)`, [a, ovo])).rejects.toMatchObject({ code: '23514' })
       await t.as(U.gerente)
-      await expect(t.db.query(`select fin_ligar_item($1, '111', 'Y', $2, 1)`, [a, ovo])).rejects.toMatchObject(priv)
+      await expect(t.db.query(`select fin_ligar_item($1, '111', 'Y', 'CX', $2, 1)`, [a, ovo])).rejects.toMatchObject(priv)
+    })
+
+    it('a mesma nota com CX e depois UN: o fator do CX não vale para UN; UN aparece para confirmar e ganha fator próprio', async () => {
+      const ovo = await novoInsumo('Ovo', 'un')
+      await nota('111', 10, [[1, 'OVO', 5400, 'CX']])
+      await t.as(U.dona)
+      await t.db.query(`select fin_ligar_item($1, '111', 'OVO', 'CX', $2, 12)`, [a, ovo])
+      await t.db.exec('reset role')
+      expect(await precosDe(ovo)).toMatchObject([{ preco_cents: '450' }])
+
+      const nfUn = await nota('111', 2, [[1, 'OVO', 95, ' un ']])
+      await t.asService()
+      expect((await t.db.query<{ n: number }>(`select fin_insumos_da_nota($1) as n`, [nfUn])).rows[0].n).toBe(0)
+      await t.db.exec('reset role')
+      expect(await precosDe(ovo)).toHaveLength(1)
+      await t.as(U.dona)
+      expect(await semInsumo()).toEqual([['111', 'OVO', ' un ']])
+
+      // Ligar o UN (unidade normalizada) grava o preço da nota UN com fator 1 e não mexe no CX.
+      await t.db.query(`select fin_ligar_item($1, '111', 'OVO', ' un ', $2, 1)`, [a, ovo])
+      expect(await semInsumo()).toEqual([])
+      const lgs = (await t.db.query<{ unidade_nota: string; fator: string }>(
+        `select unidade_nota, fator::text from fin_insumo_ligacoes order by unidade_nota`)).rows
+      expect(lgs).toEqual([{ unidade_nota: 'CX', fator: '12' }, { unidade_nota: 'UN', fator: '1' }])
+      await t.db.exec('reset role')
+      expect((await precosDe(ovo)).map((p) => p.preco_cents)).toEqual(['450', '95'])
+    })
+
+    it('ignorar vale só para a unidade ignorada', async () => {
+      await nota('111', 5, [[1, 'GAS', 9000, 'CX']])
+      await nota('111', 2, [[1, 'GAS', 900, 'UN']])
+      await t.as(U.dona)
+      await t.db.query(`select fin_ligar_item($1, '111', 'GAS', 'cx', null, null)`, [a])
+      expect(await semInsumo()).toEqual([['111', 'GAS', 'UN']])
+    })
+
+    it('preço da nota usa valor total ÷ quantidade, arredondando uma vez só', async () => {
+      const queijo = await novoInsumo('Queijo', 'kg')
+      await ligar('111', 'QJ', queijo, 0.1, 'UN') // 1 UN da nota = 100 g
+      const nf = await nota('111', 1, [[1, 'QJ', 333, 'UN', 3, 1000]])
+      await t.asService()
+      await t.db.query(`select fin_insumos_da_nota($1)`, [nf])
+      await t.db.exec('reset role')
+      expect(await precosDe(queijo)).toMatchObject([{ preco_cents: '3333' }]) // e não round(333 ÷ 0,1) = 3330
+    })
+
+    it('fin_itens_sem_insumo não lista item sem valor unitário', async () => {
+      await nota('111', 2, [[1, 'SEMVALOR', null], [2, 'COMVALOR', 100]])
+      await t.as(U.dona)
+      expect(await semInsumo()).toEqual([['111', 'COMVALOR', 'CX']])
+    })
+
+    it('desligar (apagar a ligação) faz o item voltar para os itens sem insumo', async () => {
+      const ovo = await novoInsumo('Ovo', 'un')
+      await nota('111', 2, [[1, 'OVO', 5400]])
+      await t.as(U.dona)
+      await t.db.query(`select fin_ligar_item($1, '111', 'OVO', 'CX', $2, 12)`, [a, ovo])
+      expect(await semInsumo()).toEqual([])
+      const d = await t.db.query(
+        `delete from fin_insumo_ligacoes where restaurant_id = $1 and emitente_cnpj = '111' and codigo = 'OVO' and unidade_nota = 'CX'`, [a])
+      expect(d.affectedRows).toBe(1)
+      expect(await semInsumo()).toEqual([['111', 'OVO', 'CX']])
+    })
+
+    it('fin_ligacoes lista fornecedor, produto, unidade, insumo ou ignorado e fator; vazio para gerente', async () => {
+      const ovo = await novoInsumo('Ovo', 'un')
+      await nota('111', 2, [[1, 'OVO', 5400], [2, 'GAS', 9000]])
+      await t.as(U.dona)
+      await t.db.query(`select fin_ligar_item($1, '111', 'OVO', 'CX', $2, 12)`, [a, ovo])
+      await t.db.query(`select fin_ligar_item($1, '111', 'GAS', 'CX', null, null)`, [a])
+      await t.db.query(`select fin_ligar_item($1, '999', 'SEMNOTA', 'kg', $2, 1)`, [a, ovo])
+      const rows = (await t.db.query<Record<string, unknown>>(`select * from fin_ligacoes($1)`, [a])).rows
+      expect(rows.map((r) => ({ ...r, fator: r.fator === null ? null : Number(r.fator) }))).toEqual([
+        { emitente_cnpj: '999', emitente_nome: null, codigo: 'SEMNOTA', unidade_nota: 'KG', descricao: null, insumo_id: ovo, insumo_nome: 'Ovo', fator: 1 },
+        { emitente_cnpj: '111', emitente_nome: 'Fornecedor 111', codigo: 'GAS', unidade_nota: 'CX', descricao: 'Produto GAS', insumo_id: null, insumo_nome: null, fator: null },
+        { emitente_cnpj: '111', emitente_nome: 'Fornecedor 111', codigo: 'OVO', unidade_nota: 'CX', descricao: 'Produto OVO', insumo_id: ovo, insumo_nome: 'Ovo', fator: 12 },
+      ])
+      await t.as(U.gerente)
+      expect((await t.db.query(`select * from fin_ligacoes($1)`, [a])).rows).toEqual([])
+      await t.as(U.donaB)
+      expect((await t.db.query(`select * from fin_ligacoes($1)`, [a])).rows).toEqual([])
+    })
+
+    describe('unidade do insumo não muda se ele já está em uso', () => {
+      const usos: [string, (ins: string) => Promise<unknown>][] = [
+        ['preço', (ins) => preco(ins, 500)],
+        ['linha de receita', async (ins) => linha({ prato: await novoPrato('Bolo') }, { insumo: ins }, 100)],
+        ['ligação com nota', (ins) => ligar('111', 'X', ins, 1)],
+      ]
+      for (const [nome, usar] of usos) {
+        it(`com ${nome}: trocar a unidade dá unidade_em_uso; trocar o nome passa`, async () => {
+          const ins = await novoInsumo('Açúcar', 'kg')
+          await usar(ins)
+          await t.as(U.dona)
+          await expect(t.db.query(`update fin_insumos set unidade = 'un' where id = $1`, [ins])).rejects.toThrow(/unidade_em_uso/)
+          await t.db.query(`update fin_insumos set nome = 'Açúcar refinado', unidade = 'kg' where id = $1`, [ins])
+          expect((await t.db.query<{ nome: string; unidade: string }>(`select nome, unidade from fin_insumos where id = $1`, [ins])).rows)
+            .toEqual([{ nome: 'Açúcar refinado', unidade: 'kg' }])
+        })
+      }
+
+      it('sem uso, a unidade pode mudar', async () => {
+        const ins = await novoInsumo('Açúcar', 'kg')
+        await ligar('111', 'IGN', null, null) // ligação ignorada não conta como uso
+        await t.as(U.dona)
+        await t.db.query(`update fin_insumos set unidade = 'un' where id = $1`, [ins])
+        expect((await t.db.query<{ unidade: string }>(`select unidade from fin_insumos where id = $1`, [ins])).rows[0].unidade).toBe('un')
+      })
     })
   })
 

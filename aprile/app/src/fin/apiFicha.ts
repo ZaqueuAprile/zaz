@@ -4,9 +4,11 @@ import type { UnidadeInsumo } from './unidades'
 
 export const MSG_CICLO = 'Um preparo não pode usar a si mesmo.'
 export const MSG_NOME_REPETIDO = 'Já existe um cadastro com esse nome.'
+export const MSG_UNIDADE_EM_USO = 'A unidade não pode mudar: este insumo já tem preço, receita ou ligação com nota. Crie outro insumo.'
 
 export function mensagemFicha(error: ErroApi | null | undefined): string {
   if (error?.message?.includes('ciclo_preparo')) return MSG_CICLO
+  if (error?.message?.includes('unidade_em_uso')) return MSG_UNIDADE_EM_USO
   if (error?.code === '23505') return MSG_NOME_REPETIDO
   return MSG_ERRO
 }
@@ -51,6 +53,7 @@ export interface CustoFicha {
   faltando: string[] | null
 }
 
+/** Item de nota sem ligação para a sua unidade. O banco só lista itens com valor unitário. */
 export interface ItemSemInsumo {
   emitente_cnpj: string
   emitente_nome: string | null
@@ -59,6 +62,19 @@ export interface ItemSemInsumo {
   unidade: string | null
   valor_unit_cents: number
   emitida_em: string | null
+}
+
+/** Ligação feita (produto da nota + unidade da nota → insumo, ou ignorado quando `insumo_id` é nulo). */
+export interface Ligacao {
+  emitente_cnpj: string
+  emitente_nome: string | null
+  codigo: string
+  /** Unidade da nota já normalizada (maiúsculas, sem espaços); '' se a nota não trazia unidade. */
+  unidade_nota: string
+  descricao: string | null
+  insumo_id: string | null
+  insumo_nome: string | null
+  fator: number | null
 }
 
 export type DonoReceita = { menuItemId: string } | { preparoId: string }
@@ -165,8 +181,19 @@ export const custos = (rid: string) =>
 
 export const itensSemInsumo = (rid: string) => com<ItemSemInsumo[]>((sb) => sb.rpc('fin_itens_sem_insumo', { rid }))
 
-export const ligarItem = (rid: string, cnpj: string, codigo: string, insumoId: string | null, fator: number | null) =>
-  com((sb) => sb.rpc('fin_ligar_item', { rid, p_cnpj: cnpj, p_codigo: codigo, p_insumo: insumoId, p_fator: fator }))
+export const ligarItem = (rid: string, cnpj: string, codigo: string, unidade: string | null, insumoId: string | null, fator: number | null) =>
+  com((sb) => sb.rpc('fin_ligar_item', { rid, p_cnpj: cnpj, p_codigo: codigo, p_unidade: unidade, p_insumo: insumoId, p_fator: fator }))
+
+export const ligacoes = (rid: string) =>
+  com<Ligacao[]>((sb) => sb.rpc('fin_ligacoes', { rid })).then((r) =>
+    r.data ? { ...r, data: r.data.map((l) => ({ ...l, fator: l.fator === null ? null : Number(l.fator) })) } : r)
+
+/** Apaga a ligação; o item volta para "Itens de notas sem insumo". Os preços já gravados ficam. */
+export const desligar = (rid: string, l: Pick<Ligacao, 'emitente_cnpj' | 'codigo' | 'unidade_nota'>) =>
+  com((sb) =>
+    sb.from('fin_insumo_ligacoes').delete()
+      .eq('restaurant_id', rid).eq('emitente_cnpj', l.emitente_cnpj).eq('codigo', l.codigo).eq('unidade_nota', l.unidade_nota),
+  )
 
 /** Preços do mais novo ao mais antigo; no mesmo dia, o digitado vem antes da nota. */
 export function precosOrdenados(precos: PrecoInsumo[]): PrecoInsumo[] {

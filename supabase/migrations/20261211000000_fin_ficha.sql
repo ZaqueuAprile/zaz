@@ -57,13 +57,17 @@ create index fin_receita_linhas_preparo_id on public.fin_receita_linhas (preparo
 create index fin_receita_linhas_insumo on public.fin_receita_linhas (restaurant_id, insumo_id);
 create index fin_receita_linhas_componente on public.fin_receita_linhas (restaurant_id, componente_preparo_id);
 
+-- Ligação por fornecedor + código + unidade da nota (uCom): o mesmo produto pode vir em "CX" numa nota e
+-- em "UN" noutra, e cada unidade tem o seu fator. `unidade_nota` é guardada já normalizada
+-- (upper(btrim(..)); '' quando a nota não traz unidade), para servir de chave.
 create table public.fin_insumo_ligacoes (
   restaurant_id uuid not null references public.restaurants (id) on delete cascade,
   emitente_cnpj text not null,
   codigo text not null,
+  unidade_nota text not null default '' check (unidade_nota = upper(btrim(unidade_nota))),
   insumo_id uuid,
   fator numeric,
-  primary key (restaurant_id, emitente_cnpj, codigo),
+  primary key (restaurant_id, emitente_cnpj, codigo, unidade_nota),
   check ((insumo_id is null and fator is null) or (insumo_id is not null and fator is not null and fator > 0)),
   foreign key (restaurant_id, insumo_id) references public.fin_insumos (restaurant_id, id) on delete cascade
 );
@@ -100,6 +104,26 @@ revoke execute on function public.fin_receita_sem_ciclo() from public, anon, aut
 
 create trigger fin_receita_sem_ciclo before insert or update on public.fin_receita_linhas
   for each row execute function public.fin_receita_sem_ciclo();
+
+-- Preço, quantidade nas receitas e fator das ligações são relativos à unidade do insumo: com qualquer
+-- um deles, a unidade não muda (erro 'unidade_em_uso'); sem uso, pode mudar.
+create function public.fin_insumo_unidade_fixa() returns trigger
+language plpgsql security definer set search_path = '' as $$
+begin
+  if new.unidade <> old.unidade and (
+    exists (select 1 from public.fin_insumo_precos p where p.insumo_id = old.id)
+    or exists (select 1 from public.fin_receita_linhas l where l.restaurant_id = old.restaurant_id and l.insumo_id = old.id)
+    or exists (select 1 from public.fin_insumo_ligacoes g where g.restaurant_id = old.restaurant_id and g.insumo_id = old.id)
+  ) then
+    raise exception 'unidade_em_uso' using errcode = '55006';
+  end if;
+  return new;
+end
+$$;
+revoke execute on function public.fin_insumo_unidade_fixa() from public, anon, authenticated;
+
+create trigger fin_insumo_unidade_fixa before update of unidade on public.fin_insumos
+  for each row execute function public.fin_insumo_unidade_fixa();
 
 -- ---------------------------------------------------------------------------------------------
 -- RLS: só dona/suporte.
@@ -213,23 +237,30 @@ revoke execute on function public.fin_custo_fichas(uuid) from public, anon;
 grant execute on function public.fin_custo_fichas(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------------------------------
--- Preço dos insumos a partir de uma nota: cada item com ligação (fornecedor + código) a um insumo grava
--- preço 'nota' em `emitida_em` = valor_unit_cents ÷ fator, arredondado; mesmo dia → atualiza. Se dois
--- itens da nota caem no mesmo insumo, vale o de maior `n`. `p_codigo` restringe a um produto.
-create function public.fin_precos_da_nota(p_nfe_id uuid, p_codigo text) returns int
+-- Preço dos insumos a partir de uma nota: cada item com ligação (fornecedor + código + unidade da nota) a
+-- um insumo grava preço 'nota' em `emitida_em` = valor do item por unidade da nota ÷ fator, arredondado uma
+-- vez só (valor_cents ÷ quantidade quando há quantidade; senão valor_unit_cents); mesmo dia → atualiza.
+-- Se dois itens da nota caem no mesmo insumo, vale o de maior `n`. `p_codigo` e `p_unidade` (normalizada)
+-- restringem a um produto/unidade.
+create function public.fin_precos_da_nota(p_nfe_id uuid, p_codigo text, p_unidade text) returns int
 language plpgsql security definer set search_path = '' as $$
 declare
   gravados int;
 begin
   insert into public.fin_insumo_precos (insumo_id, restaurant_id, desde, preco_cents, origem, nfe_item_id)
   select distinct on (lg.insumo_id)
-    lg.insumo_id, n.restaurant_id, n.emitida_em, round(i.valor_unit_cents / lg.fator)::bigint, 'nota', i.id
+    lg.insumo_id, n.restaurant_id, n.emitida_em,
+    round(case when i.quantidade > 0 and i.valor_cents is not null then i.valor_cents / i.quantidade
+      else i.valor_unit_cents end / lg.fator)::bigint,
+    'nota', i.id
   from public.fin_nfe n
   join public.fin_nfe_itens i on i.nfe_id = n.id
   join public.fin_insumo_ligacoes lg
     on lg.restaurant_id = n.restaurant_id and lg.emitente_cnpj = n.emitente_cnpj and lg.codigo = i.codigo
+      and lg.unidade_nota = upper(btrim(coalesce(i.unidade, '')))
   where n.id = p_nfe_id and n.emitida_em is not null and i.valor_unit_cents is not null
     and lg.insumo_id is not null and (p_codigo is null or i.codigo = p_codigo)
+    and (p_unidade is null or lg.unidade_nota = p_unidade)
   order by lg.insumo_id, i.n desc
   on conflict (insumo_id, desde, origem) do update
     set preco_cents = excluded.preco_cents, nfe_item_id = excluded.nfe_item_id;
@@ -237,56 +268,61 @@ begin
   return gravados;
 end
 $$;
-revoke execute on function public.fin_precos_da_nota(uuid, text) from public, anon, authenticated;
+revoke execute on function public.fin_precos_da_nota(uuid, text, text) from public, anon, authenticated;
 
 -- Chamada pela importação (servidor) depois de gravar os itens; devolve quantos preços gravou.
 create function public.fin_insumos_da_nota(p_nfe_id uuid) returns int
 language sql security definer set search_path = '' as $$
-  select public.fin_precos_da_nota(p_nfe_id, null)
+  select public.fin_precos_da_nota(p_nfe_id, null, null)
 $$;
 revoke execute on function public.fin_insumos_da_nota(uuid) from public, anon, authenticated;
 grant execute on function public.fin_insumos_da_nota(uuid) to service_role;
 
--- Produtos (fornecedor + código) das notas lançadas dos últimos 90 dias (no fuso do restaurante) que
--- ainda não têm ligação (nem ignorada), com os dados da nota mais recente. Vazio para quem não é dona/suporte.
+-- Produtos (fornecedor + código + unidade da nota, normalizada) das notas lançadas dos últimos 90 dias (no
+-- fuso do restaurante) que ainda não têm ligação para aquela unidade (nem ignorada), com os dados da nota
+-- mais recente. Itens sem valor unitário ficam de fora (não dariam preço; como em fin_ligar_item).
+-- Vazio para quem não é dona/suporte.
 create function public.fin_itens_sem_insumo(rid uuid)
 returns table (emitente_cnpj text, emitente_nome text, codigo text, descricao text, unidade text,
   valor_unit_cents bigint, emitida_em date)
 language sql stable security definer set search_path = '' as $$
   select x.emitente_cnpj, x.emitente_nome, x.codigo, x.descricao, x.unidade, x.valor_unit_cents, x.emitida_em
   from (
-    select distinct on (n.emitente_cnpj, i.codigo)
+    select distinct on (n.emitente_cnpj, i.codigo, upper(btrim(coalesce(i.unidade, ''))))
       n.emitente_cnpj, n.emitente_nome, i.codigo, i.descricao, i.unidade, i.valor_unit_cents, n.emitida_em
     from public.fin_nfe n
     join public.fin_nfe_itens i on i.nfe_id = n.id
     where public.fin_can_admin(rid) and n.restaurant_id = rid and n.situacao = 'lancada'
-      and n.emitente_cnpj is not null and i.codigo is not null
+      and n.emitente_cnpj is not null and i.codigo is not null and i.valor_unit_cents is not null
       and n.emitida_em >= (select (now() at time zone r.timezone)::date - 90 from public.restaurants r where r.id = rid)
       and not exists (
         select 1 from public.fin_insumo_ligacoes lg
-        where lg.restaurant_id = rid and lg.emitente_cnpj = n.emitente_cnpj and lg.codigo = i.codigo)
-    order by n.emitente_cnpj, i.codigo, n.emitida_em desc, n.created_at desc, i.n desc
+        where lg.restaurant_id = rid and lg.emitente_cnpj = n.emitente_cnpj and lg.codigo = i.codigo
+          and lg.unidade_nota = upper(btrim(coalesce(i.unidade, ''))))
+    order by n.emitente_cnpj, i.codigo, upper(btrim(coalesce(i.unidade, ''))), n.emitida_em desc, n.created_at desc, i.n desc
   ) x
-  order by x.emitente_nome, x.emitente_cnpj, x.descricao, x.codigo
+  order by x.emitente_nome, x.emitente_cnpj, x.descricao, x.codigo, x.unidade
 $$;
 revoke execute on function public.fin_itens_sem_insumo(uuid) from public, anon;
 grant execute on function public.fin_itens_sem_insumo(uuid) to authenticated;
 
--- Liga um produto da nota (fornecedor + código) a um insumo, com o fator (quantas unidades base do insumo
--- vêm em 1 unidade da nota); `p_insumo` nulo = ignorar (não é ingrediente). Com insumo, já grava o preço da
--- nota lançada mais recente daquele produto.
-create function public.fin_ligar_item(rid uuid, p_cnpj text, p_codigo text, p_insumo uuid, p_fator numeric)
+-- Liga um produto da nota (fornecedor + código + unidade da nota) a um insumo, com o fator (quantas unidades
+-- do insumo, kg/L/un, vêm em 1 unidade da nota); `p_insumo` nulo = ignorar (não é ingrediente) só aquela
+-- unidade. A unidade é normalizada (upper(btrim(..))). Com insumo, já grava o preço do item com essa unidade
+-- na nota lançada mais recente daquele produto.
+create function public.fin_ligar_item(rid uuid, p_cnpj text, p_codigo text, p_unidade text, p_insumo uuid, p_fator numeric)
 returns void
 language plpgsql security definer set search_path = '' as $$
 declare
+  un text := upper(btrim(coalesce(p_unidade, '')));
   ultima uuid;
 begin
   if not public.fin_can_admin(rid) then
     raise exception 'sem acesso' using errcode = '42501';
   end if;
-  insert into public.fin_insumo_ligacoes (restaurant_id, emitente_cnpj, codigo, insumo_id, fator)
-  values (rid, p_cnpj, p_codigo, p_insumo, case when p_insumo is not null then p_fator end)
-  on conflict (restaurant_id, emitente_cnpj, codigo) do update
+  insert into public.fin_insumo_ligacoes (restaurant_id, emitente_cnpj, codigo, unidade_nota, insumo_id, fator)
+  values (rid, p_cnpj, p_codigo, un, p_insumo, case when p_insumo is not null then p_fator end)
+  on conflict (restaurant_id, emitente_cnpj, codigo, unidade_nota) do update
     set insumo_id = excluded.insumo_id, fator = excluded.fator;
   if p_insumo is null then
     return;
@@ -295,16 +331,42 @@ begin
   from public.fin_nfe n
   where n.restaurant_id = rid and n.emitente_cnpj = p_cnpj and n.situacao = 'lancada' and n.emitida_em is not null
     and exists (select 1 from public.fin_nfe_itens i
-      where i.nfe_id = n.id and i.codigo = p_codigo and i.valor_unit_cents is not null)
+      where i.nfe_id = n.id and i.codigo = p_codigo and upper(btrim(coalesce(i.unidade, ''))) = un
+        and i.valor_unit_cents is not null)
   order by n.emitida_em desc, n.created_at desc
   limit 1;
   if ultima is not null then
-    perform public.fin_precos_da_nota(ultima, p_codigo);
+    perform public.fin_precos_da_nota(ultima, p_codigo, un);
   end if;
 end
 $$;
-revoke execute on function public.fin_ligar_item(uuid, text, text, uuid, numeric) from public, anon;
-grant execute on function public.fin_ligar_item(uuid, text, text, uuid, numeric) to authenticated;
+revoke execute on function public.fin_ligar_item(uuid, text, text, text, uuid, numeric) from public, anon;
+grant execute on function public.fin_ligar_item(uuid, text, text, text, uuid, numeric) to authenticated;
+
+-- Ligações já feitas (para ver, trocar o fator ou desligar), com o fornecedor e a descrição do item da
+-- nota mais recente daquele produto/unidade (nulos se a nota não existe mais). Vazio para quem não é
+-- dona/suporte. Desligar = apagar a linha de fin_insumo_ligacoes (RLS); os preços já gravados ficam.
+create function public.fin_ligacoes(rid uuid)
+returns table (emitente_cnpj text, emitente_nome text, codigo text, unidade_nota text, descricao text,
+  insumo_id uuid, insumo_nome text, fator numeric)
+language sql stable security definer set search_path = '' as $$
+  select lg.emitente_cnpj, ult.emitente_nome, lg.codigo, lg.unidade_nota, ult.descricao, lg.insumo_id, ins.nome, lg.fator
+  from public.fin_insumo_ligacoes lg
+  left join public.fin_insumos ins on ins.id = lg.insumo_id
+  left join lateral (
+    select n.emitente_nome, i.descricao
+    from public.fin_nfe n
+    join public.fin_nfe_itens i on i.nfe_id = n.id
+    where n.restaurant_id = rid and n.emitente_cnpj = lg.emitente_cnpj and i.codigo = lg.codigo
+      and upper(btrim(coalesce(i.unidade, ''))) = lg.unidade_nota
+    order by n.emitida_em desc nulls last, n.created_at desc, i.n desc
+    limit 1
+  ) ult on true
+  where lg.restaurant_id = rid and public.fin_can_admin(rid)
+  order by coalesce(ult.emitente_nome, lg.emitente_cnpj), lg.emitente_cnpj, coalesce(ult.descricao, lg.codigo), lg.codigo, lg.unidade_nota
+$$;
+revoke execute on function public.fin_ligacoes(uuid) from public, anon;
+grant execute on function public.fin_ligacoes(uuid) to authenticated;
 
 -- ---------------------------------------------------------------------------------------------
 -- Troca as linhas da receita de um prato (p_menu_item) ou de um preparo (p_preparo) numa transação só:

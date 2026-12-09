@@ -169,16 +169,23 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
     } finally { setSalvandoFicha(false) }
   }
 
-  function celulaFicha(id: string, nome: string, vig: Preco | null) {
+  function celulaFicha(id: string, nome: string, vig: Preco | null, precos: Preco[]) {
     const c = custoPrato.get(id)
     if (!c) return <span className="muted">sem ficha</span>
     if (!c.completo || c.custo === null) return <span className="muted" title={`Falta: ${(c.faltando ?? []).join(', ')}`}>incompleta</span>
     const reg = vig?.cost_cents == null ? null : Number(vig.cost_cents)
+    // Um preço com data depois de hoje não é mexido aqui: quando chegar a data, ele vale no lugar deste custo.
+    const agendado = precos.filter((p) => p.since > hoje).map((p) => p.since).sort()[0]
     return (
       <>
         {formatBRL(c.custo)}{reg !== null && reg > 0 && <span className="muted"> {pctFicha(c.custo, reg)}</span>}
         {vig && reg !== c.custo && (
-          <div><button type="button" aria-label={`Atualizar custo de ${nome}`} disabled={salvandoFicha} onClick={() => void atualizarCusto(id, Number(vig.price_cents), c.custo as number)}>Atualizar custo</button></div>
+          <div>
+            <button type="button" aria-label={`Atualizar custo de ${nome}`} disabled={salvandoFicha} onClick={() => void atualizarCusto(id, Number(vig.price_cents), c.custo as number)}>Atualizar custo</button>
+            {agendado && (
+              <div className="muted">Há um preço agendado para {agendado.slice(8, 10)}/{agendado.slice(5, 7)}/{agendado.slice(0, 4)}; nessa data ele substitui este custo.</div>
+            )}
+          </div>
         )}
       </>
     )
@@ -207,7 +214,7 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
                       <tr key={i.id}>
                         <td>{i.name}</td>
                         <td className="num">{vig?.cost_cents == null ? '—' : formatBRL(Number(vig.cost_cents))}</td>
-                        <td className="num">{ficha && !ficha.falhou ? celulaFicha(i.id, i.name, vig) : null}</td>
+                        <td className="num">{ficha && !ficha.falhou ? celulaFicha(i.id, i.name, vig, i.menu_item_prices ?? []) : null}</td>
                         <td><button type="button" disabled={salvandoFicha} aria-label={`Ficha técnica de ${i.name}`} onClick={() => void abrirFicha(i.id)}>Ficha técnica</button></td>
                       </tr>
                     )
