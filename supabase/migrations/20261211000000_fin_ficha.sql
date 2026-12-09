@@ -150,7 +150,8 @@ create policy fin_insumo_ligacoes_delete on public.fin_insumo_ligacoes for delet
 -- quantidade × fator_correcao ÷ rendimento de cada preparo atravessado. Insumo kg/L custa preço ÷ 1000
 -- por g/mL; un, preço por un. Prato: centavos arredondados no fim; preparo: centavos por unidade do
 -- rendimento, sem arredondar (nulo se o preparo não tem linhas). `faltando`: insumos sem preço (e
--- preparos sem linhas) alcançados. Vazio para quem não é dona/suporte.
+-- preparos sem linhas) alcançados. A cláusula `cycle` impede recursão infinita se um ciclo entrar nos dados
+-- apesar do gatilho; o preparo que fecha o ciclo aparece em `faltando`. Vazio para quem não é dona/suporte.
 create function public.fin_custo_fichas(rid uuid)
 returns table (tipo text, id uuid, nome text, custo numeric, completo boolean, faltando text[])
 language sql stable security definer set search_path = '' as $$
@@ -176,11 +177,12 @@ language sql stable security definer set search_path = '' as $$
     select a.tipo, a.raiz, l.insumo_id, l.componente_preparo_id, a.mult * l.mult
     from arvore a
     join linhas l on l.preparo_id = a.componente_preparo_id
-  ),
+  ) cycle componente_preparo_id set em_ciclo using caminho,
   folhas as (
     select a.tipo, a.raiz,
       a.mult * pc.preco_cents / case i.unidade when 'un' then 1 else 1000 end as valor,
       case
+        when a.em_ciclo then c.nome
         when a.insumo_id is not null and pc.preco_cents is null then i.nome
         when a.componente_preparo_id is not null
           and not exists (select 1 from linhas x where x.preparo_id = a.componente_preparo_id) then c.nome
@@ -194,7 +196,7 @@ language sql stable security definer set search_path = '' as $$
     coalesce(array_agg(distinct f.falta order by f.falta) filter (where f.falta is not null), '{}')
   from public.menu_items m
   join folhas f on f.tipo = 'prato' and f.raiz = m.id
-  where m.restaurant_id = rid
+  where m.restaurant_id = rid and public.fin_can_admin(rid)
   group by m.id, m.name
   union all
   select 'preparo', p.id, p.nome,
@@ -292,7 +294,8 @@ begin
   select n.id into ultima
   from public.fin_nfe n
   where n.restaurant_id = rid and n.emitente_cnpj = p_cnpj and n.situacao = 'lancada' and n.emitida_em is not null
-    and exists (select 1 from public.fin_nfe_itens i where i.nfe_id = n.id and i.codigo = p_codigo)
+    and exists (select 1 from public.fin_nfe_itens i
+      where i.nfe_id = n.id and i.codigo = p_codigo and i.valor_unit_cents is not null)
   order by n.emitida_em desc, n.created_at desc
   limit 1;
   if ultima is not null then

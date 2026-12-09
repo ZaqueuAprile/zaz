@@ -292,6 +292,24 @@ describe('ficha técnica (banco)', () => {
       expect(de(await custos(), p)).toMatchObject({ completo: false, faltando: ['Base'] })
     })
 
+    it('ciclo que entrou nos dados (gatilho desligado) não trava fin_custo_fichas', async () => {
+      const sal = await novoInsumo('Sal', 'kg')
+      await preco(sal, 200)
+      const pa = await novoPreparo('A', 1000, 'g')
+      const pb = await novoPreparo('B', 1000, 'g')
+      await linha({ preparo: pa }, { insumo: sal }, 100)
+      await linha({ preparo: pa }, { preparo: pb }, 10)
+      await t.db.exec('alter table fin_receita_linhas disable trigger fin_receita_sem_ciclo')
+      await linha({ preparo: pb }, { preparo: pa }, 10)
+      await t.db.exec('alter table fin_receita_linhas enable trigger fin_receita_sem_ciclo')
+      const p = await novoPrato('Circular')
+      await linha({ prato: p }, { preparo: pa }, 100)
+      const rows = await custos()
+      expect(de(rows, p)).toMatchObject({ completo: false })
+      expect(de(rows, pa)).toMatchObject({ completo: false })
+      expect(de(rows, pb)).toMatchObject({ completo: false })
+    })
+
     it('insumo desativado ainda custa', async () => {
       const sal = await novoInsumo('Sal', 'kg')
       await preco(sal, 200)
@@ -394,6 +412,8 @@ describe('ficha técnica (banco)', () => {
       await nota('111', 30, [[1, 'OVO12', 4800]])
       await nota('111', 3, [[1, 'OVO12', 5400], [2, 'OUTRO', 10]])
       await nota('111', 1, [[1, 'OVO12', 9999]], 'cancelada')
+      const semValor = await nota('111', 2, [[1, 'OVO12', 1]])
+      await t.db.query(`update fin_nfe_itens set valor_unit_cents = null where nfe_id = $1`, [semValor])
       await t.as(U.dona)
       await t.db.query(`select fin_ligar_item($1, '111', 'OVO12', $2, 12)`, [a, ovo])
       const pr = (await t.db.query<{ preco_cents: string; origem: string; desde: string; hoje: string }>(
