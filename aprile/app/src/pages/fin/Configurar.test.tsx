@@ -1,0 +1,202 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+type Op = { t: string; op: string; v?: unknown; f: [string, unknown][]; opts?: unknown }
+const h = vi.hoisted(() => ({
+  ops: [] as Op[],
+  erro: {} as Record<string, { code?: string } | null>,
+  settings: null as Record<string, unknown> | null,
+  meses: [] as Record<string, unknown>[],
+  membros: [] as { id: string }[],
+}))
+
+const CONTAS = [
+  { id: 'c-alu', parent_id: null, level: 'conta', name: 'Aluguel e condomínio', dre_group: 'ocupacao', partner_kind: null, affects_cash: true, sort: 1, active: true },
+  { id: 'f-alu', parent_id: 'c-alu', level: 'folha', name: 'Aluguel', dre_group: 'ocupacao', partner_kind: null, affects_cash: true, sort: 1, active: true },
+  { id: 'c-pro', parent_id: null, level: 'conta', name: 'Pró-labore', dre_group: 'retirada', partner_kind: null, affects_cash: true, sort: 1, active: true },
+  { id: 'f-pro', parent_id: 'c-pro', level: 'folha', name: 'Pró-labore', dre_group: 'retirada', partner_kind: 'pro_labore', affects_cash: true, sort: 1, active: true },
+]
+const SOCIOS = [{ id: 'p1', name: 'Ana', active: true }]
+const FIXAS = [{ id: 'r1', description: 'Internet', amount_cents: 12990, due_day: 10, active: true, account_id: 'f-alu' }]
+
+function tabela(t: string) {
+  const op: Op = { t, op: 'select', f: [] }
+  const b: Record<string, unknown> = {}
+  for (const m of ['select', 'order', 'gte', 'lte', 'neq']) b[m] = () => b
+  b.eq = (c: string, v: unknown) => { op.f.push([c, v]); return b }
+  const dados = () =>
+    t === 'fin_accounts' ? CONTAS : t === 'fin_partners' ? SOCIOS : t === 'fin_recurring' ? FIXAS
+      : t === 'fin_settings' ? h.settings : t === 'fin_months' ? h.meses : t === 'members_public' ? h.membros : null
+  const resolve = () => {
+    if (op.op !== 'select') h.ops.push(op)
+    const error = op.op === 'select' ? null : (h.erro[`${t}.${op.op}`] ?? null)
+    return Promise.resolve({ data: op.op === 'select' ? dados() : (op.op === 'insert' && t === 'fin_partners' ? { id: 'novo' } : null), error })
+  }
+  b.insert = (v: unknown) => { op.op = 'insert'; op.v = v; return b }
+  b.update = (v: unknown) => { op.op = 'update'; op.v = v; return b }
+  b.upsert = (v: unknown, opts: unknown) => { op.op = 'upsert'; op.v = v; op.opts = opts; return b }
+  b.maybeSingle = () => resolve()
+  b.single = () => resolve()
+  b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => resolve().then(res, rej)
+  return b
+}
+vi.mock('../../lib/supabase', () => ({ getSupabase: () => ({ from: (t: string) => tabela(t), rpc: async () => ({ data: null, error: null }) }) }))
+
+import Configurar from './Configurar'
+
+const AGORA = new Date('2026-09-15T15:00:00Z')
+const gravou = (t: string, op: string) => h.ops.filter((o) => o.t === t && o.op === op)
+
+beforeEach(() => {
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(AGORA)
+  h.ops = []
+  h.erro = {}
+  h.settings = { restaurant_id: 'r1', gerente_liberada: false, metas: { cmv: [28, 32] }, opening_balance_cents: 0, opening_balance_on: null }
+  h.meses = []
+  h.membros = [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }]
+})
+afterEach(() => { cleanup(); vi.useRealTimers() })
+
+const abrir = async () => {
+  render(<Configurar rid="r1" />)
+  await screen.findByLabelText('Novo sócio')
+}
+
+describe('Configurar', () => {
+  it('adicionar sócio cria o sócio e a folha Pró-labore com partner_kind', async () => {
+    await abrir()
+    fireEvent.change(screen.getByLabelText('Novo sócio'), { target: { value: 'Marina' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar sócio' }))
+    await waitFor(() => expect(gravou('fin_accounts', 'insert')).toHaveLength(1))
+    expect(gravou('fin_partners', 'insert')[0].v).toEqual({ restaurant_id: 'r1', name: 'Marina' })
+    expect(gravou('fin_accounts', 'insert')[0].v).toMatchObject({
+      restaurant_id: 'r1', parent_id: 'c-pro', name: 'Pró-labore Marina', level: 'folha', dre_group: 'retirada', partner_kind: 'pro_labore',
+    })
+  })
+
+  it('sócio salvo e folha não: avisa e oferece tentar de novo sem duplicar o sócio', async () => {
+    await abrir()
+    h.erro['fin_accounts.insert'] = { code: 'x' }
+    fireEvent.change(screen.getByLabelText('Novo sócio'), { target: { value: 'Marina' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar sócio' }))
+    expect(await screen.findByText(/O sócio foi salvo, mas a folha Pró-labore Marina não/)).toBeTruthy()
+    h.erro['fin_accounts.insert'] = null
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar criar a folha de novo' }))
+    await waitFor(() => expect(gravou('fin_accounts', 'insert')).toHaveLength(2))
+    expect(gravou('fin_partners', 'insert')).toHaveLength(1)
+    await waitFor(() => expect(screen.queryByText(/não foi criada|mas a folha/)).toBeNull())
+  })
+
+  it('renomear e desativar sócio só mexem em nome e active', async () => {
+    await abrir()
+    fireEvent.change(screen.getByLabelText('Nome do sócio Ana'), { target: { value: 'Ana Lima' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar nome de Ana' }))
+    await waitFor(() => expect(gravou('fin_partners', 'update')).toHaveLength(1))
+    expect(gravou('fin_partners', 'update')[0].v).toEqual({ name: 'Ana Lima' })
+    fireEvent.click(screen.getByRole('button', { name: 'Desativar Ana' }))
+    await waitFor(() => expect(gravou('fin_partners', 'update')).toHaveLength(2))
+    expect(gravou('fin_partners', 'update')[1].v).toEqual({ active: false })
+  })
+
+  it('esconder uma folha grava active false; não há campo para tipo de sócio nem grupo', async () => {
+    await abrir()
+    fireEvent.click(screen.getByRole('button', { name: 'Esconder folha Aluguel' }))
+    await waitFor(() => expect(gravou('fin_accounts', 'update')).toHaveLength(1))
+    expect(gravou('fin_accounts', 'update')[0].v).toEqual({ active: false })
+    expect(gravou('fin_accounts', 'update')[0].f).toContainEqual(['id', 'f-alu'])
+    expect(screen.queryByLabelText(/tipo de sócio|grupo/i)).toBeNull()
+  })
+
+  it('nova folha herda grupo e caixa da conta e não define partner_kind', async () => {
+    await abrir()
+    fireEvent.change(screen.getByLabelText('Nova folha em Aluguel e condomínio'), { target: { value: 'IPTU' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar folha em Aluguel e condomínio' }))
+    await waitFor(() => expect(gravou('fin_accounts', 'insert')).toHaveLength(1))
+    const v = gravou('fin_accounts', 'insert')[0].v as Record<string, unknown>
+    expect(v).toMatchObject({ parent_id: 'c-alu', name: 'IPTU', level: 'folha', dre_group: 'ocupacao', affects_cash: true })
+    expect('partner_kind' in v).toBe(false)
+  })
+
+  it('salvar metas grava os números em percentual; vazio vira null', async () => {
+    await abrir()
+    fireEvent.change(screen.getByLabelText('CMV mínimo (%)'), { target: { value: '27' } })
+    fireEvent.change(screen.getByLabelText('CMV máximo (%)'), { target: { value: '31' } })
+    fireEvent.change(screen.getByLabelText('Impostos mínimo (%)'), { target: { value: '' } })
+    fireEvent.change(screen.getByLabelText('Tarifas máximo (%)'), { target: { value: '3,5' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar metas' }))
+    await waitFor(() => expect(gravou('fin_settings', 'upsert')).toHaveLength(1))
+    const op = gravou('fin_settings', 'upsert')[0]
+    const metas = (op.v as { metas: Record<string, unknown> }).metas
+    expect(metas.cmv).toEqual([27, 31])
+    expect(metas.impostos).toEqual([null, 9])
+    expect(metas.tarifas).toEqual([null, 3.5])
+    expect(metas.lucro).toEqual([10, 15])
+  })
+
+  it('meta com mínimo maior que o máximo não grava', async () => {
+    await abrir()
+    fireEvent.change(screen.getByLabelText('CMV mínimo (%)'), { target: { value: '40' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar metas' }))
+    expect(await screen.findByText('Em CMV, o mínimo não pode ser maior que o máximo.')).toBeTruthy()
+    expect(gravou('fin_settings', 'upsert')).toHaveLength(0)
+  })
+
+  it('o interruptor da gerente grava gerente_liberada', async () => {
+    await abrir()
+    fireEvent.click(screen.getByLabelText('Liberar o financeiro para a gerente'))
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar acesso da gerente' }))
+    await waitFor(() => expect(gravou('fin_settings', 'upsert')).toHaveLength(1))
+    expect(gravou('fin_settings', 'upsert')[0].v).toMatchObject({ restaurant_id: 'r1', gerente_liberada: true })
+  })
+
+  it('saldo inicial: centavos inteiros, data obrigatória com valor', async () => {
+    await abrir()
+    fireEvent.change(screen.getByLabelText('Valor do saldo inicial'), { target: { value: '1.234,56' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar saldo inicial' }))
+    expect(await screen.findByText('Informe a data do saldo inicial.')).toBeTruthy()
+    expect(gravou('fin_settings', 'upsert')).toHaveLength(0)
+    fireEvent.change(screen.getByLabelText('Data do saldo inicial'), { target: { value: '2026-09-01' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar saldo inicial' }))
+    await waitFor(() => expect(gravou('fin_settings', 'upsert')).toHaveLength(1))
+    expect(gravou('fin_settings', 'upsert')[0].v).toMatchObject({ opening_balance_cents: 123456, opening_balance_on: '2026-09-01' })
+  })
+
+  it('funcionários vem preenchido com os membros ativos quando o mês não tem valor', async () => {
+    await abrir()
+    await waitFor(() => expect((screen.getByLabelText('Nº de funcionários') as HTMLInputElement).value).toBe('3'))
+    fireEvent.change(screen.getByLabelText('Pedidos'), { target: { value: '800' } })
+    fireEvent.change(screen.getByLabelText('Ticket médio do salão'), { target: { value: '45,50' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar mês' }))
+    await waitFor(() => expect(gravou('fin_months', 'upsert')).toHaveLength(1))
+    expect(gravou('fin_months', 'upsert')[0].v).toMatchObject({
+      restaurant_id: 'r1', month: '2026-09-01', staff_count: 3, orders: 800, ticket_salao_cents: 4550, ticket_delivery_cents: null,
+    })
+  })
+
+  it('funcionários já salvo no mês não é sobrescrito pela contagem', async () => {
+    h.meses = [{ month: '2026-09-01', staff_count: 7, orders: null, ticket_salao_cents: null, ticket_delivery_cents: null }]
+    await abrir()
+    await waitFor(() => expect((screen.getByLabelText('Nº de funcionários') as HTMLInputElement).value).toBe('7'))
+  })
+
+  it('despesa fixa: edita valor e desativa', async () => {
+    await abrir()
+    fireEvent.change(screen.getByLabelText('Valor de Internet'), { target: { value: '139,90' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar Internet' }))
+    await waitFor(() => expect(gravou('fin_recurring', 'update')).toHaveLength(1))
+    expect(gravou('fin_recurring', 'update')[0].v).toEqual({ description: 'Internet', amount_cents: 13990, due_day: 10 })
+    fireEvent.click(screen.getByRole('button', { name: 'Desativar Internet' }))
+    await waitFor(() => expect(gravou('fin_recurring', 'update')).toHaveLength(2))
+    expect(gravou('fin_recurring', 'update')[1].v).toEqual({ active: false })
+  })
+
+  it('erro de salvar aparece na própria seção, pelo mensagemErro', async () => {
+    h.erro['fin_settings.upsert'] = { code: 'FIN01' }
+    await abrir()
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar metas' }))
+    const sec = screen.getByRole('region', { name: 'Metas' })
+    expect(await within(sec).findByText('Esse mês está fechado. Peça à dona para reabrir.')).toBeTruthy()
+  })
+})

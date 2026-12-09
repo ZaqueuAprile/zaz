@@ -164,3 +164,11 @@ input,select{padding:10px 12px;border:1px solid var(--line);border-radius:8px;ba
   .tabela-rolagem{overflow:visible}
   .dre-tabela tr{break-inside:avoid}
 }
+.cfg-secao{margin-bottom:28px}
+.cfg-lista{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:8px}
+.cfg-lista li{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.cfg-lista li input{min-width:0;flex:1 1 140px}
+.cfg-folhas{padding-left:16px}
+.cfg-inativa{opacity:.6}
+.cfg-conta{margin-bottom:12px}
+.cfg-check{display:flex;gap:8px;align-items:center;margin-bottom:8px}

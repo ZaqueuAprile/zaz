@@ -7,6 +7,7 @@ import Fluxo from './fin/Fluxo'
 import Lancar from './fin/Lancar'
 import LivroCaixa from './fin/LivroCaixa'
 import Cardapio from './fin/Cardapio'
+import Configurar from './fin/Configurar'
 import Painel from './fin/Painel'
 import Socios from './fin/Socios'
 import Vendas from './fin/Vendas'
@@ -81,7 +82,7 @@ export default function Financeiro({ aba, acesso, params = [] }: { aba?: string;
         ))}
       </nav>
       <section aria-label={ativa.label}>
-        {(ativa.id === 'lancar' || ativa.id === 'livro' || ativa.id === 'vendas' || ativa.id === 'painel' || ativa.id === 'dre' || ativa.id === 'fluxo' || ativa.id === 'cardapio' || ativa.id === 'socios') && rid ? (
+        {(ativa.id === 'lancar' || ativa.id === 'livro' || ativa.id === 'vendas' || ativa.id === 'painel' || ativa.id === 'dre' || ativa.id === 'fluxo' || ativa.id === 'cardapio' || ativa.id === 'socios' || ativa.id === 'configurar') && rid ? (
           fuso ? (
             ativa.id === 'lancar' ? <Lancar key={rid} rid={rid} timezone={fuso} />
               : ativa.id === 'livro' ? <LivroCaixa key={`${rid}|${params.join('/')}`} rid={rid} timezone={fuso} mesInicial={params[0]} contaInicial={params[1]} />
@@ -89,6 +90,7 @@ export default function Financeiro({ aba, acesso, params = [] }: { aba?: string;
               : ativa.id === 'dre' ? <Dre key={rid} rid={rid} timezone={fuso} semRetirada={current?.role === 'gerente'} admin={acesso.admin} nomeRestaurante={nomeRestaurante} />
               : ativa.id === 'fluxo' ? <Fluxo key={rid} rid={rid} timezone={fuso} semSocios={current?.role === 'gerente'} />
               : ativa.id === 'cardapio' ? <Cardapio key={rid} rid={rid} timezone={fuso} admin={acesso.admin} />
+              : ativa.id === 'configurar' ? <Configurar key={rid} rid={rid} timezone={fuso} />
               : ativa.id === 'socios' ? <Socios key={rid} rid={rid} timezone={fuso} />
               : <Painel key={rid} rid={rid} timezone={fuso} semRetirada={current?.role === 'gerente'} />
           ) : <p className="muted">Carregando...</p>

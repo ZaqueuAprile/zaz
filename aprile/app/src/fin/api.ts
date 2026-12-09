@@ -222,3 +222,43 @@ export interface RecorrenciaInput {
 }
 
 export const salvarRecorrencia = (input: RecorrenciaInput) => com((sb) => sb.from('fin_recurring').insert(input))
+
+export interface FolhaInput {
+  restaurant_id: string
+  parent_id: string
+  name: string
+  dre_group: string
+  affects_cash: boolean
+  sort: number
+  partner_kind?: 'pro_labore'
+}
+
+export const novoSocio = (rid: string, name: string) =>
+  com<{ id: string }>((sb) => sb.from('fin_partners').insert({ restaurant_id: rid, name }).select().single())
+
+export const atualizarSocio = (id: string, patch: { name?: string; active?: boolean }) =>
+  com((sb) => sb.from('fin_partners').update(patch).eq('id', id))
+
+/** Cria uma folha (level 'folha') dentro de uma conta. partner_kind só é aceito para o pró-labore de sócio. */
+export const novaFolha = (input: FolhaInput) =>
+  com((sb) => sb.from('fin_accounts').insert({ level: 'folha', active: true, ...input }))
+
+/** Só nome e situação mudam: grupo, nível e tipo de sócio ficam como estão. */
+export const atualizarConta = (id: string, patch: { name?: string; active?: boolean }) =>
+  com((sb) => sb.from('fin_accounts').update(patch).eq('id', id))
+
+export const recorrencias = (rid: string) =>
+  com((sb) => sb.from('fin_recurring').select('*').eq('restaurant_id', rid).order('description'))
+
+export const atualizarRecorrencia = (
+  id: string,
+  patch: { description?: string; amount_cents?: number; due_day?: number; active?: boolean },
+) => com((sb) => sb.from('fin_recurring').update(patch).eq('id', id))
+
+export interface MesPatch { staff_count?: number | null; orders?: number | null; ticket_salao_cents?: number | null; ticket_delivery_cents?: number | null }
+
+export const salvarMes = (rid: string, month: string, patch: MesPatch) =>
+  com((sb) => sb.from('fin_months').upsert({ restaurant_id: rid, month, ...patch }, { onConflict: 'restaurant_id,month' }))
+
+export const membrosAtivos = (rid: string) =>
+  com<Array<{ id: string }>>((sb) => sb.from('members_public').select('id').eq('restaurant_id', rid).eq('active', true))

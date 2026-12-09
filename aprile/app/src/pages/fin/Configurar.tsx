@@ -1,0 +1,396 @@
+import { useEffect, useState } from 'react'
+import {
+  atualizarConta, atualizarRecorrencia, atualizarSocio, config as carregarConfig, contas as carregarContas, mensagemErro,
+  membrosAtivos, meses as carregarMeses, novaFolha, novoSocio, recorrencias as carregarRecorrencias, salvarConfig, salvarMes,
+  socios as carregarSocios, type ErroApi,
+} from '../../fin/api'
+import { DRE_GROUP_LABEL } from '../../fin/grupos'
+import { mesAtual, PADRAO_FUSO } from '../../fin/mes'
+import { METAS_PADRAO, type Meta } from '../../fin/metas'
+import { formatBRL, parseBRL } from '../../fin/money'
+
+interface Socio { id: string; name: string; active: boolean }
+interface Conta { id: string; parent_id: string | null; level: string; name: string; dre_group: string; affects_cash: boolean; sort: number; active: boolean }
+interface Fixa { id: string; description: string; amount_cents: number; due_day: number; active: boolean }
+interface Cfg { gerente_liberada?: boolean; metas?: Record<string, Meta>; opening_balance_cents?: number; opening_balance_on?: string | null }
+interface Carga { chave: string; falhou: boolean; socios: Socio[]; contas: Conta[]; fixas: Fixa[]; cfg: Cfg | null }
+type Aviso = { ok: boolean; texto: string } | null
+
+const NOME_META: Record<string, string> = {
+  cmv: 'CMV', cmo: 'CMO', aluguel: 'Aluguel', utilidades: 'Utilidades', marketing: 'Marketing', administrativas: 'Administrativas',
+  manutencao: 'Manutenção', impostos: 'Impostos', tarifas: 'Tarifas', lucro: 'Lucro',
+}
+const ORDEM_GRUPOS = Object.keys(DRE_GROUP_LABEL)
+const MSG_SALVO = 'Salvo.'
+const reais = (cents: number) => formatBRL(cents).replace('R$ ', '')
+
+function MostraAviso({ aviso }: { aviso: Aviso }) {
+  if (!aviso) return null
+  return aviso.ok ? <p className="ok" role="status">{aviso.texto}</p> : <p className="erro" role="alert">{aviso.texto}</p>
+}
+const falha = (e: ErroApi | null) => ({ ok: false, texto: mensagemErro(e) })
+
+export default function Configurar({ rid, timezone = PADRAO_FUSO }: { rid: string; timezone?: string }) {
+  const [carga, setCarga] = useState<Carga | null>(null)
+  const [recarga, setRecarga] = useState(0)
+  const chave = `${rid}|${recarga}`
+
+  useEffect(() => {
+    let vivo = true
+    void (async () => {
+      const [s, ct, cf, fx] = await Promise.all([carregarSocios(rid), carregarContas(rid), carregarConfig(rid), carregarRecorrencias(rid)])
+      if (!vivo) return
+      setCarga({
+        chave, falhou: [s, ct, cf, fx].some((r) => r.error),
+        socios: (s.data as Socio[] | null) ?? [], contas: (ct.data as Conta[] | null) ?? [],
+        fixas: ((fx.data as Fixa[] | null) ?? []).map((f) => ({ ...f, amount_cents: Number(f.amount_cents) })),
+        cfg: cf.data as Cfg | null,
+      })
+    })()
+    return () => { vivo = false }
+  }, [rid, chave])
+
+  const recarregar = () => setRecarga((n) => n + 1)
+  if (!carga) return <p className="muted">Carregando...</p>
+  if (carga.falhou) return <p className="erro" role="alert">Não foi possível carregar as configurações.</p>
+
+  return (
+    <div className="configurar">
+      <SecaoSocios rid={rid} socios={carga.socios} contas={carga.contas} recarregar={recarregar} />
+      <SecaoPlano rid={rid} contas={carga.contas} recarregar={recarregar} />
+      <SecaoMetas rid={rid} cfg={carga.cfg} />
+      <SecaoFixas fixas={carga.fixas} recarregar={recarregar} />
+      <SecaoSaldo rid={rid} cfg={carga.cfg} />
+      <SecaoMes rid={rid} timezone={timezone} />
+      <SecaoGerente rid={rid} cfg={carga.cfg} />
+    </div>
+  )
+}
+
+function SecaoSocios({ rid, socios, contas, recarregar }: { rid: string; socios: Socio[]; contas: Conta[]; recarregar: () => void }) {
+  const [novo, setNovo] = useState('')
+  const [nomes, setNomes] = useState<Record<string, string>>({})
+  const [aviso, setAviso] = useState<Aviso>(null)
+  const [pendente, setPendente] = useState<string | null>(null)
+  const [ocupado, setOcupado] = useState(false)
+  const contaProLabore = contas.find((c) => c.level === 'conta' && c.dre_group === 'retirada' && c.name === 'Pró-labore')
+    ?? contas.find((c) => c.level === 'conta' && c.dre_group === 'retirada')
+
+  async function criarFolha(nome: string) {
+    if (!contaProLabore) return { data: null, error: { message: 'sem conta' } }
+    const irmas = contas.filter((c) => c.parent_id === contaProLabore.id)
+    return novaFolha({
+      restaurant_id: rid, parent_id: contaProLabore.id, name: `Pró-labore ${nome}`, dre_group: contaProLabore.dre_group,
+      affects_cash: contaProLabore.affects_cash, sort: Math.max(0, ...irmas.map((c) => c.sort)) + 1, partner_kind: 'pro_labore',
+    })
+  }
+
+  async function adicionar() {
+    const nome = novo.trim()
+    if (!nome) return setAviso({ ok: false, texto: 'Informe o nome do sócio.' })
+    setOcupado(true)
+    const s = await novoSocio(rid, nome)
+    if (s.error) { setOcupado(false); return setAviso(falha(s.error)) }
+    const f = await criarFolha(nome)
+    setOcupado(false)
+    setNovo('')
+    if (f.error) {
+      setPendente(nome)
+      setAviso({ ok: false, texto: `O sócio foi salvo, mas a folha Pró-labore ${nome} não foi criada.` })
+    } else {
+      setPendente(null)
+      setAviso({ ok: true, texto: MSG_SALVO })
+    }
+    recarregar()
+  }
+
+  async function tentarDeNovo() {
+    if (!pendente) return
+    setOcupado(true)
+    const f = await criarFolha(pendente)
+    setOcupado(false)
+    if (f.error) return setAviso({ ok: false, texto: `A folha Pró-labore ${pendente} ainda não foi criada. ${mensagemErro(f.error)}` })
+    setPendente(null)
+    setAviso({ ok: true, texto: MSG_SALVO })
+    recarregar()
+  }
+
+  async function mudar(id: string, patch: { name?: string; active?: boolean }) {
+    const r = await atualizarSocio(id, patch)
+    if (r.error) return setAviso(falha(r.error))
+    setAviso({ ok: true, texto: MSG_SALVO })
+    recarregar()
+  }
+
+  return (
+    <section aria-label="Sócios" className="cfg-secao">
+      <h2>Sócios</h2>
+      <form className="livro-filtros" onSubmit={(e) => { e.preventDefault(); void adicionar() }}>
+        <label>Novo sócio<input value={novo} onChange={(e) => setNovo(e.target.value)} /></label>
+        <button type="submit" disabled={ocupado}>Adicionar sócio</button>
+      </form>
+      {socios.length === 0 && <p className="muted">Nenhum sócio cadastrado.</p>}
+      <ul className="cfg-lista">
+        {socios.map((s) => (
+          <li key={s.id}>
+            <input aria-label={`Nome do sócio ${s.name}`} value={nomes[s.id] ?? s.name} onChange={(e) => setNomes((n) => ({ ...n, [s.id]: e.target.value }))} />
+            <button type="button" onClick={() => void mudar(s.id, { name: (nomes[s.id] ?? s.name).trim() })} disabled={!(nomes[s.id] ?? s.name).trim()}>Salvar nome de {s.name}</button>
+            <button type="button" onClick={() => void mudar(s.id, { active: !s.active })}>{s.active ? 'Desativar' : 'Reativar'} {s.name}</button>
+            {!s.active && <span className="muted">Inativo</span>}
+          </li>
+        ))}
+      </ul>
+      {pendente && <button type="button" onClick={() => void tentarDeNovo()} disabled={ocupado}>Tentar criar a folha de novo</button>}
+      <MostraAviso aviso={aviso} />
+    </section>
+  )
+}
+
+function LinhaConta({ conta, tipo, onMudar }: { conta: Conta; tipo: 'conta' | 'folha'; onMudar: (id: string, patch: { name?: string; active?: boolean }) => void }) {
+  const [nome, setNome] = useState(conta.name)
+  return (
+    <li className={conta.active ? undefined : 'cfg-inativa'}>
+      <input aria-label={`Nome da ${tipo} ${conta.name}`} value={nome} onChange={(e) => setNome(e.target.value)} />
+      <button type="button" disabled={!nome.trim() || nome.trim() === conta.name} onClick={() => onMudar(conta.id, { name: nome.trim() })}>Salvar nome da {tipo} {conta.name}</button>
+      <button type="button" onClick={() => onMudar(conta.id, { active: !conta.active })}>{conta.active ? 'Esconder' : 'Mostrar'} {tipo} {conta.name}</button>
+    </li>
+  )
+}
+
+function SecaoPlano({ rid, contas, recarregar }: { rid: string; contas: Conta[]; recarregar: () => void }) {
+  const [novas, setNovas] = useState<Record<string, string>>({})
+  const [aviso, setAviso] = useState<Aviso>(null)
+
+  async function mudar(id: string, patch: { name?: string; active?: boolean }) {
+    const r = await atualizarConta(id, patch)
+    if (r.error) return setAviso(falha(r.error))
+    setAviso({ ok: true, texto: MSG_SALVO })
+    recarregar()
+  }
+  async function adicionar(conta: Conta) {
+    const nome = (novas[conta.id] ?? '').trim()
+    if (!nome) return setAviso({ ok: false, texto: 'Informe o nome da folha.' })
+    const irmas = contas.filter((c) => c.parent_id === conta.id)
+    const r = await novaFolha({
+      restaurant_id: rid, parent_id: conta.id, name: nome, dre_group: conta.dre_group, affects_cash: conta.affects_cash,
+      sort: Math.max(0, ...irmas.map((c) => c.sort)) + 1,
+    })
+    if (r.error) return setAviso(falha(r.error))
+    setNovas((n) => ({ ...n, [conta.id]: '' }))
+    setAviso({ ok: true, texto: MSG_SALVO })
+    recarregar()
+  }
+
+  return (
+    <section aria-label="Plano de contas" className="cfg-secao">
+      <h2>Plano de contas</h2>
+      {ORDEM_GRUPOS.map((g) => {
+        const doGrupo = contas.filter((c) => c.level === 'conta' && c.dre_group === g).sort((a, b) => a.sort - b.sort)
+        if (!doGrupo.length) return null
+        return (
+          <div key={g}>
+            <h3>{DRE_GROUP_LABEL[g as keyof typeof DRE_GROUP_LABEL]}</h3>
+            {doGrupo.map((c) => (
+              <div key={c.id} className="cfg-conta">
+                <ul className="cfg-lista"><LinhaConta conta={c} tipo="conta" onMudar={(id, p) => void mudar(id, p)} /></ul>
+                <ul className="cfg-lista cfg-folhas">
+                  {contas.filter((f) => f.parent_id === c.id).sort((a, b) => a.sort - b.sort).map((f) => (
+                    <LinhaConta key={f.id} conta={f} tipo="folha" onMudar={(id, p) => void mudar(id, p)} />
+                  ))}
+                </ul>
+                <div className="livro-filtros">
+                  <label>Nova folha em {c.name}<input value={novas[c.id] ?? ''} onChange={(e) => setNovas((n) => ({ ...n, [c.id]: e.target.value }))} /></label>
+                  <button type="button" onClick={() => void adicionar(c)}>Adicionar folha em {c.name}</button>
+                </div>
+              </div>
+            ))}
+          </div>
+        )
+      })}
+      <MostraAviso aviso={aviso} />
+    </section>
+  )
+}
+
+const numTexto = (n: number | null | undefined) => (n === null || n === undefined ? '' : String(n).replace('.', ','))
+
+function SecaoMetas({ rid, cfg }: { rid: string; cfg: Cfg | null }) {
+  const [vals, setVals] = useState<Record<string, [string, string]>>(() =>
+    Object.fromEntries(Object.entries(METAS_PADRAO).map(([k, pad]) => {
+      const m = cfg?.metas?.[k] ?? pad
+      return [k, [numTexto(m[0]), numTexto(m[1])] as [string, string]]
+    })),
+  )
+  const [aviso, setAviso] = useState<Aviso>(null)
+
+  async function salvar() {
+    const metas: Record<string, Meta> = { ...(cfg?.metas ?? {}) }
+    for (const k of Object.keys(METAS_PADRAO)) {
+      const par: Meta = [null, null]
+      for (const i of [0, 1] as const) {
+        const t = vals[k][i].trim()
+        if (t === '') continue
+        const n = Number(t.replace(',', '.'))
+        if (!/^\d+([.,]\d+)?$/.test(t) || !Number.isFinite(n)) return setAviso({ ok: false, texto: `Em ${NOME_META[k]}, use só números.` })
+        par[i] = n
+      }
+      if (par[0] !== null && par[1] !== null && par[0] > par[1]) return setAviso({ ok: false, texto: `Em ${NOME_META[k]}, o mínimo não pode ser maior que o máximo.` })
+      metas[k] = par
+    }
+    const r = await salvarConfig(rid, { metas })
+    setAviso(r.error ? falha(r.error) : { ok: true, texto: MSG_SALVO })
+  }
+
+  return (
+    <section aria-label="Metas" className="cfg-secao">
+      <h2>Metas</h2>
+      <p className="muted">Faixa em % da receita. Deixe em branco para &quot;sem limite&quot;.</p>
+      <div className="cfg-metas">
+        {Object.keys(METAS_PADRAO).map((k) => (
+          <div key={k} className="livro-filtros">
+            <label>{NOME_META[k]} mínimo (%)<input inputMode="decimal" value={vals[k][0]} onChange={(e) => setVals((v) => ({ ...v, [k]: [e.target.value, v[k][1]] }))} /></label>
+            <label>{NOME_META[k]} máximo (%)<input inputMode="decimal" value={vals[k][1]} onChange={(e) => setVals((v) => ({ ...v, [k]: [v[k][0], e.target.value] }))} /></label>
+          </div>
+        ))}
+      </div>
+      <button type="button" onClick={() => void salvar()}>Salvar metas</button>
+      <MostraAviso aviso={aviso} />
+    </section>
+  )
+}
+
+function LinhaFixa({ f, onMudar, onAviso }: { f: Fixa; onMudar: (id: string, patch: Record<string, unknown>) => Promise<void>; onAviso: (a: Aviso) => void }) {
+  const [desc, setDesc] = useState(f.description)
+  const [valor, setValor] = useState(reais(f.amount_cents))
+  const [dia, setDia] = useState(String(f.due_day))
+  function salvar() {
+    const cents = parseBRL(valor)
+    const d = Number(dia)
+    if (!desc.trim()) return onAviso({ ok: false, texto: 'Informe a descrição.' })
+    if (cents === null || cents <= 0) return onAviso({ ok: false, texto: `Informe um valor válido para ${f.description}.` })
+    if (!Number.isInteger(d) || d < 1 || d > 28) return onAviso({ ok: false, texto: 'O dia do vencimento vai de 1 a 28.' })
+    void onMudar(f.id, { description: desc.trim(), amount_cents: cents, due_day: d })
+  }
+  return (
+    <li className={f.active ? undefined : 'cfg-inativa'}>
+      <input aria-label={`Descrição de ${f.description}`} value={desc} onChange={(e) => setDesc(e.target.value)} />
+      <input aria-label={`Valor de ${f.description}`} inputMode="decimal" value={valor} onChange={(e) => setValor(e.target.value)} />
+      <input aria-label={`Dia do vencimento de ${f.description}`} inputMode="numeric" value={dia} onChange={(e) => setDia(e.target.value)} />
+      <button type="button" onClick={salvar}>Salvar {f.description}</button>
+      <button type="button" onClick={() => void onMudar(f.id, { active: !f.active })}>{f.active ? 'Desativar' : 'Reativar'} {f.description}</button>
+    </li>
+  )
+}
+
+function SecaoFixas({ fixas, recarregar }: { fixas: Fixa[]; recarregar: () => void }) {
+  const [aviso, setAviso] = useState<Aviso>(null)
+  async function mudar(id: string, patch: Record<string, unknown>) {
+    const r = await atualizarRecorrencia(id, patch)
+    if (r.error) return setAviso(falha(r.error))
+    setAviso({ ok: true, texto: MSG_SALVO })
+    recarregar()
+  }
+  return (
+    <section aria-label="Despesas fixas" className="cfg-secao">
+      <h2>Despesas fixas</h2>
+      {fixas.length === 0 && <p className="muted">Nenhuma despesa fixa. Crie uma em Lançar, marcando &quot;repetir todo mês&quot;.</p>}
+      <ul className="cfg-lista">{fixas.map((f) => <LinhaFixa key={f.id} f={f} onMudar={mudar} onAviso={setAviso} />)}</ul>
+      <MostraAviso aviso={aviso} />
+    </section>
+  )
+}
+
+function SecaoSaldo({ rid, cfg }: { rid: string; cfg: Cfg | null }) {
+  const [valor, setValor] = useState(cfg?.opening_balance_on || cfg?.opening_balance_cents ? reais(Number(cfg?.opening_balance_cents ?? 0)) : '')
+  const [data, setData] = useState(cfg?.opening_balance_on ?? '')
+  const [aviso, setAviso] = useState<Aviso>(null)
+  async function salvar() {
+    const vazio = valor.trim() === ''
+    const cents = vazio ? 0 : parseBRL(valor)
+    if (cents === null) return setAviso({ ok: false, texto: 'Informe um valor válido.' })
+    if (!vazio && !data) return setAviso({ ok: false, texto: 'Informe a data do saldo inicial.' })
+    const r = await salvarConfig(rid, { opening_balance_cents: cents, opening_balance_on: vazio ? null : data })
+    setAviso(r.error ? falha(r.error) : { ok: true, texto: MSG_SALVO })
+  }
+  return (
+    <section aria-label="Saldo inicial" className="cfg-secao">
+      <h2>Saldo inicial</h2>
+      <div className="livro-filtros">
+        <label>Valor do saldo inicial<input inputMode="decimal" value={valor} placeholder="0,00" onChange={(e) => setValor(e.target.value)} /></label>
+        <label>Data do saldo inicial<input type="date" value={data} onChange={(e) => setData(e.target.value)} /></label>
+      </div>
+      <button type="button" onClick={() => void salvar()}>Salvar saldo inicial</button>
+      <MostraAviso aviso={aviso} />
+    </section>
+  )
+}
+
+interface LinhaMes { staff_count: number | null; orders: number | null; ticket_salao_cents: number | null; ticket_delivery_cents: number | null }
+
+function SecaoMes({ rid, timezone }: { rid: string; timezone: string }) {
+  const [mes, setMes] = useState(() => mesAtual(timezone))
+  const [pronto, setPronto] = useState<string | null>(null)
+  const [f, setF] = useState({ staff: '', pedidos: '', salao: '', delivery: '' })
+  const [aviso, setAviso] = useState<Aviso>(null)
+
+  useEffect(() => {
+    let vivo = true
+    void (async () => {
+      const [m, quem] = await Promise.all([carregarMeses(rid, mes, mes), membrosAtivos(rid)])
+      if (!vivo) return
+      const linha = ((m.data as LinhaMes[] | null) ?? [])[0]
+      const equipe = quem.data?.length ?? 0
+      const dinheiro = (c: number | null | undefined) => (c === null || c === undefined ? '' : reais(Number(c)))
+      setF({
+        staff: linha?.staff_count != null ? String(linha.staff_count) : equipe > 0 ? String(equipe) : '',
+        pedidos: linha?.orders != null ? String(linha.orders) : '',
+        salao: dinheiro(linha?.ticket_salao_cents), delivery: dinheiro(linha?.ticket_delivery_cents),
+      })
+      setPronto(mes)
+      setAviso(m.error ? { ok: false, texto: 'Não foi possível carregar o mês.' } : null)
+    })()
+    return () => { vivo = false }
+  }, [rid, mes])
+
+  async function salvar() {
+    const inteiro = (t: string) => (t.trim() === '' ? null : /^\d+$/.test(t.trim()) ? Number(t.trim()) : undefined)
+    const dinheiro = (t: string) => (t.trim() === '' ? null : (() => { const c = parseBRL(t); return c === null || c < 0 ? undefined : c })())
+    const staff = inteiro(f.staff), pedidos = inteiro(f.pedidos), salao = dinheiro(f.salao), delivery = dinheiro(f.delivery)
+    if (staff === undefined || pedidos === undefined) return setAviso({ ok: false, texto: 'Funcionários e pedidos aceitam só números inteiros.' })
+    if (salao === undefined || delivery === undefined) return setAviso({ ok: false, texto: 'Informe valores válidos para os tickets.' })
+    const r = await salvarMes(rid, mes, { staff_count: staff, orders: pedidos, ticket_salao_cents: salao, ticket_delivery_cents: delivery })
+    setAviso(r.error ? falha(r.error) : { ok: true, texto: MSG_SALVO })
+  }
+
+  return (
+    <section aria-label="Mês" className="cfg-secao">
+      <h2>Mês</h2>
+      <div className="livro-filtros">
+        <label>Mês<input type="month" value={mes.slice(0, 7)} onChange={(e) => e.target.value && setMes(`${e.target.value}-01`)} /></label>
+        <label>Nº de funcionários<input inputMode="numeric" value={f.staff} disabled={pronto !== mes} onChange={(e) => setF({ ...f, staff: e.target.value })} /></label>
+        <label>Pedidos<input inputMode="numeric" value={f.pedidos} disabled={pronto !== mes} onChange={(e) => setF({ ...f, pedidos: e.target.value })} /></label>
+        <label>Ticket médio do salão<input inputMode="decimal" value={f.salao} disabled={pronto !== mes} onChange={(e) => setF({ ...f, salao: e.target.value })} /></label>
+        <label>Ticket médio do delivery<input inputMode="decimal" value={f.delivery} disabled={pronto !== mes} onChange={(e) => setF({ ...f, delivery: e.target.value })} /></label>
+      </div>
+      <button type="button" disabled={pronto !== mes} onClick={() => void salvar()}>Salvar mês</button>
+      <MostraAviso aviso={aviso} />
+    </section>
+  )
+}
+
+function SecaoGerente({ rid, cfg }: { rid: string; cfg: Cfg | null }) {
+  const [liberada, setLiberada] = useState(!!cfg?.gerente_liberada)
+  const [aviso, setAviso] = useState<Aviso>(null)
+  async function salvar() {
+    const r = await salvarConfig(rid, { gerente_liberada: liberada })
+    setAviso(r.error ? falha(r.error) : { ok: true, texto: MSG_SALVO })
+  }
+  return (
+    <section aria-label="Gerente" className="cfg-secao">
+      <h2>Gerente</h2>
+      <label className="cfg-check"><input type="checkbox" checked={liberada} onChange={(e) => setLiberada(e.target.checked)} />Liberar o financeiro para a gerente</label>
+      <button type="button" onClick={() => void salvar()}>Salvar acesso da gerente</button>
+      <MostraAviso aviso={aviso} />
+    </section>
+  )
+}

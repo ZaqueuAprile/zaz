@@ -23,7 +23,7 @@ function cadeia(nome: string) {
 const sbFalso = { from: (n: string) => cadeia(n), storage: { from: (b: string) => ({ upload: (...a: unknown[]) => h.upload(b, ...a) }) } }
 vi.mock('../lib/supabase', () => ({ getSupabase: () => sbFalso }))
 
-import { enviarComprovante, mensagemErro, salvarVendaDia } from './api'
+import { enviarComprovante, mensagemErro, novaFolha, salvarVendaDia } from './api'
 
 beforeEach(() => {
   h.log = []
@@ -76,5 +76,16 @@ describe('enviarComprovante', () => {
     const r = await enviarComprovante('r1', new File(['x'], 'a.pdf'))
     expect(r.data).toBeNull()
     expect(r.error?.message).toBe('x')
+  })
+})
+
+describe('escritas da tela Configurar', () => {
+  it('novaFolha grava como folha ativa e repassa partner_kind só quando informado', async () => {
+    const base = { restaurant_id: 'r1', parent_id: 'c1', name: 'IPTU', dre_group: 'ocupacao', affects_cash: true, sort: 2 }
+    await novaFolha(base)
+    await novaFolha({ ...base, partner_kind: 'pro_labore' })
+    const ins = h.log.filter((x) => x[1] === 'insert').map((x) => x[2])
+    expect(ins[0]).toEqual({ level: 'folha', active: true, ...base })
+    expect(ins[1]).toMatchObject({ partner_kind: 'pro_labore' })
   })
 })

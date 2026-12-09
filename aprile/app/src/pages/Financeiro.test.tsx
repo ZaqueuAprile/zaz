@@ -71,12 +71,6 @@ describe('Financeiro', () => {
     expect(screen.queryByRole('link', { name: 'Configurar' })).toBeNull()
   })
 
-  it('aba não construída mostra Em construção', async () => {
-    h.acesso = { ver: true, admin: true, socios: true }
-    render(<Com aba="configurar" />)
-    expect(await screen.findByText('Em construção')).toBeTruthy()
-  })
-
   it('chama fin_ensure_recurring uma vez', async () => {
     const { rerender } = render(<Com aba="painel" />)
     await waitFor(() => expect(h.rpc.mock.calls.filter((c) => c[0] === 'fin_ensure_recurring')).toHaveLength(1))
