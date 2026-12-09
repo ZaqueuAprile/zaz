@@ -37,8 +37,8 @@ const lancar = (t: Db, rid: string, accountId: string, amount = 1000, extra: { p
      values ($1, 'saida', $2, 'teste', $3, $4, '2026-07-10', '2026-07-10', $5) returning id`,
     [rid, amount, accountId, extra.partnerId ?? null, extra.receipt ?? null])
 
-const count = async (t: Db, table: string) =>
-  (await t.db.query(`select * from ${table}`).then((r) => r.rows, () => [])).length
+// Um erro na consulta falha o teste (não conta como 0 linhas).
+const count = async (t: Db, table: string) => (await t.db.query(`select * from ${table}`)).rows.length
 
 describe('banco do financeiro', () => {
   let t: Db
