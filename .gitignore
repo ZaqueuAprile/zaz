@@ -28,3 +28,6 @@ dist-arquivo
 # Importador do financeiro: arquivos de trabalho com dados de cliente
 ligacao.json
 pendencias.csv
+
+# Estado local da CLI do Supabase
+supabase/.temp/
