@@ -129,6 +129,14 @@ async function lancarNota(p: ParamsImportacao, nota: Nota): Promise<ResultadoImp
     await store.salvarXml(xmlPath, p.xml)
     await store.atualizarNota(nfeId, { ...campos, situacao: 'resumo', motivo: null, xmlPath })
     await store.gravarItens(nfeId, nota.itens)
+    if (nota.itens.length > 0) {
+      // Preço de insumo é secundário ao lançamento: falhar aqui não derruba a importação (só ids no log).
+      try {
+        await store.precosDosInsumos(nfeId)
+      } catch {
+        p.log('nfe_precos_falhou', { restaurantId, chave: nota.chave, nfeId })
+      }
+    }
 
     const { contas, aliases, historico } = await store.classificacao(restaurantId)
     const accountId = sugerirContaBot({

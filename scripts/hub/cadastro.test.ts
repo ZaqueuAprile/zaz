@@ -52,6 +52,18 @@ describe('cadastrar', () => {
     ])
   })
 
+  it('sem convite da Dona: cria o usuário sem mandar e-mail e convida só o suporte', async () => {
+    const f = fakeDb()
+    const logs: string[] = []
+    await cadastrar(asDb(f), validateInput(base), { ...opts, semConviteDona: true, log: (m) => logs.push(m) })
+    expect(f.authCalls.filter((c) => c.fn === 'inviteUserByEmail').map((c) => c.args[0])).toEqual(['sup@aprile.com'])
+    expect(f.authCalls.filter((c) => c.fn === 'createUser').map((c) => c.args[0])).toEqual([
+      { email: 'maria@x.com', email_confirm: true },
+    ])
+    expect(f.tables.members.map((m) => m.role)).toEqual(['dona', 'suporte'])
+    expect(logs.join('\n')).toMatch(/sem convite/i)
+  })
+
   it('sem token não grava segredo e usa instância provisória', async () => {
     const f = fakeDb()
     const r = await cadastrar(asDb(f), validateInput(base), opts)

@@ -18,6 +18,8 @@ export interface CadastroInput {
 export interface CadastroOptions {
   hubUrl: string
   suporteEmail: string | null
+  /** Cria o usuário da Dona sem mandar o e-mail de convite (ela recebe o acesso depois, quando autorizado). */
+  semConviteDona?: boolean
   /** Sorteio em [0, 1); injetável para os testes. */
   random?: () => number
   log?: (msg: string) => void
@@ -105,7 +107,7 @@ async function createRestaurant(db: Db, input: CadastroInput, random: () => numb
 }
 
 /** Id do usuário Auth com este e-mail: reaproveita o existente, senão convida. */
-async function ensureUser(db: Db, email: string, hubUrl: string, log: (m: string) => void): Promise<string> {
+async function ensureUser(db: Db, email: string, hubUrl: string, log: (m: string) => void, semConvite = false): Promise<string> {
   const lookup = async () => {
     const { data, error } = await db.rpc('auth_user_id_by_email', { p_email: email })
     check('auth_user_id_by_email', error)
@@ -115,6 +117,17 @@ async function ensureUser(db: Db, email: string, hubUrl: string, log: (m: string
   if (existing) {
     log(`Usuário já existe (${email}); vinculando sem novo convite.`)
     return existing
+  }
+  if (semConvite) {
+    const { data, error } = await db.auth.admin.createUser({ email, email_confirm: true })
+    if (error && (error as { code?: string }).code === 'email_exists') {
+      const again = await lookup()
+      if (again) return again
+    }
+    check('createUser', error)
+    if (!data?.user) throw new Error('createUser: resposta sem usuário')
+    log(`Usuário ${email} criado sem convite (nenhum e-mail enviado).`)
+    return data.user.id
   }
   const { data, error } = await db.auth.admin.inviteUserByEmail(email, { redirectTo: hubUrl })
   if (error && (error as { code?: string }).code === 'email_exists') {
@@ -129,6 +142,7 @@ async function ensureUser(db: Db, email: string, hubUrl: string, log: (m: string
 
 async function ensureMember(
   db: Db, restaurantId: string, role: 'dona' | 'suporte', name: string, email: string, hubUrl: string, log: (m: string) => void,
+  semConvite = false,
 ): Promise<void> {
   const { count, error } = await db.from('members').select('id', { count: 'exact', head: true })
     .eq('restaurant_id', restaurantId).eq('role', role).eq('email', email)
@@ -137,7 +151,7 @@ async function ensureMember(
     log(`Membro ${role} (${email}) já cadastrado.`)
     return
   }
-  const userId = await ensureUser(db, email, hubUrl, log)
+  const userId = await ensureUser(db, email, hubUrl, log, semConvite)
   const same = await db.from('members').select('id', { count: 'exact', head: true })
     .eq('restaurant_id', restaurantId).eq('user_id', userId)
   check('members', same.error)
@@ -193,7 +207,7 @@ export async function cadastrar(db: Db, input: CadastroInput, opts: CadastroOpti
     check('reservation_settings', ins.error)
   }
 
-  await ensureMember(db, id, 'dona', input.donaName, input.donaEmail, opts.hubUrl, log)
+  await ensureMember(db, id, 'dona', input.donaName, input.donaEmail, opts.hubUrl, log, opts.semConviteDona)
   if (opts.suporteEmail) await ensureMember(db, id, 'suporte', SUPORTE_NOME, opts.suporteEmail.toLowerCase(), opts.hubUrl, log)
   else log('Aviso: APRILE_SUPORTE_EMAIL não definido; membro "Suporte Aprile" não criado.')
 

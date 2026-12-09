@@ -194,6 +194,14 @@ export const salvarPreco = (itemId: string, since: string, priceCents: number, c
     sb.from('menu_item_prices').upsert({ item_id: itemId, since, price_cents: priceCents, cost_cents: costCents }, { onConflict: 'item_id,since' }),
   )
 
+/** Prato novo: cria o item e grava o primeiro preço (sem custo). Se o preço falhar, o prato fica sem preço. */
+export async function novoPrato(rid: string, p: { nome: string; categoria: string; precoCents: number }, hoje: string): Promise<Resposta> {
+  const c = await com<{ id: string }>((sb) =>
+    sb.from('menu_items').insert({ restaurant_id: rid, name: p.nome, category: p.categoria, active: true }).select('id').maybeSingle())
+  if (c.error || !c.data) return { data: null, error: c.error ?? { message: 'sem id' } }
+  return com((sb) => sb.from('menu_item_prices').insert({ item_id: c.data!.id, since: hoje, price_cents: p.precoCents, cost_cents: null }))
+}
+
 /** Envia o comprovante e devolve o nome (sem o bucket), que é o que vai em fin_entries.receipt_path. */
 export async function enviarComprovante(rid: string, file: File, timezone: string = PADRAO_FUSO, agora: Date = new Date()): Promise<Resposta<string>> {
   const sb = getSupabase()

@@ -69,6 +69,8 @@ export interface NfeStore {
   atualizarNota(id: string, ajuste: AjusteNota): Promise<void>
   /** Grava os itens da nota (substitui os que já existirem). */
   gravarItens(nfeId: string, itens: Nota['itens']): Promise<void>
+  /** Atualiza o preço dos insumos ligados aos itens da nota (`fin_insumos_da_nota`). Erro vira exceção. */
+  precosDosInsumos(nfeId: string): Promise<void>
   /** Parcelas (1..n) que já têm lançamento ligado à nota, com o id do lançamento. */
   parcelasLigadas(nfeId: string): Promise<{ parcela: number; entryId: string }[]>
   ligarLancamento(nfeId: string, entryId: string, parcela: number, duplicateOf: string | null): Promise<void>
@@ -99,6 +101,7 @@ export class FakeNfeStore implements NfeStore {
   restaurantes = new Map<string, { cnpj: string | null }>()
   notas: NotaGravada[] = []
   itens = new Map<string, Nota['itens']>()
+  precosChamados: string[] = []
   ligacoes: { nfeId: string; entryId: string; parcela: number; duplicateOf: string | null }[] = []
   lancamentos: LancamentoGravado[] = []
   xmls = new Map<string, string>()
@@ -152,6 +155,10 @@ export class FakeNfeStore implements NfeStore {
 
   async gravarItens(nfeId: string, itens: Nota['itens']) {
     this.itens.set(nfeId, itens)
+  }
+
+  async precosDosInsumos(nfeId: string) {
+    this.precosChamados.push(nfeId)
   }
 
   async parcelasLigadas(nfeId: string) {
