@@ -380,8 +380,9 @@ export function lerDreMensal(ws: Worksheet): Leitura<MesDre[]> {
   const primeiraCol = Math.min(...colunas.map((x) => x.col))
   const meses: MesDre[] = colunas.map((x) => ({ month: x.month, linhas: [] }))
 
-  let lendo = true
-  for (let r = linhaCab + 1; r <= ws.rowCount; r++) {
+  // Estados: op (folhas operacionais) -> pos (indicadores, nunca lidos) -> nop (não operacional) -> fim.
+  let estado: 'op' | 'pos' | 'nop' | 'fim' = 'op'
+  for (let r = linhaCab + 1; r <= ws.rowCount && estado !== 'fim'; r++) {
     const row = ws.getRow(r)
     let rotulo = ''
     for (let c = 1; c < primeiraCol; c++) {
@@ -392,20 +393,20 @@ export function lerDreMensal(ws: Worksheet): Leitura<MesDre[]> {
       }
     }
     if (!rotulo) continue
-    const n = norm(rotulo)
+    const n = norm(rotulo).replace(/^[\s"'()“”]+/, '')
     if (n.startsWith('TOTAL GASTOS OPERACIONAIS')) {
-      lendo = false
+      estado = 'pos'
       continue
     }
-    if (/^(LUCRO|RESULTADO|SALDO)/.test(n)) {
-      lendo = false
+    if (n.includes('NAO OPERACIONA')) {
+      estado = 'nop' // cabeçalho da seção; os valores dele são totais
       continue
     }
-    if (n.includes('NAO OPERACIONAL')) {
-      lendo = true
+    if (estado === 'nop' && /^(SALDO|RESULTADO)/.test(n)) {
+      estado = 'fim'
       continue
     }
-    if (!lendo) continue
+    if (estado === 'pos') continue
     colunas.forEach((x, i) => {
       const cell = row.getCell(x.col)
       const v = cell.value as unknown

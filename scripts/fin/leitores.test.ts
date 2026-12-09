@@ -198,7 +198,7 @@ describe('lerDreMensal', () => {
     ws.addRow(['Total Gastos Operacionais', { formula: 'SUM(B2:B4)', result: 6000 }, { formula: 'SUM(C2:C4)', result: 6000 }])
     ws.addRow(['Não operacional'])
     ws.addRow(['Taxa bancária', 30, { formula: 'SUM(C2:C3)', result: 1 }])
-    ws.addRow(['Lucro', 12345, 1])
+    ws.addRow(['Resultado', 12345, 1])
     ws.getRow(3).getCell(2).value = { formula: '620.49+351.18', result: 1 } // result errado de propósito
     const { itens, pendencias } = lerDreMensal(ws)
     expect(pendencias).toEqual([])
@@ -210,6 +210,52 @@ describe('lerDreMensal', () => {
       ['Taxa bancária', 3000],
     ])
     expect(itens[1].linhas.map((l) => l.rotulo)).toEqual(['Receita', 'Gás'])
+  })
+})
+
+describe('lerDreMensal (seção não operacional)', () => {
+  it('lê só as folhas operacionais e as não operacionais, sem indicadores', () => {
+    const ws = nova('DRE')
+    ws.getCell('B1').value = 'DRE'
+    ws.getCell('D1').value = d(2026, 7, 1)
+    ws.getCell('F1').value = d(2026, 8, 1)
+    const linha = (rot: string, a: unknown = null, b: unknown = null) => {
+      const r = ws.addRow([])
+      r.getCell(2).value = rot
+      if (a !== null) r.getCell(4).value = a as ExcelJS.CellValue
+      if (b !== null) r.getCell(6).value = b as ExcelJS.CellValue
+    }
+    const f = (formula: string) => ({ formula, result: 1 })
+    linha('GÁS', 100, 200)
+    linha('TOTAL GASTOS OPERACIONAIS', f('SUM(D2:D2)'), f('SUM(F2:F2)'))
+    linha('RESULTADO OPERACIONAL 1 (BRUTO)', f('D5-D2'), f('F5-F2'))
+    linha('INDICADORES')
+    linha('TICKET MEDIO SALAO', 55, 60)
+    linha('TICKET MEDIO DELIVERY', 40)
+    linha('INFORMAÇÕES EXTRA AO DRE')
+    linha('GASTOS NÃO OPERACIONAIS', f('SUM(D9:D20)'), f('SUM(F9:F20)'))
+    linha('DESPESAS COM SÓCIOS OU INVESTIMENTOS', f('D10+D11'))
+    linha('INVESTIMENTO X', f('D1*2'), 300)
+    linha('DISTRIBUIÇÃO DE LUCRO: SÓCIO 1', 1500)
+    linha('SAÍDAS QUE NÃO FAZEM PARTE DO LUCRO', f('SUM(D12:D14)'))
+    linha('MOBILIÁRIO/LOUÇAS', f('71.9'), null)
+    linha('CONSULTORIA EXTERNA', f('2048.12+1020+24'), f('400+400'))
+    linha('"SALDO"=LUCRO OPERACIONAL-INVESTIMENTOS', 999, 999)
+    linha('(INFORMAÇÕES NÃO OPERACIONAIS)', 5, 5)
+    linha('OUTRA COISA', 7, 7)
+    const { itens, pendencias } = lerDreMensal(ws)
+    expect(pendencias).toEqual([])
+    expect(itens[0].linhas.map((l) => [l.rotulo, l.cents])).toEqual([
+      ['GÁS', 10000],
+      ['DISTRIBUIÇÃO DE LUCRO: SÓCIO 1', 150000],
+      ['MOBILIÁRIO/LOUÇAS', 7190],
+      ['CONSULTORIA EXTERNA', 309212],
+    ])
+    expect(itens[1].linhas.map((l) => [l.rotulo, l.cents])).toEqual([
+      ['GÁS', 20000],
+      ['INVESTIMENTO X', 30000],
+      ['CONSULTORIA EXTERNA', 80000],
+    ])
   })
 })
 
