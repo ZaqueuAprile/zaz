@@ -68,7 +68,7 @@ export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; cont
     const doTexto = texto ? /^pr[oó]-?\s?labore\s+(.+)$/i.exec(texto.trim())?.[1]?.trim() : undefined
     const n = norm(folha.name)
     const doNome = ligacao.socios.find((s) => n.endsWith(norm(s)))
-    return declarado || doTexto || doNome || (ligacao.socios.length === 1 ? ligacao.socios[0] : null)
+    return declarado || doTexto || doNome || null
   }
   const entries: EntryPlano[] = []
   const nova = (e: EntryPlano) => {
@@ -104,6 +104,10 @@ export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; cont
     }
     if (it.saida === 0 && it.entrada === 0) {
       pendencias.push({ aba: it.aba, linha: it.linha, motivo: 'Valor zero', texto: it.descricao })
+      continue
+    }
+    if (ehFolhaDeVendas(folha)) {
+      pendencias.push({ aba: it.aba, linha: it.linha, motivo: 'Venda no livro mapeada para Vendas', texto })
       continue
     }
     const socioOriginal = resolverSocio(folha, cl.socio, texto)
@@ -331,28 +335,30 @@ export async function gravar(
   const lote = opts.loteTam ?? 500
   const log = opts.log ?? (() => {})
   const escritos: Record<string, number> = {}
+  const apagadosPor: Record<string, number> = {}
   const somar = (t: string, n: number) => { escritos[t] = (escritos[t] ?? 0) + n }
 
+  const jaApagado = (): string => (Object.keys(apagadosPor).length ? `Já apagado da importação anterior: ${resumoEscritos(apagadosPor)}. ` : '')
   const falha = (etapa: string, e: Erro): never => {
     if (e.code === 'FIN01' || /mes_fechado/.test(e.message)) {
       throw new ErroMesFechado(
-        `Mês fechado: o banco recusou a gravação (${etapa}). Reabra o mês no Hub e rode de novo. Já escrito: ${resumoEscritos(escritos)}. ${AVISO_REEXECUTAR}`,
+        `Mês fechado: o banco recusou a gravação (${etapa}). Reabra o mês no Hub e rode de novo. ${jaApagado()}Já escrito: ${resumoEscritos(escritos)}. ${AVISO_REEXECUTAR}`,
         [], escritos,
       )
     }
-    throw new ErroGravacao(`Falha ao gravar ${etapa}: ${e.message}. Já escrito: ${resumoEscritos(escritos)}. ${AVISO_REEXECUTAR}`, escritos)
+    throw new ErroGravacao(`Falha ao gravar ${etapa}: ${e.message}. ${jaApagado()}Já escrito: ${resumoEscritos(escritos)}. ${AVISO_REEXECUTAR}`, escritos)
   }
   const ok = async <T>(etapa: string, p: PromiseLike<Res>): Promise<T> => {
     const r = await p
     if (r.error) falha(etapa, r.error)
     return r.data as T
   }
-  const emLotes = async (tabela: string, linhas: Linha[], gravarLote: (l: Linha[]) => PromiseLike<Res>) => {
-    for (let i = 0; i < linhas.length; i += lote) {
-      const parte = linhas.slice(i, i + lote)
+  const emLotes = async (tabela: string, linhas: Linha[], gravarLote: (l: Linha[]) => PromiseLike<Res>, tam = lote) => {
+    for (let i = 0; i < linhas.length; i += tam) {
+      const parte = linhas.slice(i, i + tam)
       await ok(tabela, gravarLote(parte))
       somar(tabela, parte.length)
-      log(`  ${tabela}: ${Math.min(i + lote, linhas.length)} de ${linhas.length}`)
+      if (tam === lote) log(`  ${tabela}: ${Math.min(i + tam, linhas.length)} de ${linhas.length}`)
     }
   }
   const lerTodos = async <T extends Linha>(etapa: string, consulta: (a: number, b: number) => PromiseLike<Res>): Promise<T[]> => {
@@ -393,7 +399,9 @@ export async function gravar(
       let q = db.from(tabela).delete().eq('restaurant_id', restaurantId).in('import_id', idsAntigos)
       if (extra) q = q.eq('origin', extra)
       const apagadas = await ok<unknown>(`limpeza de ${tabela}`, q.select('id'))
-      apagados += Array.isArray(apagadas) ? apagadas.length : 0
+      const n = Array.isArray(apagadas) ? apagadas.length : 0
+      apagados += n
+      apagadosPor[tabela] = n
     }
     log(`  apagado da importação anterior: ${apagados} linhas`)
   }
@@ -436,8 +444,12 @@ export async function gravar(
     await emLotes('fin_recurring', faltam.map((r) => ({ restaurant_id: restaurantId, ...r, active: true })), (l) => db.from('fin_recurring').insert(l))
   }
 
-  await emLotes('fin_months', plano.meses.map((m) => ({ restaurant_id: restaurantId, ...m })),
-    (l) => db.from('fin_months').upsert(l, { onConflict: 'restaurant_id,month' }))
+  // Um upsert por mês, só com as colunas que o mapa trouxe: não zera o que foi digitado à mão.
+  await emLotes('fin_months', plano.meses.map((m) => ({
+    restaurant_id: restaurantId, month: m.month,
+    ...(m.orders !== null && { orders: m.orders }),
+    ...(m.ticket_salao_cents !== null && { ticket_salao_cents: m.ticket_salao_cents }),
+  })), (l) => db.from('fin_months').upsert(l, { onConflict: 'restaurant_id,month' }), 1)
 
   // 6. Cardápio.
   if (plano.cardapio) {

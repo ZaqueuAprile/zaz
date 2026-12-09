@@ -86,6 +86,23 @@ describe('planejar', () => {
     ])
   })
 
+  it('folha de sócio sem sócio determinado vira pendência (não adivinha o único sócio)', () => {
+    const dados: DadosPlanilha = { ...dadosVazios(), livro: [linha(4, 'Retirada', { saida: 900 })] }
+    const l = ligacaoDe(dados, (x) => mapeia(x, 'Retirada', 'Pró-labore'), { ...abas, consumos: [{ aba: 'Consumo Ana', socio: 'Ana' }] })
+    expect(l.socios).toEqual(['Ana'])
+    const p = planejar({ dados, ligacao: l, contas })
+    expect(p.entries).toEqual([])
+    expect(p.pendencias).toEqual([{ aba: '2026', linha: 4, motivo: 'Sócio não definido', texto: 'Retirada' }])
+  })
+
+  it('linha do livro mapeada para folha de Vendas não é gravada (vendas vêm do mapa)', () => {
+    const dados: DadosPlanilha = { ...dadosVazios(), livro: [linha(4, 'Venda avulsa', { saida: 0, entrada: 500 })] }
+    const l = ligacaoDe(dados, (x) => mapeia(x, 'Venda avulsa', 'Vendas em dinheiro'))
+    const p = planejar({ dados, ligacao: l, contas })
+    expect(p.entries).toEqual([])
+    expect(p.pendencias).toEqual([{ aba: '2026', linha: 4, motivo: 'Venda no livro mapeada para Vendas', texto: 'Venda avulsa' }])
+  })
+
   it('mês resumido grava uma linha por folha do DRE no último dia, sem repetir as vendas', () => {
     const dados: DadosPlanilha = {
       ...dadosVazios(),
@@ -249,5 +266,27 @@ describe('gravar', () => {
     expect(db.tables.menu_item_prices[0]).toMatchObject({ since: '2025-07-01', price_cents: 5500, cost_cents: 1800 })
     expect(db.tables.menu_sales).toHaveLength(2)
     expect(db.tables.menu_sales[0]).toMatchObject({ period_start: '2025-07-01', period_end: '2026-07-01', quantity: 10, amount_cents: 50000 })
+  })
+})
+
+describe('gravar: dados já preenchidos e falhas', () => {
+  it('fin_months não apaga o ticket digitado à mão quando o mapa só tem pedidos', async () => {
+    const db = baseDb({ fin_months: [{ restaurant_id: R, month: '2026-06-01', ticket_salao_cents: 9900, staff_count: 7 }] })
+    const dados: DadosPlanilha = { ...dadosVazios(), mapa: [{ month: '2026-06-01', dias: [], pedidos: 120, ticket: null }] }
+    const p = planejar({ dados, ligacao: ligacaoDe(dados), contas })
+    await gravar(db.asClient(), R, p, { nomeArquivo: 'x.xlsx' })
+    expect(db.tables.fin_months).toHaveLength(1)
+    expect(db.tables.fin_months[0]).toMatchObject({ orders: 120, ticket_salao_cents: 9900, staff_count: 7 })
+  })
+
+  it('falha na limpeza diz o que já foi apagado', async () => {
+    const db = baseDb()
+    const p = planejar({ dados: dadosBase(), ligacao: ligacaoBase(), contas })
+    await gravar(db.asClient(), R, p, { nomeArquivo: 'x.xlsx' })
+    db.failDelete = { table: 'fin_entries', error: { message: 'boom' } }
+    const erro = await gravar(db.asClient(), R, p, { nomeArquivo: 'x.xlsx' }).catch((e) => e)
+    expect(erro).toBeInstanceOf(ErroGravacao)
+    expect((erro as Error).message).toMatch(/Já apagado.*fin_sales_daily: 2/)
+    expect((erro as Error).message).toMatch(/boom/)
   })
 })

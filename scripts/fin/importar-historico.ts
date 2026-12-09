@@ -11,12 +11,12 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
-import { contasDeDb, type ContaDb } from '../../aprile/app/src/fin/dados.ts'
 import { conferir } from './conferir.ts'
+import { carregarPlano } from './plano-db.ts'
 import { ErroGravacao, gravar, planejar, totaisHub } from './gravar.ts'
 import {
   csvPendencias, dentroDoRepositorio, detectarAbasPorConteudo, lerPlanilha, montarLigacao,
-  pendenciasDeVendas, resumoPendencias, type Ligacao, type PlanoRestaurante,
+  pendenciasDeVendas, resumoPendencias, type Ligacao,
 } from './ligacao.ts'
 import type { Pendencia } from './tipos.ts'
 
@@ -24,28 +24,6 @@ const RAIZ = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
 const AVISO_REPO = 'Use uma pasta fora do repositório: são dados da cliente.'
 
 const reais = (c: number): string => `${c < 0 ? '-' : ''}R$ ${(Math.abs(c) / 100).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`
-
-async function todas<T>(db: SupabaseClient, tabela: string, cols: string, rid: string): Promise<T[]> {
-  const out: T[] = []
-  for (let a = 0; ; a += 1000) {
-    const { data, error } = await db.from(tabela).select(cols).eq('restaurant_id', rid).order('id').range(a, a + 999)
-    if (error) throw new Error(`${tabela}: ${error.message}`)
-    out.push(...(data as unknown as T[]))
-    if (!data || data.length < 1000) return out
-  }
-}
-
-async function carregarPlano(db: SupabaseClient, rid: string): Promise<PlanoRestaurante> {
-  const contas = await todas<ContaDb & { active: boolean }>(db, 'fin_accounts', 'id,parent_id,level,name,dre_group,partner_kind,sort,active', rid)
-  if (!contas.length) throw new Error('Esse restaurante não tem plano de contas (confira o id do restaurante).')
-  const aliases = await todas<{ text_norm: string; account_id: string }>(db, 'fin_aliases', 'text_norm,account_id', rid).catch(() => [])
-  const socios = await todas<{ id: string; name: string }>(db, 'fin_partners', 'id,name', rid)
-  return {
-    contas: contasDeDb(contas.filter((c) => c.active)),
-    aliases: new Map(aliases.map((a) => [a.text_norm, a.account_id])),
-    socios,
-  }
-}
 
 function escreverPendencias(pasta: string, pendencias: Pendencia[]): void {
   writeFileSync(join(pasta, 'pendencias.csv'), csvPendencias(pendencias))

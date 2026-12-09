@@ -17,6 +17,10 @@ export class FakeDb {
   closedMonths = new Set<string>()
   /** Faz a n-ésima inserção (a partir de 1) nesta tabela falhar com este erro. */
   failInsert: { table: string; nth: number; error: Err } | null = null
+  /** Faz a primeira exclusão nesta tabela falhar. */
+  failDelete: { table: string; error: Err } | null = null
+  /** Colunas conhecidas por tabela: order() numa coluna inexistente devolve erro, como o PostgREST. */
+  colunas: Record<string, string[]> = {}
   private inserts = new Map<string, number>()
   private seq = 0
 
@@ -94,6 +98,9 @@ class FakeQ implements PromiseLike<Res> {
   private run(): Res {
     const db = this.db
     const rows = (db.tables[this.table] ??= [])
+    if (this.orderBy && db.colunas[this.table] && !db.colunas[this.table].includes(this.orderBy)) {
+      return { data: null, error: { message: `column ${this.table}.${this.orderBy} does not exist`, code: '42703' } }
+    }
     let out: Row[]
     if (this.op === 'insert' || this.op === 'upsert') {
       const n = db.countInsert(this.table)
@@ -120,6 +127,11 @@ class FakeQ implements PromiseLike<Res> {
       db.log.push({ table: this.table, op: this.op, n: out.length })
       if (this.op === 'update') out.forEach((r) => Object.assign(r, this.payload[0]))
       if (this.op === 'delete') {
+        if (db.failDelete?.table === this.table) {
+          const { error } = db.failDelete
+          db.failDelete = null
+          return { data: null, error }
+        }
         const erro = db.guard(this.table, out)
         if (erro) return { data: null, error: erro }
         db.tables[this.table] = rows.filter((r) => !out.includes(r))
