@@ -84,12 +84,26 @@ describe('createSupabaseFinBotStore', () => {
     expect(db.tables.fin_bot_groups[0]).toMatchObject({ group_jid: 'g1', name: 'Grupo' })
     db.tables.fin_bot_groups[0].restaurant_id = R
     db.tables.fin_bot_groups[0].active = true
-    expect(await store.group('g1')).toEqual({ restaurantId: R, active: true })
+    db.tables.fin_bot_groups[0].linked_at = '2026-12-01T10:00:00+00:00'
+    expect(await store.group('g1')).toEqual({ restaurantId: R, active: true, name: 'Grupo', linkedAt: new Date('2026-12-01T10:00:00Z') })
     db.failNext = { table: 'fin_bot_groups', error: { message: 'dup', code: '23505' } }
     await store.registerGroup('g1', 'Outro')
+    expect(db.tables.fin_bot_groups[0]).toMatchObject({ name: 'Grupo', restaurant_id: R })
     db.tables.restaurants = [{ id: R, timezone: 'America/Bahia' }]
     expect(await store.restaurant(R)).toEqual({ timezone: 'America/Bahia' })
     expect(await store.restaurant('x')).toBeNull()
+  })
+
+  it('registerGroup dá nome ao grupo já existente sem nome, sem mexer no restaurante', async () => {
+    const { db, store } = montar()
+    db.tables.fin_bot_groups = [{ group_jid: 'g1', name: '', restaurant_id: R, active: true, linked_at: null }]
+    db.failNext = { table: 'fin_bot_groups', error: { message: 'dup', code: '23505' } }
+    await store.registerGroup('g1', 'Grupo')
+    expect(db.tables.fin_bot_groups[0]).toEqual({ group_jid: 'g1', name: 'Grupo', restaurant_id: R, active: true, linked_at: null })
+    const upd = db.log.find((l) => l.table === 'fin_bot_groups' && l.op === 'update')
+    expect(upd?.payload).toEqual({ name: 'Grupo' })
+    expect(upd?.filters).toEqual(expect.arrayContaining(['group_jid=eq.g1', 'name=eq.']))
+    expect(await store.group('g1')).toMatchObject({ name: 'Grupo', linkedAt: null })
   })
 
   it('classificacao marca partner pela conta-pai (partner_kind ou retirada) e mantém inativas', async () => {
@@ -122,8 +136,9 @@ describe('createSupabaseFinBotStore', () => {
     expect(por.zz).toBeUndefined()
     expect(c.aliases.get('gelo norte')).toBe('f4')
     expect(c.aliases.size).toBe(1)
+    // Mesmo texto do histórico do app (Lancar.tsx): descrição e fornecedor.
     expect(c.historico).toEqual([
-      { textoNorm: 'acougue sao jose', accountId: 'f4' },
+      { textoNorm: 'carne acougue sao jose', accountId: 'f4' },
       { textoNorm: 'gas', accountId: 'f4' },
     ])
   })

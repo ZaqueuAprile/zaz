@@ -40,7 +40,7 @@ function Miniatura({ path }: { path: string }) {
 }
 
 export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou, agora = () => new Date() }: {
-  rid: string; timezone?: string; userId: string
+  rid: string; timezone?: string; userId?: string
   /** Chamado depois de aprovar ou descartar (para atualizar o contador da aba). */
   onMudou?: () => void
   agora?: () => Date
@@ -132,8 +132,10 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
               onAlterado={(sujo) => setSujos((x) => { const n = new Set(x); if (sujo) n.add(e.id); else n.delete(e.id); return n })} />
             {erros[e.id] && <p className="erro" role="alert">{erros[e.id]}</p>}
             <div className="acoes">
-              <button type="button" className="btn" disabled={ocupado === e.id || !e.account_id || sujos.has(e.id)} onClick={() => void executar(e.id, () => aprovarLancamento(e.id, userId), true)}>Aprovar</button>
-              {sujos.has(e.id) ? <span className="muted">Salve antes de aprovar</span> : !e.account_id && <span className="muted">Escolha a conta</span>}
+              {userId && <>
+                <button type="button" className="btn" disabled={ocupado === e.id || !e.account_id || sujos.has(e.id)} onClick={() => void executar(e.id, () => aprovarLancamento(e.id, userId), true)}>Aprovar</button>
+                {sujos.has(e.id) ? <span className="muted">Salve antes de aprovar</span> : !e.account_id && <span className="muted">Escolha a conta</span>}
+              </>}
               <button type="button" className="btn-line perigo-txt" disabled={ocupado === e.id} onClick={() => void executar(e.id, () => descartarLancamento(e.id), true)}>Descartar</button>
             </div>
           </article>

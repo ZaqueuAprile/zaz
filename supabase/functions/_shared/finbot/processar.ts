@@ -4,13 +4,26 @@ import { pareceSerPagamento } from './leitura.ts'
 import { sugerirContaBot } from './conta.ts'
 import type { FinBotDeps } from './store.ts'
 
-const LIMITE_BYTES = 10 * 1024 * 1024
+const LIMITE_PDF = 10 * 1024 * 1024
+const LIMITE_IMAGEM = 5 * 1024 * 1024
 const FUSO_PADRAO = 'America/Bahia'
-const EXTENSOES: Record<string, string> = {
-  'image/jpeg': 'jpg',
-  'image/png': 'png',
-  'image/webp': 'webp',
-  'application/pdf': 'pdf',
+const EXTENSOES = new Map([
+  ['image/jpeg', 'jpg'],
+  ['image/png', 'png'],
+  ['image/webp', 'webp'],
+  ['application/pdf', 'pdf'],
+])
+
+const tipo = (mimetype: string) => mimetype.toLowerCase().split(';')[0].trim()
+
+/** Tipo pelos primeiros bytes (jpeg, png, webp, pdf); '' se não reconhece. */
+function tipoPelosBytes(b: Uint8Array): string {
+  const tem = (inicio: number, sinal: number[]) => sinal.every((x, i) => b[inicio + i] === x)
+  if (tem(0, [0xff, 0xd8, 0xff])) return 'image/jpeg'
+  if (tem(0, [0x89, 0x50, 0x4e, 0x47])) return 'image/png'
+  if (tem(0, [0x52, 0x49, 0x46, 0x46]) && tem(8, [0x57, 0x45, 0x42, 0x50])) return 'image/webp'
+  if (tem(0, [0x25, 0x50, 0x44, 0x46])) return 'application/pdf'
+  return ''
 }
 
 /** Dia (AAAA-MM-DD) de um instante no fuso do restaurante. */
@@ -33,7 +46,16 @@ export async function handleFinBotWebhook(body: unknown, deps: FinBotDeps): Prom
     await store.registerGroup(m.groupJid, m.groupName)
     return
   }
+  if (!grupo.name && m.groupName) {
+    try {
+      await store.registerGroup(m.groupJid, m.groupName)
+    } catch (e) {
+      deps.log('nomear_grupo_falhou', { groupJid: m.groupJid, erro: e instanceof Error ? e.name : 'desconhecido' })
+    }
+  }
   if (!grupo.restaurantId || !grupo.active) return
+  // Mensagem de antes da ligação do grupo ao restaurante (histórico reenviado): não é lida.
+  if (grupo.linkedAt && m.at < grupo.linkedAt) return
 
   if (m.kind === 'outro') return
   if (m.kind === 'texto' && !pareceSerPagamento(m.text)) return
@@ -93,15 +115,13 @@ async function lancar(m: GroupMessage, id: string, restaurantId: string, deps: F
     } catch {
       throw new ErroMensagem('Não consegui baixar o arquivo.')
     }
-    if (media.bytes.length > LIMITE_BYTES) throw new ErroMensagem('Arquivo grande demais.')
-    const mimetype = media.mimetype.toLowerCase().split(';')[0].trim()
-    const ext = EXTENSOES[mimetype]
-    if (!ext) {
-      await store.updateMessage(id, { status: 'ignorada' })
-      return
-    }
+    // Tipo: o do download; se vazio ou fora da lista, o do webhook; senão, pelos bytes.
+    const mimetype = [tipo(media.mimetype), tipo(m.mimetype), tipoPelosBytes(media.bytes)].find((x) => EXTENSOES.has(x))
+    if (!mimetype) throw new ErroMensagem('Não consegui ler o comprovante.')
+    const limite = mimetype === 'application/pdf' ? LIMITE_PDF : LIMITE_IMAGEM
+    if (media.bytes.length > limite) throw new ErroMensagem('Arquivo grande demais.')
     entrada = { bytes: media.bytes, mimetype }
-    receiptPath = `${restaurantId}/bot/${m.externalId}.${ext}`
+    receiptPath = `${restaurantId}/bot/${m.externalId.replace(/[^\w.-]/g, '_')}.${EXTENSOES.get(mimetype)}`
     await store.uploadReceipt(receiptPath, media.bytes, mimetype)
     await store.updateMessage(id, { mediaPath: receiptPath })
   }

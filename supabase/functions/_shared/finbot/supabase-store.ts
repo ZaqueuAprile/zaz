@@ -19,15 +19,27 @@ function somaDias(data: string, dias: number): string {
 export function createSupabaseFinBotStore(db: SupabaseClient): FinBotStore {
   return {
     async group(jid) {
-      const { data, error } = await db.from('fin_bot_groups').select('restaurant_id, active').eq('group_jid', jid).maybeSingle()
+      const { data, error } = await db.from('fin_bot_groups').select('restaurant_id, active, name, linked_at').eq('group_jid', jid).maybeSingle()
       fail('group', error)
-      return data ? { restaurantId: (data.restaurant_id as string | null) ?? null, active: data.active as boolean } : null
+      if (!data) return null
+      const linkedAt = data.linked_at as string | null
+      return {
+        restaurantId: (data.restaurant_id as string | null) ?? null,
+        active: data.active as boolean,
+        name: (data.name as string | null) ?? '',
+        linkedAt: linkedAt ? new Date(linkedAt) : null,
+      }
     },
 
     async registerGroup(jid, name) {
-      // Nunca sobrescreve o vínculo com o restaurante: se já existe, 23505 e segue.
+      // Nunca sobrescreve o vínculo com o restaurante: se já existe (23505), só dá o nome a quem não tem.
       const { error } = await db.from('fin_bot_groups').insert({ group_jid: jid, name })
-      if (error?.code === '23505') return
+      if (error?.code === '23505') {
+        if (!name) return
+        const r = await db.from('fin_bot_groups').update({ name }).eq('group_jid', jid).eq('name', '')
+        fail('registerGroup nome', r.error)
+        return
+      }
       fail('registerGroup', error)
     },
 
@@ -95,7 +107,8 @@ export function createSupabaseFinBotStore(db: SupabaseClient): FinBotStore {
 
       // Do mais antigo para o mais recente: sugerirConta desempata pelo último.
       const historico = [...(histRes.data ?? [])].reverse().map((e) => ({
-        textoNorm: normalizar(String(e.supplier || e.description || '')),
+        // Mesmo texto do histórico do app (pages/fin/Lancar.tsx): descrição e fornecedor.
+        textoNorm: normalizar(`${e.description ?? ''} ${e.supplier ?? ''}`),
         accountId: e.account_id as string,
       }))
       return { contas, aliases, historico }

@@ -101,7 +101,7 @@ export default function Financeiro({ aba, acesso, params = [] }: { aba?: string;
           fuso ? (
             ativa.id === 'lancar' ? <Lancar key={rid} rid={rid} timezone={fuso} admin={acesso.admin} />
               : ativa.id === 'livro' ? <LivroCaixa key={`${rid}|${params.join('/')}`} rid={rid} timezone={fuso} admin={acesso.admin} mesInicial={params[0]} contaInicial={params[1]} />
-              : ativa.id === 'conferir' ? <Conferir key={rid} rid={rid} timezone={fuso} userId={user?.id ?? ''} onMudou={() => void atualizarContagem()} />
+              : ativa.id === 'conferir' ? <Conferir key={rid} rid={rid} timezone={fuso} userId={user?.id} onMudou={() => void atualizarContagem()} />
               : ativa.id === 'vendas' ? <Vendas key={rid} rid={rid} timezone={fuso} />
               : ativa.id === 'dre' ? <Dre key={rid} rid={rid} timezone={fuso} semRetirada={current?.role === 'gerente'} admin={acesso.admin} nomeRestaurante={nomeRestaurante} />
               : ativa.id === 'fluxo' ? <Fluxo key={rid} rid={rid} timezone={fuso} semSocios={current?.role === 'gerente'} />

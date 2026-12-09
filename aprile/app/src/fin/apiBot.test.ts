@@ -51,4 +51,12 @@ describe('grupos do bot', () => {
   it('FINB1 vira mensagem própria', () => {
     expect(mensagemErro({ code: 'FINB1', message: 'x' })).toBe('Esse grupo já é de outro restaurante.')
   })
+
+  it('FINB2 e aprovar sem conta (23514) têm mensagem própria', () => {
+    expect(mensagemErro({ code: 'FINB2', message: 'x' })).toBe('Só a dona ou a Aprile aprovam.')
+    expect(mensagemErro({ code: '23514', message: 'new row for relation "fin_entries" violates check constraint "fin_entries_confirmado_com_conta"' }))
+      .toBe('Escolha a conta antes de aprovar.')
+    // Outra checagem (valor, folha) não fala de conta.
+    expect(mensagemErro({ code: '23514', message: 'violates check constraint "fin_entries_amount_cents_check"' })).toBe('Não foi possível salvar. Tente de novo.')
+  })
 })

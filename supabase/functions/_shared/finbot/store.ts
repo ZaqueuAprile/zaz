@@ -32,7 +32,8 @@ export interface NovoLancamento {
 }
 
 export interface FinBotStore {
-  group(jid: string): Promise<{ restaurantId: string | null; active: boolean } | null>
+  group(jid: string): Promise<{ restaurantId: string | null; active: boolean; name: string; linkedAt: Date | null } | null>
+  /** Cria o grupo sem restaurante; se já existe sem nome, só dá o nome (nunca mexe no restaurante). */
   registerGroup(jid: string, name: string): Promise<void>
   restaurant(id: string): Promise<{ timezone: string } | null>
   insertMessage(m: NovaMensagem): Promise<string | null> // id; null se external_id já existe
@@ -77,7 +78,7 @@ export interface LancamentoGravado extends NovoLancamento {
 const DIA_MS = 86_400_000
 
 export class FakeFinBotStore implements FinBotStore {
-  grupos = new Map<string, { restaurantId: string | null; active: boolean; name?: string }>()
+  grupos = new Map<string, { restaurantId: string | null; active: boolean; name?: string; linkedAt?: Date | null }>()
   restaurantes = new Map<string, { timezone: string }>()
   mensagens: MensagemGravada[] = []
   lancamentos: LancamentoGravado[] = []
@@ -95,11 +96,13 @@ export class FakeFinBotStore implements FinBotStore {
 
   async group(jid: string) {
     const g = this.grupos.get(jid)
-    return g ? { restaurantId: g.restaurantId, active: g.active } : null
+    return g ? { restaurantId: g.restaurantId, active: g.active, name: g.name ?? '', linkedAt: g.linkedAt ?? null } : null
   }
 
   async registerGroup(jid: string, name: string) {
-    if (!this.grupos.has(jid)) this.grupos.set(jid, { restaurantId: null, active: false, name })
+    const g = this.grupos.get(jid)
+    if (!g) this.grupos.set(jid, { restaurantId: null, active: false, name })
+    else if (!g.name && name) g.name = name
   }
 
   async restaurant(id: string) {

@@ -295,6 +295,18 @@ describe('Grupo do WhatsApp', () => {
     expect((await within(sec).findByRole('alert')).textContent).toBe('Esse grupo já é de outro restaurante.')
   })
 
+  it('grupo sem nome aparece pelo identificador', async () => {
+    h.papel = 'suporte'
+    h.grupos = [
+      { group_jid: 'g4@g.us', name: '', restaurant_id: null, linked_at: null },
+      { group_jid: 'g5@g.us', name: '', restaurant_id: 'r1', linked_at: '2026-09-03T15:00:00Z' },
+    ]
+    await abrir()
+    const sec = await screen.findByRole('region', { name: 'Grupo do WhatsApp' })
+    expect(await within(sec).findByText('g4@g.us')).toBeTruthy()
+    expect(within(sec).getByText('g5@g.us')).toBeTruthy()
+  })
+
   it('sem grupos mostra a orientação', async () => {
     h.papel = 'suporte'
     await abrir()

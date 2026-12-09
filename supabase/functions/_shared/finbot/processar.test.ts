@@ -145,12 +145,80 @@ describe('handleFinBotWebhook', () => {
     expect(react).not.toHaveBeenCalled()
   })
 
-  it('mimetype fora da lista → ignorada, sem reação', async () => {
-    downloadMedia.mockResolvedValue({ bytes: new Uint8Array([1]), mimetype: 'image/gif' })
-    await rodar(fixture.imagem)
-    expect(msg().status).toBe('ignorada')
+  const semMime = (corpo: typeof fixture.imagem) =>
+    ({ ...corpo, message: { ...corpo.message, content: { ...corpo.message.content, mimetype: '' } } })
+
+  it('arquivo que não é imagem nem pdf aceito → erro e reação ❓ (não ignorada)', async () => {
+    downloadMedia.mockResolvedValue({ bytes: new Uint8Array([0x47, 0x49, 0x46, 0x38]), mimetype: 'image/gif' })
+    await rodar(semMime(fixture.imagem))
+    expect(msg()).toMatchObject({ status: 'erro', error: 'Não consegui ler o comprovante.' })
     expect(ler).not.toHaveBeenCalled()
-    expect(react).not.toHaveBeenCalled()
+    expect(store.uploads.size).toBe(0)
+    expect(react).toHaveBeenCalledWith(JID, '3EB0IMG0001', '❓')
+  })
+
+  it('download sem mimetype usa o do webhook', async () => {
+    downloadMedia.mockResolvedValue({ bytes: new Uint8Array([1, 2, 3]), mimetype: '' })
+    await rodar(fixture.pdf)
+    expect(msg()).toMatchObject({ status: 'lancada', mediaPath: `${RID}/bot/${fixture.pdf.message.messageid}.pdf` })
+    expect(ler.mock.calls[0][0].media.mimetype).toBe('application/pdf')
+  })
+
+  it('sem mimetype no download nem no webhook: reconhece jpeg, png, webp e pdf pelos bytes', async () => {
+    const casos: Array<[number[], string, string]> = [
+      [[0xff, 0xd8, 0xff, 0xe0, 0], 'image/jpeg', 'jpg'],
+      [[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a], 'image/png', 'png'],
+      [[0x52, 0x49, 0x46, 0x46, 1, 2, 3, 4, 0x57, 0x45, 0x42, 0x50], 'image/webp', 'webp'],
+      [[0x25, 0x50, 0x44, 0x46, 0x2d], 'application/pdf', 'pdf'],
+    ]
+    for (const [bytes, mime, ext] of casos) {
+      store.mensagens = []; store.lancamentos = []; ler.mockClear()
+      downloadMedia.mockResolvedValue({ bytes: new Uint8Array(bytes), mimetype: '' })
+      await rodar(semMime(fixture.imagem))
+      expect(msg()).toMatchObject({ status: 'lancada', mediaPath: `${RID}/bot/3EB0IMG0001.${ext}` })
+      expect(ler.mock.calls[0][0].media.mimetype).toBe(mime)
+    }
+  })
+
+  it('sem mimetype e bytes irreconhecíveis → erro e ❓', async () => {
+    downloadMedia.mockResolvedValue({ bytes: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]), mimetype: '' })
+    await rodar(semMime(fixture.imagem))
+    expect(msg()).toMatchObject({ status: 'erro', error: 'Não consegui ler o comprovante.' })
+    expect(ler).not.toHaveBeenCalled()
+    expect(react).toHaveBeenCalledWith(JID, '3EB0IMG0001', '❓')
+  })
+
+  it('id da mensagem vira um nome de arquivo seguro', async () => {
+    await rodar({ ...fixture.imagem, message: { ...fixture.imagem.message, messageid: 'AB/../C:D E' } })
+    expect(msg().mediaPath).toBe(`${RID}/bot/AB_.._C_D_E.jpg`)
+    expect(store.uploads.has(`${RID}/bot/AB_.._C_D_E.jpg`)).toBe(true)
+  })
+
+  it('mensagem anterior à ligação do grupo não gera registro', async () => {
+    store.grupos.set(JID, { restaurantId: RID, active: true, linkedAt: new Date('2026-01-01T00:00:00Z') })
+    await rodar(fixture.imagem) // 2025-11-20
+    expect(store.mensagens).toHaveLength(0)
+    expect(downloadMedia).not.toHaveBeenCalled()
+    const depois = { ...fixture.imagem, message: { ...fixture.imagem.message, messageTimestamp: Date.parse('2026-01-02T00:00:00Z') } }
+    await rodar(depois)
+    expect(store.mensagens).toHaveLength(1)
+  })
+
+  it('grupo conhecido sem nome recebe o nome da mensagem; com nome, não muda', async () => {
+    store.grupos.set(JID, { restaurantId: null, active: false, name: '' })
+    await rodar(fixture.imagem)
+    expect(store.grupos.get(JID)).toMatchObject({ restaurantId: null, name: 'Comprovantes Centro' })
+    const registrar = vi.spyOn(store, 'registerGroup')
+    await rodar({ ...fixture.imagem, message: { ...fixture.imagem.message, groupName: 'Outro nome' } })
+    expect(registrar).not.toHaveBeenCalled()
+    expect(store.grupos.get(JID)?.name).toBe('Comprovantes Centro')
+  })
+
+  it('grupo ligado sem nome também recebe o nome e a mensagem segue', async () => {
+    store.grupos.set(JID, { restaurantId: RID, active: true, name: '' })
+    await rodar(fixture.imagem)
+    expect(store.grupos.get(JID)).toMatchObject({ restaurantId: RID, active: true, name: 'Comprovantes Centro' })
+    expect(msg().status).toBe('lancada')
   })
 
   it('mimetype com parâmetros é aceito', async () => {
@@ -176,6 +244,17 @@ describe('handleFinBotWebhook', () => {
     expect(msg()).toMatchObject({ status: 'erro', error: 'Não consegui baixar o arquivo.' })
     expect(ler).not.toHaveBeenCalled()
     expect(react).toHaveBeenCalledWith(JID, '3EB0IMG0001', '❓')
+  })
+
+  it('imagem acima de 5 MB → erro; pdf de 6 MB passa', async () => {
+    downloadMedia.mockResolvedValue({ bytes: new Uint8Array(5 * 1024 * 1024 + 1), mimetype: 'image/jpeg' })
+    await rodar(fixture.imagem)
+    expect(msg()).toMatchObject({ status: 'erro', error: 'Arquivo grande demais.' })
+    expect(ler).not.toHaveBeenCalled()
+    store.mensagens = []
+    downloadMedia.mockResolvedValue({ bytes: new Uint8Array(6 * 1024 * 1024), mimetype: 'application/pdf' })
+    await rodar(fixture.pdf)
+    expect(msg().status).toBe('lancada')
   })
 
   it('arquivo de 11 MB → erro sem chamar o leitor', async () => {

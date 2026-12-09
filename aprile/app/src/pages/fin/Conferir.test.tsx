@@ -94,6 +94,13 @@ describe('Conferir', () => {
     expect(a.href).toBe('https://x/r1/nota.pdf')
   })
 
+  it('sem usuário não mostra Aprovar (Descartar continua)', async () => {
+    render(<Conferir rid="r1" timezone="America/Bahia" onMudou={vi.fn()} agora={() => new Date('2026-12-09T15:00:00Z')} />)
+    await screen.findByAltText('Comprovante')
+    expect(screen.queryByRole('button', { name: 'Aprovar' })).toBeNull()
+    expect(screen.getByRole('button', { name: 'Descartar' })).toBeTruthy()
+  })
+
   it('Aprovar chama a aprovação e avisa a tela', async () => {
     const onMudou = abrir()
     await screen.findByAltText('Comprovante')

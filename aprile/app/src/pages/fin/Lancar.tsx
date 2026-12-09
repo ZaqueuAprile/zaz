@@ -158,7 +158,7 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo, editar, o
   }
 
   return (
-    <form className="lancar" onSubmit={(e) => void enviar(e)} onChange={() => { setOk(null); onAlterado?.(true) }} noValidate>
+    <form className="lancar" onSubmit={(e) => void enviar(e)} onChange={(e) => { setOk(null); if ((e.target as HTMLElement).id !== 'lc-busca') onAlterado?.(true) }} noValidate>
       {falhouCarga && <p className="erro" role="alert">Não foi possível carregar as contas.</p>}
       <div className="seg" role="group" aria-label="Tipo">
         {(['saida', 'entrada'] as const).map((k) => (

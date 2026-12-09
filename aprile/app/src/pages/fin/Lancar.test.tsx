@@ -298,6 +298,16 @@ describe('Lancar', () => {
     expect((screen.getByLabelText('Conta') as HTMLSelectElement).value).toBe('')
   })
 
+  it('digitar na busca de conta não marca o formulário como alterado', async () => {
+    const onAlterado = vi.fn()
+    render(<Lancar rid="r1" timezone="America/Bahia" onAlterado={onAlterado} />)
+    await screen.findByRole('option', { name: /Conta de água/ })
+    set('Buscar conta', 'agua')
+    expect(onAlterado).not.toHaveBeenCalledWith(true)
+    set('Valor', '10')
+    expect(onAlterado).toHaveBeenCalledWith(true)
+  })
+
   it('gerente (não admin) não vê Repetir todo mês', async () => {
     await abrir(undefined, false)
     expect(screen.queryByLabelText('Repetir todo mês')).toBeNull()

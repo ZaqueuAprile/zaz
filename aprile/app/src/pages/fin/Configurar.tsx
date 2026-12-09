@@ -439,7 +439,7 @@ function SecaoGrupo({ rid, timezone }: { rid: string; timezone: string }) {
     return `desde ${d}/${m}/${a}`
   }
   function desligar(g: GrupoBot) {
-    if (window.confirm(`Desligar o grupo ${g.name} deste restaurante?`)) void agir(desligarGrupo(g.group_jid))
+    if (window.confirm(`Desligar o grupo ${g.name || g.group_jid} deste restaurante?`)) void agir(desligarGrupo(g.group_jid))
   }
 
   const ligados = (grupos ?? []).filter((g) => g.restaurant_id === rid)
@@ -455,7 +455,7 @@ function SecaoGrupo({ rid, timezone }: { rid: string; timezone: string }) {
           <ul className="cfg-lista">
             {ligados.map((g) => (
               <li key={g.group_jid}>
-                <span>{g.name}</span> <span className="muted">{desde(g.linked_at)}</span>{' '}
+                <span>{g.name || g.group_jid}</span> <span className="muted">{desde(g.linked_at)}</span>{' '}
                 <button type="button" disabled={ocupado} onClick={() => desligar(g)}>Desligar</button>
               </li>
             ))}
@@ -468,7 +468,7 @@ function SecaoGrupo({ rid, timezone }: { rid: string; timezone: string }) {
           <ul className="cfg-lista">
             {livres.map((g) => (
               <li key={g.group_jid}>
-                <span>{g.name}</span>{' '}
+                <span>{g.name || g.group_jid}</span>{' '}
                 <button type="button" disabled={ocupado} onClick={() => void agir(ligarGrupo(g.group_jid, rid))}>Ligar a este restaurante</button>
               </li>
             ))}

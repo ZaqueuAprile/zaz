@@ -9,11 +9,16 @@ export const MSG_SOCIO = 'Escolha o sócio desse lançamento.'
 export const MSG_ERRO = 'Não foi possível salvar. Tente de novo.'
 
 export const MSG_GRUPO_OUTRO = 'Esse grupo já é de outro restaurante.'
+export const MSG_SO_DONA_APROVA = 'Só a dona ou a Aprile aprovam.'
+export const MSG_CONTA_ANTES = 'Escolha a conta antes de aprovar.'
 
 export function mensagemErro(error: ErroApi | null | undefined): string {
   if (error?.code === 'FIN01') return MSG_MES_FECHADO
   if (error?.code === 'FIN02') return MSG_SOCIO
   if (error?.code === 'FINB1') return MSG_GRUPO_OUTRO
+  if (error?.code === 'FINB2') return MSG_SO_DONA_APROVA
+  // Confirmado sem conta (check fin_entries_confirmado_com_conta); as outras checagens ficam na mensagem geral.
+  if (error?.code === '23514' && error.message?.includes('fin_entries_confirmado_com_conta')) return MSG_CONTA_ANTES
   return MSG_ERRO
 }
 
