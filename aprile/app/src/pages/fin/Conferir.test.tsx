@@ -9,6 +9,8 @@ const h = vi.hoisted(() => ({
   updates: [] as Array<{ t: string; row: Record<string, unknown> }>,
   inserts: [] as Array<{ t: string; row: Record<string, unknown> }>,
   originaisErro: false,
+  links: [] as Array<Record<string, unknown>>,
+  alertas: [] as Array<Record<string, unknown>>,
   rpc: vi.fn(),
   signed: vi.fn(),
 }))
@@ -32,6 +34,8 @@ function builder(t: string) {
     else if (t === 'fin_accounts') r = { data: CONTAS, error: null }
     else if (t === 'fin_entries') r = porId && h.originaisErro ? { data: null, error: { message: 'x' } } : { data: porId ? h.originais : h.fila, error: null }
     else if (t === 'fin_bot_messages') r = { data: h.mensagens, error: null }
+    else if (t === 'fin_nfe_lancamentos') r = { data: h.links, error: null }
+    else if (t === 'fin_nfe') r = { data: h.alertas, error: null }
     return Promise.resolve(r).then(res, rej)
   }
   return b
@@ -68,6 +72,8 @@ beforeEach(() => {
   h.fila = [ENTRADA]
   h.originais = []
   h.originaisErro = false
+  h.links = []
+  h.alertas = []
   h.mensagens = [MSG]
   h.updates = []
   h.inserts = []
@@ -199,5 +205,37 @@ describe('Conferir', () => {
     fireEvent.click(within(form).getByRole('button', { name: 'Lançar' }))
     await waitFor(() => expect(h.inserts).toHaveLength(1))
     expect(h.inserts[0].row).toMatchObject({ receipt_path: 'r1/m2.jpg', amount_cents: 1000 })
+  })
+
+  it('lançamento da SEFAZ mostra Nota n de fornecedor e Ver nota, sem miniatura', async () => {
+    h.fila = [{ ...ENTRADA, origin: 'sefaz', receipt_path: 'r1/nfe/chave.xml', description: 'NF 1234 — Peixaria Mar' }]
+    h.mensagens = []
+    h.links = [{ entry_id: 'e1', nfe_id: 'n9', fin_nfe: { numero: '1234', emitente_nome: 'Peixaria Mar' } }]
+    abrir()
+    expect(await screen.findByText('Nota 1234 de Peixaria Mar')).toBeTruthy()
+    const a = screen.getByRole('link', { name: 'Ver nota' }) as HTMLAnchorElement
+    expect(a.getAttribute('href')).toBe('#/financeiro/notas/n9')
+    expect(screen.queryByAltText('Comprovante')).toBeNull()
+    expect(h.signed).not.toHaveBeenCalled()
+  })
+
+  it('lançamento da SEFAZ parecido com outro mostra "Parece repetido de …"', async () => {
+    h.fila = [{ ...ENTRADA, origin: 'sefaz', receipt_path: 'r1/nfe/chave.xml', description: 'NF 1234 — Peixaria Mar' }]
+    h.mensagens = []
+    h.links = [{ entry_id: 'e1', nfe_id: 'n9', duplicate_of: 'e0', fin_nfe: { numero: '1234', emitente_nome: 'Peixaria Mar' } }]
+    h.originais = [{ ...ENTRADA, id: 'e0', description: 'Sabesp', amount_cents: 4590, competence_on: '2026-12-05', status: 'confirmado' }]
+    abrir()
+    expect(await screen.findByText('Nota 1234 de Peixaria Mar')).toBeTruthy()
+    expect(await screen.findByText('Parece repetido de Sabesp (R$ 45,90, 05/12)')).toBeTruthy()
+  })
+
+  it('alerta de nota cancelada no topo, com Dispensar', async () => {
+    h.alertas = [{ id: 'n4', numero: '88', emitente_nome: 'Frios Ltda', situacao: 'cancelada', alerta_dispensado: false }]
+    abrir()
+    expect(await screen.findByText('Nota cancelada depois de aprovada: NF 88 de Frios Ltda')).toBeTruthy()
+    h.alertas = []
+    fireEvent.click(screen.getAllByRole('button', { name: 'Dispensar' })[0])
+    await waitFor(() => expect(h.rpc).toHaveBeenCalledWith('fin_nfe_dismiss_alert', { p_id: 'n4' }))
+    await waitFor(() => expect(screen.queryByText(/Nota cancelada depois de aprovada/)).toBeNull())
   })
 })

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<nfeProc xmlns="http://www.portalfiscal.inf.br/nfe" versao="4.00">
+  <NFe>
+    <infNFe Id="NFe35261211222333000181550010000012341000012345" versao="4.00">
+      <ide><cUF>35</cUF><mod>55</mod><serie>1</serie><nNF>1234</nNF><dhEmi>2026-11-20T10:30:00-03:00</dhEmi></ide>
+      <emit><CNPJ>11222333000181</CNPJ><xNome>Distribuidora Teste LTDA</xNome><xFant>Distribuidora Teste</xFant></emit>
+      <dest><CNPJ>12345678000199</CNPJ><xNome>Restaurante Teste</xNome></dest>
+      <det nItem="1"><prod><cProd>A1</cProd><xProd>Farinha de trigo 25kg</xProd><NCM>11010010</NCM><CFOP>5102</CFOP><uCom>SC</uCom><qCom>2.0000</qCom><vUnCom>150.0000000000</vUnCom><vProd>300.00</vProd></prod></det>
+      <det nItem="2"><prod><cProd>B2</cProd><xProd>Azeite 5L</xProd><NCM>15091000</NCM><CFOP>5102</CFOP><uCom>UN</uCom><qCom>1.5000</qCom><vUnCom>33.3333333333</vUnCom><vProd>50.00</vProd></prod></det>
+      <total><ICMSTot><vNF>350.00</vNF></ICMSTot></total>
+      <cobr><fat><nFat>1234</nFat></fat><dup><nDup>001</nDup><dVenc>2026-12-20</dVenc><vDup>120.00</vDup></dup><dup><nDup>002</nDup><dVenc>2027-01-20</dVenc><vDup>115.00</vDup></dup><dup><nDup>003</nDup><dVenc>2027-02-20</dVenc><vDup>110.00</vDup></dup></cobr>
+      <pag><detPag><tPag>15</tPag><vPag>345.00</vPag></detPag></pag>
+    </infNFe>
+  </NFe>
+  <protNFe versao="4.00"><infProt><cStat>100</cStat></infProt></protNFe>
+</nfeProc>

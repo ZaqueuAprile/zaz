@@ -199,6 +199,58 @@ lançamentos `a_conferir` em Finanças (nunca confirmados). Desenho em
 - Os comprovantes ficam no bucket `fin-comprovantes`, em `<restaurante>/bot/<id da mensagem>.<ext>`
   (imagem jpeg, png ou webp, ou PDF, até 10 MB). O conteúdo das mensagens não vai para o log.
 
+### Hub Aprile — notas da SEFAZ
+
+Notas fiscais de compra (NF-e) que entram em Finanças como lançamentos `a_conferir` (nunca confirmados).
+Desenho em `docs/superpowers/specs/2026-12-10-notas-sefaz-design.md`. Esta parte cobre o envio de XML pelo
+Hub, o certificado A1 e a busca automática na SEFAZ.
+
+- Código: `supabase/functions/_shared/nfe/` (lógica testada no Node) e
+  `supabase/functions/fin-nfe-xml/index.ts` (entrada da Edge Function).
+- Publicar: `npx supabase db push` e `npx supabase functions deploy fin-nfe-xml` (exige login, JWT, o padrão).
+  Variáveis: `HUB_ORIGIN` (origem do app, como nas outras funções); `SUPABASE_URL`, `SUPABASE_ANON_KEY` e
+  `SUPABASE_SERVICE_ROLE_KEY` o Supabase já injeta. Nenhum segredo novo.
+- Enviar XML: só dona ou suporte do restaurante (checado no banco por `fin_can_admin`). Até 50 arquivos por
+  envio, de até 1 MB cada; a resposta traz um texto por arquivo (Lançada, Já estava no Hub, Recusada: nota de
+  outro CNPJ, Não é uma NF-e, Cancelamento registrado...). O CNPJ do restaurante precisa estar cadastrado
+  (pelo suporte); nota de outro CNPJ é recusada.
+- Os XMLs ficam no bucket `fin-comprovantes`, em `<restaurante>/nfe/<chave>.xml`. O conteúdo dos XMLs não vai
+  para o log.
+
+**Certificado e busca automática na SEFAZ**
+
+- Chave de cifra do certificado (uma vez; guarde uma cópia fora do Supabase, sem ela os certificados
+  cadastrados não abrem): `openssl rand -base64 32`, e então
+  `npx supabase secrets set FIN_NFE_KEY=<valor>`. `CRON_SECRET` é o mesmo do lembrete de reserva.
+- Publicar:
+  ```
+  npx supabase functions deploy fin-nfe-certificado
+  npx supabase functions deploy fin-nfe-sync --no-verify-jwt
+  ```
+  `fin-nfe-certificado` exige login (dona/suporte enviam o `.pfx` pelo Hub). `fin-nfe-sync` é aberta e se
+  protege com `x-cron-secret`.
+- Agendamento a cada 15 minutos (SQL Editor; pg_cron e pg_net ligados; o segredo vai só aqui). Quem decide
+  se um restaurante consulta é a `proxima_em` dele: a SEFAZ é consultada no máximo 1 vez por hora por
+  restaurante (só volta antes disso para continuar um lote pendente). Se já existe o agendamento antigo de
+  hora em hora, troque com `select cron.unschedule('fin-nfe-sync');` antes:
+  ```sql
+  select cron.schedule('fin-nfe-sync', '*/15 * * * *', $$
+    select net.http_post(
+      url := 'https://<projeto>.functions.supabase.co/fin-nfe-sync',
+      headers := '{"x-cron-secret": "<segredo>"}'::jsonb
+    );
+  $$);
+  ```
+  Cada rodada consulta no máximo 5 lotes por restaurante, manda num lote só (até 20) a Ciência da operação
+  dos resumos que ainda não a têm (reenviada nas rodadas seguintes até ser registrada) e responde
+  `{ restaurantes, novas }`. Cada chamada à SEFAZ tem 30 s de limite. Erros por restaurante aparecem em
+  Configurar (e no log só como código/nome do erro, nunca conteúdo de nota). Trocar o CNPJ do restaurante
+  zera o NSU da busca; remover o certificado não.
+- **Plano B:** a consulta exige TLS com certificado de cliente (`Deno.createHttpClient`). Se o Edge Runtime
+  não aceitar (a SEFAZ responde recusando o certificado, ou o runtime nem cria o cliente), a mesma lógica
+  (`_shared/nfe/sincronizar.ts`) deve rodar num script Node agendado. Ainda não implementado: decidir depois
+  do primeiro teste real com um certificado de verdade.
+
 ### Hub Aprile (app)
 
 App web do restaurante (login, Equipe e, depois, Bot e Reservas), publicado em

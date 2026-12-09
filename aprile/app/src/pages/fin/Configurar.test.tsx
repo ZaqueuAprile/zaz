@@ -14,6 +14,11 @@ const h = vi.hoisted(() => ({
   grupos: [] as Record<string, unknown>[],
   papel: 'dona',
   rpc: vi.fn(),
+  invoke: vi.fn(),
+  restaurante: { cnpj: '11222333000181' } as Record<string, unknown> | null,
+  status: null as Record<string, unknown> | null,
+  falhaCnpj: false,
+  falhaStatus: false,
 }))
 
 const CONTAS = [
@@ -33,10 +38,10 @@ function tabela(t: string) {
   b.eq = (c: string, v: unknown) => { op.f.push([c, v]); return b }
   const dados = () =>
     t === 'fin_accounts' ? h.contas : t === 'fin_partners' ? h.socios : t === 'fin_recurring' ? FIXAS
-      : t === 'fin_settings' ? h.settings : t === 'fin_months' ? h.meses : t === 'members_public' ? h.membros : t === 'fin_bot_groups' ? h.grupos : null
+      : t === 'fin_settings' ? h.settings : t === 'fin_months' ? h.meses : t === 'members_public' ? h.membros : t === 'fin_bot_groups' ? h.grupos : t === 'restaurants' ? h.restaurante : null
   const resolve = () => {
     if (op.op !== 'select') h.ops.push(op)
-    const error = op.op === 'select' ? null : (h.erro[`${t}.${op.op}`] ?? null)
+    const error = op.op === 'select' ? (t === 'restaurants' && h.falhaCnpj ? { message: 'x' } : null) : (h.erro[`${t}.${op.op}`] ?? null)
     return Promise.resolve({ data: op.op === 'select' ? dados() : (op.op === 'insert' && t === 'fin_partners' ? { id: 'novo' } : null), error })
   }
   b.insert = (v: unknown) => { op.op = 'insert'; op.v = v; return b }
@@ -47,7 +52,7 @@ function tabela(t: string) {
   b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => resolve().then(res, rej)
   return b
 }
-vi.mock('../../lib/supabase', () => ({ getSupabase: () => ({ from: (t: string) => tabela(t), rpc: (...a: unknown[]) => h.rpc(...a) }) }))
+vi.mock('../../lib/supabase', () => ({ getSupabase: () => ({ from: (t: string) => tabela(t), rpc: (...a: unknown[]) => h.rpc(...a), functions: { invoke: (...a: unknown[]) => h.invoke(...a) } }) }))
 vi.mock('../../lib/session-context', () => ({
   useSession: () => ({ user: { id: 'u1' }, current: { restaurantId: 'r1', role: h.papel } }),
 }))
@@ -66,7 +71,13 @@ beforeEach(() => {
   h.erro = {}
   h.papel = 'dona'
   h.grupos = []
-  h.rpc.mockReset().mockResolvedValue({ data: null, error: null })
+  h.restaurante = { cnpj: '11222333000181' }
+  h.status = null
+  h.falhaCnpj = false
+  h.falhaStatus = false
+  h.invoke.mockReset().mockResolvedValue({ data: null, error: null })
+  h.rpc.mockReset().mockImplementation(async (nome: string) =>
+    nome === 'fin_nfe_cert_status' ? h.falhaStatus ? { data: null, error: { message: 'x' } } : { data: [{ cnpj: null, titular: null, valido_ate: null, ultima_em: null, proxima_em: null, ultimo_status: null, ultimo_erro: null, notas_ultima: 0, ...h.status }], error: null } : { data: null, error: null })
   h.settings = { restaurant_id: 'r1', gerente_liberada: false, metas: { cmv: [28, 32] }, opening_balance_cents: 0, opening_balance_on: null }
   h.meses = []
   h.membros = [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }]
@@ -281,7 +292,7 @@ describe('Grupo do WhatsApp', () => {
     const sec = await abrirSuporte()
     const conf = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
     fireEvent.click(await within(sec).findByRole('button', { name: 'Desligar' }))
-    expect(h.rpc).not.toHaveBeenCalled()
+    expect(h.rpc).not.toHaveBeenCalledWith('fin_bot_unlink_group', expect.anything())
     fireEvent.click(within(sec).getByRole('button', { name: 'Desligar' }))
     await waitFor(() => expect(h.rpc).toHaveBeenCalledWith('fin_bot_unlink_group', { p_group_jid: 'g1@g.us' }))
     expect(conf).toHaveBeenCalledTimes(2)
@@ -312,5 +323,145 @@ describe('Grupo do WhatsApp', () => {
     await abrir()
     const sec = await screen.findByRole('region', { name: 'Grupo do WhatsApp' })
     expect(await within(sec).findByText('Nenhum grupo ainda. Adicione o número da Aprile ao grupo do financeiro e mande uma mensagem.')).toBeTruthy()
+  })
+
+  describe('Notas da SEFAZ', () => {
+    const secao = async () => within(await screen.findByRole('region', { name: 'Notas da SEFAZ' }))
+    const CERT = { cnpj: '11222333000181', titular: 'Casa Teste Ltda', valido_ate: '2027-03-01' }
+
+    it('sem CNPJ: suporte vê o campo e salva CNPJ e UF pela função do banco', async () => {
+      h.papel = 'suporte'
+      h.restaurante = { cnpj: null }
+      await abrir()
+      const s = await secao()
+      expect(await s.findByText('Cadastre o CNPJ do restaurante em Configurar.')).toBeTruthy()
+      fireEvent.change(s.getByLabelText('CNPJ'), { target: { value: '11.222.333/0001-81' } })
+      fireEvent.change(s.getByLabelText('UF'), { target: { value: 'SP' } })
+      fireEvent.click(s.getByRole('button', { name: 'Salvar CNPJ' }))
+      await waitFor(() => expect(h.rpc).toHaveBeenCalledWith('fin_set_cnpj', { rid: 'r1', p_cnpj: '11.222.333/0001-81', p_uf: 'SP' }))
+    })
+
+    it('sem CNPJ: a dona só lê e é orientada a pedir à Aprile', async () => {
+      h.restaurante = { cnpj: null }
+      await abrir()
+      const s = await secao()
+      expect(await s.findByText('Cadastre o CNPJ do restaurante em Configurar.')).toBeTruthy()
+      expect(s.getByText(/Peça à Aprile/)).toBeTruthy()
+      expect(s.queryByLabelText('CNPJ')).toBeNull()
+      expect(s.queryByLabelText('Certificado (.pfx ou .p12)')).toBeNull()
+    })
+
+    it('com CNPJ: a dona vê o CNPJ formatado e a UF sem editar; suporte edita', async () => {
+      await abrir()
+      let s = await secao()
+      expect(await s.findByText('CNPJ 11.222.333/0001-81 · UF BA')).toBeTruthy()
+      expect(s.queryByLabelText('CNPJ')).toBeNull()
+      cleanup()
+      h.papel = 'suporte'
+      await abrir()
+      s = await secao()
+      expect(((await s.findByLabelText('CNPJ')) as HTMLInputElement).value).toBe('11.222.333/0001-81')
+    })
+
+    it('enviar certificado chama a função com o arquivo em base64, mostra o titular e limpa a senha', async () => {
+      h.invoke.mockResolvedValue({ data: { cnpj: '11222333000181', titular: 'Casa Teste Ltda', validoAte: '2027-03-01' }, error: null })
+      await abrir()
+      const s = await secao()
+      const arq = await s.findByLabelText('Certificado (.pfx ou .p12)')
+      fireEvent.change(arq, { target: { files: [new File([new Uint8Array([1, 2, 3])], 'c.pfx')] } })
+      fireEvent.change(s.getByLabelText('Senha do certificado'), { target: { value: 'segredo' } })
+      h.status = CERT
+      fireEvent.click(s.getByRole('button', { name: 'Enviar certificado' }))
+      await waitFor(() => expect(h.invoke).toHaveBeenCalledWith('fin-nfe-certificado', { body: { restaurantId: 'r1', acao: 'enviar', pfxBase64: 'AQID', senha: 'segredo' } }))
+      expect(await s.findByText('Titular: Casa Teste Ltda')).toBeTruthy()
+      expect(s.getByText('CNPJ do certificado: 11.222.333/0001-81')).toBeTruthy()
+      expect(s.getByText('Válido até 01/03/2027')).toBeTruthy()
+      expect((s.getByLabelText('Senha do certificado') as HTMLInputElement).value).toBe('')
+    })
+
+    it('certificado recusado mostra o motivo', async () => {
+      h.invoke.mockResolvedValue({ data: null, error: { context: { json: async () => ({ erro: 'Senha incorreta' }) } } })
+      await abrir()
+      const s = await secao()
+      fireEvent.change(await s.findByLabelText('Certificado (.pfx ou .p12)'), { target: { files: [new File(['x'], 'c.pfx')] } })
+      fireEvent.change(s.getByLabelText('Senha do certificado'), { target: { value: 'errada' } })
+      fireEvent.click(s.getByRole('button', { name: 'Enviar certificado' }))
+      expect(await s.findByText('Senha incorreta')).toBeTruthy()
+      expect((s.getByLabelText('Senha do certificado') as HTMLInputElement).value).toBe('')
+    })
+
+    it('enviar sem arquivo ou sem senha não chama a função', async () => {
+      await abrir()
+      const s = await secao()
+      fireEvent.click(await s.findByRole('button', { name: 'Enviar certificado' }))
+      expect(await s.findByText('Escolha o arquivo e digite a senha.')).toBeTruthy()
+      expect(h.invoke).not.toHaveBeenCalled()
+    })
+
+    it('certificado perto de vencer mostra o aviso; longe do vencimento não', async () => {
+      h.status = { ...CERT, valido_ate: '2026-10-01' }
+      await abrir()
+      let s = await secao()
+      expect(await s.findByText('Certificado vence em 01/10/2026')).toBeTruthy()
+      cleanup()
+      h.status = CERT
+      await abrir()
+      s = await secao()
+      await s.findByText('Titular: Casa Teste Ltda')
+      expect(s.queryByText(/Certificado vence em/)).toBeNull()
+    })
+
+    it('certificado vencido avisa que a busca parou', async () => {
+      h.status = { ...CERT, valido_ate: '2026-09-01' }
+      await abrir()
+      const s = await secao()
+      expect(await s.findByText('Certificado vencido em 01/09/2026. A busca está parada.')).toBeTruthy()
+    })
+
+    it('remover pede confirmação', async () => {
+      h.status = CERT
+      h.invoke.mockResolvedValue({ data: { ok: true }, error: null })
+      const conf = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+      await abrir()
+      const s = await secao()
+      const botao = await s.findByRole('button', { name: 'Remover certificado' })
+      fireEvent.click(botao)
+      expect(h.invoke).not.toHaveBeenCalled()
+      h.status = null
+      fireEvent.click(botao)
+      await waitFor(() => expect(h.invoke).toHaveBeenCalledWith('fin-nfe-certificado', { body: { restaurantId: 'r1', acao: 'remover' } }))
+      expect(conf).toHaveBeenCalledTimes(2)
+      await waitFor(() => expect(s.queryByText('Titular: Casa Teste Ltda')).toBeNull())
+    })
+
+    it('falha ao ler o CNPJ ou o certificado mostra erro, não o estado vazio, e dá para tentar de novo', async () => {
+      h.falhaCnpj = true
+      await abrir()
+      let s = await secao()
+      expect((await s.findByRole('alert')).textContent).toBe('Não foi possível carregar.')
+      expect(s.queryByText('Cadastre o CNPJ do restaurante em Configurar.')).toBeNull()
+      h.falhaCnpj = false
+      fireEvent.click(s.getByRole('button', { name: 'Tentar de novo' }))
+      expect(await (await secao()).findByText('CNPJ 11.222.333/0001-81 · UF BA')).toBeTruthy()
+      cleanup()
+      h.falhaStatus = true
+      await abrir()
+      s = await secao()
+      expect((await s.findByRole('alert')).textContent).toBe('Não foi possível carregar.')
+      expect(s.queryByLabelText('Certificado (.pfx ou .p12)')).toBeNull()
+    })
+
+    it('estado da busca: nunca rodou, rodou, e erro como veio', async () => {
+      h.status = CERT
+      await abrir()
+      let s = await secao()
+      expect(await s.findByText('Nenhuma busca ainda')).toBeTruthy()
+      cleanup()
+      h.status = { ...CERT, ultima_em: '2026-09-15T12:30:00Z', notas_ultima: 3, ultimo_erro: 'SEFAZ fora do ar' }
+      await abrir()
+      s = await secao()
+      expect(await s.findByText('Última busca: 15/09 09:30 — 3 notas novas')).toBeTruthy()
+      expect(s.getByText('SEFAZ fora do ar')).toBeTruthy()
+    })
   })
 })

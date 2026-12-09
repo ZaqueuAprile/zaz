@@ -83,7 +83,7 @@ class FakeQuery implements PromiseLike<FakeResult> {
     if (opts?.count && opts.head) this.countHead = true
     return this
   }
-  insert(row: Row): this { this.op = 'insert'; this.payload = row; return this }
+  insert(row: Row | Row[]): this { this.op = 'insert'; this.payload = row as Row; return this }
   update(patch: Row): this { this.op = 'update'; this.payload = patch; return this }
   delete(): this { this.op = 'delete'; return this }
   eq(c: string, v: unknown): this {
@@ -106,6 +106,12 @@ class FakeQuery implements PromiseLike<FakeResult> {
     this.filters.push((r) => r[c] != null && String(r[c]) <= v)
     return this
   }
+  is(c: string, v: null): this {
+    if (v !== null) throw new Error('fake: só is(col, null)')
+    this.filterDesc.push(`${c}=is.null`)
+    this.filters.push((r) => r[c] == null)
+    return this
+  }
   limit(n: number): this { this.limitTo = n; return this }
   gte(c: string, v: string): this {
     this.filterDesc.push(`${c}=gte.${v}`)
@@ -113,9 +119,34 @@ class FakeQuery implements PromiseLike<FakeResult> {
     return this
   }
   not(c: string, op: string, v: unknown): this {
-    if (op !== 'is' || v !== null) throw new Error('fake: só not(col, "is", null)')
+    if (op === 'in' && typeof v === 'string') {
+      const ids = v.replace(/^\(|\)$/g, '').split(',').filter(Boolean)
+      this.filterDesc.push(`${c}=not.in.${v}`)
+      this.filters.push((r) => !ids.includes(String(r[c])))
+      return this
+    }
+    if (op !== 'is' || v !== null) throw new Error('fake: só not(col, "is", null) e not(col, "in", "(a,b)")')
     this.filterDesc.push(`${c}=not.is.null`)
     this.filters.push((r) => r[c] != null)
+    return this
+  }
+  lt(c: string, v: string): this {
+    this.filterDesc.push(`${c}=lt.${v}`)
+    this.filters.push((r) => r[c] != null && String(r[c]) < v)
+    return this
+  }
+  /** Só condições `col.is.null` e `col.lt.valor`, separadas por vírgula. */
+  or(expr: string): this {
+    const conds = expr.split(',').map((c) => {
+      const m = /^([^.]+)\.([^.]+)\.(.*)$/.exec(c)
+      if (!m) throw new Error(`fake: or() não entende ${c}`)
+      const [, col, op, val] = m
+      if (op === 'is' && val === 'null') return (r: Row) => r[col] == null
+      if (op === 'lt') return (r: Row) => r[col] != null && String(r[col]) < val
+      throw new Error(`fake: or() não entende ${c}`)
+    })
+    this.filterDesc.push(`or(${expr})`)
+    this.filters.push((r) => conds.some((f) => f(r)))
     return this
   }
   order(c: string, opts?: { ascending?: boolean }): this { this.orderBy = c; this.desc = opts?.ascending === false; return this }
@@ -136,9 +167,9 @@ class FakeQuery implements PromiseLike<FakeResult> {
     }
     let out: Row[]
     if (this.op === 'insert') {
-      const row = { id: this.db.nextId(), ...this.payload }
-      rows.push(row)
-      out = [row]
+      const novas = (Array.isArray(this.payload) ? (this.payload as unknown as Row[]) : [this.payload!]).map((p) => ({ id: this.db.nextId(), ...p }))
+      rows.push(...novas)
+      out = novas
     } else {
       out = rows.filter((r) => this.filters.every((f) => f(r)))
       if (this.op === 'update') out.forEach((r) => Object.assign(r, this.payload))

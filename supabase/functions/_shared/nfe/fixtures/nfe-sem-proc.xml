@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<NFe xmlns="http://www.portalfiscal.inf.br/nfe">
+  <infNFe Id="NFe35261211222333000181550010000012381000012383" versao="4.00">
+    <ide><mod>55</mod><serie>2</serie><nNF>1238</nNF><dEmi>2026-11-24</dEmi></ide>
+    <emit><CNPJ>11222333000181</CNPJ><xNome>Distribuidora Teste LTDA</xNome></emit>
+    <dest><CPF>12345678909</CPF></dest>
+      <det nItem="1"><prod><cProd>A1</cProd><xProd>Farinha de trigo 25kg</xProd><NCM>11010010</NCM><CFOP>5102</CFOP><uCom>SC</uCom><qCom>2.0000</qCom><vUnCom>150.0000000000</vUnCom><vProd>300.00</vProd></prod></det>
+    <total><ICMSTot><vNF>300.00</vNF></ICMSTot></total>
+  </infNFe>
+</NFe>

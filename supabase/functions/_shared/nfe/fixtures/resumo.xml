@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<resNFe xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01">
+  <chNFe>35261211222333000181550010000012391000012390</chNFe><CNPJ>11222333000181</CNPJ><xNome>Distribuidora Teste LTDA</xNome><IE>111111111111</IE>
+  <dhEmi>2026-11-25T08:00:00-03:00</dhEmi><tpNF>1</tpNF><vNF>1234.56</vNF><cSitNFe>1</cSitNFe>
+</resNFe>

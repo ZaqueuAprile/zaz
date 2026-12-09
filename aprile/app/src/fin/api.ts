@@ -24,7 +24,7 @@ export function mensagemErro(error: ErroApi | null | undefined): string {
 
 const SEM_CONFIG: Resposta<never> = { data: null, error: { message: 'config' } }
 
-async function com<T = unknown>(f: (sb: NonNullable<ReturnType<typeof getSupabase>>) => PromiseLike<{ data: unknown; error: unknown }>): Promise<Resposta<T>> {
+export async function com<T = unknown>(f: (sb: NonNullable<ReturnType<typeof getSupabase>>) => PromiseLike<{ data: unknown; error: unknown }>): Promise<Resposta<T>> {
   const sb = getSupabase()
   if (!sb) return SEM_CONFIG
   try {

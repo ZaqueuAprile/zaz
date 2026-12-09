@@ -9,6 +9,7 @@ import Lancar from './fin/Lancar'
 import LivroCaixa from './fin/LivroCaixa'
 import Cardapio from './fin/Cardapio'
 import Configurar from './fin/Configurar'
+import Notas from './fin/Notas'
 import Painel from './fin/Painel'
 import Socios from './fin/Socios'
 import Vendas from './fin/Vendas'
@@ -19,6 +20,7 @@ const ABAS = [
   { id: 'lancar', label: 'Lançar' },
   { id: 'livro', label: 'Livro caixa' },
   { id: 'conferir', label: 'Conferir' },
+  { id: 'notas', label: 'Notas' },
   { id: 'vendas', label: 'Vendas' },
   { id: 'painel', label: 'Painel' },
   { id: 'dre', label: 'DRE' },
@@ -86,7 +88,7 @@ export default function Financeiro({ aba, acesso, params = [] }: { aba?: string;
       </>
     )
 
-  const abas = ABAS.filter((a) => (a.id === 'socios' ? acesso.socios : a.id === 'configurar' || a.id === 'conferir' ? acesso.admin : true))
+  const abas = ABAS.filter((a) => (a.id === 'socios' ? acesso.socios : a.id === 'configurar' || a.id === 'conferir' || a.id === 'notas' ? acesso.admin : true))
   const ativa = abas.find((a) => a.id === aba) ?? abas.find((a) => a.id === 'painel')!
   return (
     <>
@@ -97,11 +99,12 @@ export default function Financeiro({ aba, acesso, params = [] }: { aba?: string;
         ))}
       </nav>
       <section aria-label={ativa.label}>
-        {(ativa.id === 'lancar' || ativa.id === 'livro' || ativa.id === 'conferir' || ativa.id === 'vendas' || ativa.id === 'painel' || ativa.id === 'dre' || ativa.id === 'fluxo' || ativa.id === 'cardapio' || ativa.id === 'socios' || ativa.id === 'configurar') && rid ? (
+        {(ativa.id === 'lancar' || ativa.id === 'livro' || ativa.id === 'conferir' || ativa.id === 'notas' || ativa.id === 'vendas' || ativa.id === 'painel' || ativa.id === 'dre' || ativa.id === 'fluxo' || ativa.id === 'cardapio' || ativa.id === 'socios' || ativa.id === 'configurar') && rid ? (
           fuso ? (
             ativa.id === 'lancar' ? <Lancar key={rid} rid={rid} timezone={fuso} admin={acesso.admin} />
               : ativa.id === 'livro' ? <LivroCaixa key={`${rid}|${params.join('/')}`} rid={rid} timezone={fuso} admin={acesso.admin} mesInicial={params[0]} contaInicial={params[1]} />
               : ativa.id === 'conferir' ? <Conferir key={rid} rid={rid} timezone={fuso} userId={user?.id} onMudou={() => void atualizarContagem()} />
+              : ativa.id === 'notas' ? <Notas key={`${rid}|${params.join('/')}`} rid={rid} timezone={fuso} notaInicial={params[0]} />
               : ativa.id === 'vendas' ? <Vendas key={rid} rid={rid} timezone={fuso} />
               : ativa.id === 'dre' ? <Dre key={rid} rid={rid} timezone={fuso} semRetirada={current?.role === 'gerente'} admin={acesso.admin} nomeRestaurante={nomeRestaurante} />
               : ativa.id === 'fluxo' ? <Fluxo key={rid} rid={rid} timezone={fuso} semSocios={current?.role === 'gerente'} />
