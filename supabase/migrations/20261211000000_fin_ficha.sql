@@ -53,6 +53,7 @@ create table public.fin_receita_linhas (
 );
 create index fin_receita_linhas_prato on public.fin_receita_linhas (restaurant_id, menu_item_id);
 create index fin_receita_linhas_preparo on public.fin_receita_linhas (restaurant_id, preparo_id);
+create index fin_receita_linhas_preparo_id on public.fin_receita_linhas (preparo_id) where preparo_id is not null;
 create index fin_receita_linhas_insumo on public.fin_receita_linhas (restaurant_id, insumo_id);
 create index fin_receita_linhas_componente on public.fin_receita_linhas (restaurant_id, componente_preparo_id);
 
@@ -63,7 +64,7 @@ create table public.fin_insumo_ligacoes (
   insumo_id uuid,
   fator numeric,
   primary key (restaurant_id, emitente_cnpj, codigo),
-  check ((insumo_id is null and fator is null) or (insumo_id is not null and fator > 0)),
+  check ((insumo_id is null and fator is null) or (insumo_id is not null and fator is not null and fator > 0)),
   foreign key (restaurant_id, insumo_id) references public.fin_insumos (restaurant_id, id) on delete cascade
 );
 
@@ -72,6 +73,7 @@ create table public.fin_insumo_ligacoes (
 create function public.fin_receita_sem_ciclo() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
+  perform pg_advisory_xact_lock(hashtext(new.restaurant_id::text));
   if new.componente_preparo_id is null or new.preparo_id is null then
     return new;
   end if;

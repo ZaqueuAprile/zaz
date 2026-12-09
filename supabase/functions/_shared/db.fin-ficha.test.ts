@@ -106,6 +106,28 @@ describe('ficha técnica (banco)', () => {
     expect(await contar('fin_insumo_ligacoes')).toBe(1)
   })
 
+  it('ligação com insumo e fator omitido ou negativo é recusada (23514)', async () => {
+    await t.as(U.dona)
+    await expect(t.db.query(
+      `insert into fin_insumo_ligacoes (restaurant_id, emitente_cnpj, codigo, insumo_id) values ($1, '1', 'C', $2)`, [a, insumo])).rejects.toMatchObject({ code: '23514' })
+    await expect(t.db.query(
+      `insert into fin_insumo_ligacoes (restaurant_id, emitente_cnpj, codigo, insumo_id, fator) values ($1, '1', 'D', $2, -1)`, [a, insumo])).rejects.toMatchObject({ code: '23514' })
+  })
+
+  it('update que torna uma linha cíclica dá ciclo_preparo; update inofensivo passa', async () => {
+    await t.as(U.dona)
+    const pa = await preparo(a, 'A')
+    const pb = await preparo(a, 'B')
+    const pc = await preparo(a, 'C')
+    await usa(a, pa, pb)
+    await usa(a, pb, pc)
+    await expect(t.db.query(
+      `update fin_receita_linhas set componente_preparo_id = $1 where preparo_id = $2`, [pa, pb])).rejects.toThrow(/ciclo_preparo/)
+    await t.db.query(`update fin_receita_linhas set quantidade = 99 where preparo_id = $1`, [pb])
+    await t.db.query(`update fin_receita_linhas set componente_preparo_id = $1 where preparo_id = $2`, [pc, pb])
+    expect(await contar('fin_receita_linhas')).toBe(2)
+  })
+
   it('preparo usando a si mesmo dá ciclo_preparo', async () => {
     await t.as(U.dona)
     const p = await preparo(a, 'Massa')
