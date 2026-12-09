@@ -46,8 +46,10 @@ export default function Socios({ rid, timezone = PADRAO_FUSO }: { rid: string; t
 
   const cards = useMemo(() => {
     if (!pronto || pronto.falhou) return []
-    const grupos = pronto.socios.filter((s) => s.active).map((s) => ({ id: s.id, nome: s.name }))
-    if (pronto.moves.some((m) => m.partner_id === null)) grupos.push({ id: SEM_SOCIO, nome: 'Sem sócio' })
+    // Sócio inativo continua aparecendo enquanto tiver movimentos (o saldo dele não some).
+    const comMovimento = new Set(pronto.moves.map((m) => m.partner_id))
+    const grupos = pronto.socios.filter((s) => s.active || comMovimento.has(s.id)).map((s) => ({ id: s.id, nome: s.name, inativo: !s.active }))
+    if (pronto.moves.some((m) => m.partner_id === null)) grupos.push({ id: SEM_SOCIO, nome: 'Sem sócio', inativo: false })
     const porId = new Map(pronto.contas.map((c) => [c.id, c]))
     const ehSocio = (aid: string) => {
       const a = porId.get(aid)
@@ -86,7 +88,7 @@ export default function Socios({ rid, timezone = PADRAO_FUSO }: { rid: string; t
       {pronto && !pronto.falhou && cards.length === 0 && <p className="muted">Nenhum sócio cadastrado.</p>}
       {cards.map((c) => (
         <section key={c.id} className="card-socio" aria-label={c.nome}>
-          <h2>{c.nome}</h2>
+          <h2>{c.nome}{c.inativo && <> <span className="pill">inativo</span></>}</h2>
           <dl className="socio-linhas">
             <div><dt>Aportes</dt><dd>{formatBRL(c.mes.aportes)}</dd></div>
             <div><dt>Empréstimos</dt><dd>{formatBRL(c.mes.emprestimos)}</dd></div>

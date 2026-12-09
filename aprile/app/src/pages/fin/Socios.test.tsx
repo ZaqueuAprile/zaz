@@ -19,6 +19,7 @@ const CONTAS = [
 const SOCIOS = [
   { id: 'p1', restaurant_id: 'r1', name: 'Ana', active: true },
   { id: 'p2', restaurant_id: 'r1', name: 'Beto', active: false },
+  { id: 'p3', restaurant_id: 'r1', name: 'Caio', active: false },
 ]
 const LANCS = [
   { id: 'e1', kind: 'entrada', amount_cents: 1000, description: 'Aporte inicial', account_id: 'f-apo', partner_id: 'p1', competence_on: '2026-09-03', status: 'confirmado', paid_on: '2026-09-03' },
@@ -83,7 +84,15 @@ describe('Socios', () => {
     expect(within(card).getByText('Saldo acumulado R$ 31,50')).toBeTruthy()
     const fora = within(card).getByText('Fora do saldo').parentElement as HTMLElement
     expect(within(fora).getByText(/R\$ 30,00/)).toBeTruthy()
-    expect(screen.queryByRole('region', { name: 'Beto' })).toBeNull()
+  })
+
+  it('sócio inativo com movimentos aparece marcado como inativo; sem movimentos, não aparece', async () => {
+    render(<Socios rid="r1" timezone="America/Bahia" />)
+    const beto = await screen.findByRole('region', { name: 'Beto' })
+    expect(within(beto).getByText('inativo')).toBeTruthy()
+    expect(within(beto).getByText('Saldo R$ 9,99')).toBeTruthy()
+    expect(within(screen.getByRole('region', { name: 'Ana' })).queryByText('inativo')).toBeNull()
+    expect(screen.queryByRole('region', { name: 'Caio' })).toBeNull()
   })
 
   it('linhas sem sócio viram o card Sem sócio', async () => {
