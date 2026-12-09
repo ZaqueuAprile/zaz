@@ -27,10 +27,12 @@ function proximoMes(data: string): string {
   return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`
 }
 
-export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo, editar, onCancelar, admin = false }: {
+export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo, editar, onCancelar, admin = false, comprovante }: {
   rid: string; timezone?: string; onSalvo?: () => void; editar?: Entrada; onCancelar?: () => void
   /** Dona/suporte: só elas criam despesa fixa ("Repetir todo mês"). */
   admin?: boolean
+  /** Caminho de um comprovante que já está no bucket (ex.: foto recebida pelo bot); usado quando nenhum arquivo é enviado. */
+  comprovante?: string
 }) {
   const [folhas, setFolhas] = useState<Folha[]>([])
   const [listaSocios, setListaSocios] = useState<Socio[]>([])
@@ -125,7 +127,7 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo, editar, o
         id: editar?.id, restaurant_id: rid, kind, amount_cents: cents, description: texto, account_id: folha.id,
         partner_id: folha.socio ? socio : null, competence_on: data,
         due_on: pago ? (editar?.due_on ?? data) : venc, paid_on: pago ? pagoEm() : null,
-        payment_method: forma, receipt_path: recibo ?? editar?.receipt_path ?? null,
+        payment_method: forma, receipt_path: recibo ?? editar?.receipt_path ?? comprovante ?? null,
       })
       if (r.error) return setErro(mensagemErro(r.error))
       if (editar) {

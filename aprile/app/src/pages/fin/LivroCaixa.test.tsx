@@ -143,9 +143,24 @@ describe('LivroCaixa', () => {
     expect(ops('delete')).toHaveLength(0)
   })
 
-  it('Aprovar confirma o lançamento a conferir', async () => {
+  it('gerente (sem admin) não vê o botão Aprovar', async () => {
     h.rows = [CONFERIR]
     render(<LivroCaixa rid="r1" timezone="America/Bahia" />)
+    await screen.findByText('Nota do bot')
+    expect(screen.queryByRole('button', { name: 'Aprovar' })).toBeNull()
+  })
+
+  it('conta nula aparece como Sem conta e não tem Aprovar', async () => {
+    h.rows = [{ ...CONFERIR, account_id: null }]
+    render(<LivroCaixa rid="r1" timezone="America/Bahia" admin />)
+    await screen.findByText('Nota do bot')
+    expect(screen.getByText('Sem conta')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Aprovar' })).toBeNull()
+  })
+
+  it('Aprovar confirma o lançamento a conferir', async () => {
+    h.rows = [CONFERIR]
+    render(<LivroCaixa rid="r1" timezone="America/Bahia" admin />)
     await screen.findByText('Nota do bot')
     expect(screen.getAllByText('A conferir').length).toBeGreaterThan(0)
     fireEvent.click(screen.getByRole('button', { name: 'Aprovar' }))

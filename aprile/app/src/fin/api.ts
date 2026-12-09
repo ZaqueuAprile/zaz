@@ -59,7 +59,7 @@ export interface Entrada {
   amount_cents: number
   description: string
   supplier: string | null
-  account_id: string
+  account_id: string | null
   partner_id: string | null
   competence_on: string
   due_on: string | null
@@ -275,3 +275,37 @@ export const salvarMes = (rid: string, month: string, patch: MesPatch) =>
 
 export const membrosAtivos = (rid: string) =>
   com<Array<{ id: string }>>((sb) => sb.from('members_public').select('id').eq('restaurant_id', rid).eq('active', true))
+
+export interface MensagemBot {
+  id: string
+  external_id: string
+  sender_name: string
+  sender_phone: string
+  kind: 'imagem' | 'pdf' | 'texto'
+  text: string
+  media_path: string | null
+  status: 'recebida' | 'lancada' | 'ignorada' | 'erro'
+  error: string | null
+  entry_id: string | null
+  duplicate_of: string | null
+  created_at: string
+}
+
+/** Fila do Conferir: lançamentos a conferir, do mais antigo para o mais novo. */
+export const filaConferir = (rid: string) =>
+  com<Entrada[]>((sb) => sb.from('fin_entries').select('*').eq('restaurant_id', rid).eq('status', 'a_conferir').order('created_at', { ascending: true }))
+
+/** Lançamentos por id (para o aviso de possível duplicado). */
+export const lancamentosPorId = (ids: string[]) =>
+  com<Entrada[]>((sb) => sb.from('fin_entries').select('*').in('id', ids))
+
+export const mensagensBot = (rid: string, desde: string) =>
+  com<MensagemBot[]>((sb) => sb.from('fin_bot_messages').select('*').eq('restaurant_id', rid).gte('created_at', desde).order('created_at', { ascending: true }))
+
+export const dispensarMensagem = (id: string) => com((sb) => sb.rpc('fin_bot_dismiss', { p_id: id }))
+
+export const contarConferir = (rid: string) =>
+  com<number>(async (sb) => {
+    const r = await sb.from('fin_entries').select('id', { count: 'exact', head: true }).eq('restaurant_id', rid).eq('status', 'a_conferir')
+    return { data: r.count ?? 0, error: r.error }
+  })

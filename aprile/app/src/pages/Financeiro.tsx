@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
-import { garantirRecorrencias } from '../fin/api'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { contarConferir, garantirRecorrencias } from '../fin/api'
 import { mesAtual, PADRAO_FUSO } from '../fin/mes'
 import type { FinAcesso } from '../fin/useFinAcesso'
+import Conferir from './fin/Conferir'
 import Dre from './fin/Dre'
 import Fluxo from './fin/Fluxo'
 import Lancar from './fin/Lancar'
@@ -17,6 +18,7 @@ import { getSupabase } from '../lib/supabase'
 const ABAS = [
   { id: 'lancar', label: 'Lançar' },
   { id: 'livro', label: 'Livro caixa' },
+  { id: 'conferir', label: 'Conferir' },
   { id: 'vendas', label: 'Vendas' },
   { id: 'painel', label: 'Painel' },
   { id: 'dre', label: 'DRE' },
@@ -37,12 +39,25 @@ async function fusoDoRestaurante(rid: string): Promise<string> {
 }
 
 export default function Financeiro({ aba, acesso, params = [] }: { aba?: string; acesso: FinAcesso; params?: string[] }) {
-  const { current, members } = useSession()
+  const { current, members, user } = useSession()
   const nomeRestaurante = members?.find((m) => m.restaurantId === current?.restaurantId)?.name ?? ''
   const rid = current?.restaurantId ?? null
   const feitos = useRef(new Set<string>())
   const [carregado, setCarregado] = useState<{ rid: string; tz: string } | null>(null)
   const fuso = carregado && carregado.rid === rid ? carregado.tz : null
+  const [pendentes, setPendentes] = useState<{ rid: string; n: number } | null>(null)
+  const conferirAtivo = acesso.ver && acesso.admin
+  const contagem = pendentes && pendentes.rid === rid ? pendentes.n : 0
+
+  const atualizarContagem = useCallback(async () => {
+    if (!rid) return
+    const r = await contarConferir(rid)
+    if (!r.error) setPendentes({ rid, n: r.data ?? 0 })
+  }, [rid])
+
+  useEffect(() => {
+    if (conferirAtivo) void atualizarContagem()
+  }, [conferirAtivo, atualizarContagem])
 
   useEffect(() => {
     if (!rid || !acesso.ver) return
@@ -71,21 +86,22 @@ export default function Financeiro({ aba, acesso, params = [] }: { aba?: string;
       </>
     )
 
-  const abas = ABAS.filter((a) => (a.id === 'socios' ? acesso.socios : a.id === 'configurar' ? acesso.admin : true))
+  const abas = ABAS.filter((a) => (a.id === 'socios' ? acesso.socios : a.id === 'configurar' || a.id === 'conferir' ? acesso.admin : true))
   const ativa = abas.find((a) => a.id === aba) ?? abas.find((a) => a.id === 'painel')!
   return (
     <>
       <div className="head"><h1>Financeiro</h1></div>
       <nav className="fin-tabs" aria-label="Seções do financeiro">
         {abas.map((a) => (
-          <a key={a.id} href={`#/financeiro/${a.id}`} aria-current={a.id === ativa.id ? 'page' : undefined}>{a.label}</a>
+          <a key={a.id} href={`#/financeiro/${a.id}`} aria-current={a.id === ativa.id ? 'page' : undefined}>{a.id === 'conferir' && contagem > 0 ? `${a.label} (${contagem})` : a.label}</a>
         ))}
       </nav>
       <section aria-label={ativa.label}>
-        {(ativa.id === 'lancar' || ativa.id === 'livro' || ativa.id === 'vendas' || ativa.id === 'painel' || ativa.id === 'dre' || ativa.id === 'fluxo' || ativa.id === 'cardapio' || ativa.id === 'socios' || ativa.id === 'configurar') && rid ? (
+        {(ativa.id === 'lancar' || ativa.id === 'livro' || ativa.id === 'conferir' || ativa.id === 'vendas' || ativa.id === 'painel' || ativa.id === 'dre' || ativa.id === 'fluxo' || ativa.id === 'cardapio' || ativa.id === 'socios' || ativa.id === 'configurar') && rid ? (
           fuso ? (
             ativa.id === 'lancar' ? <Lancar key={rid} rid={rid} timezone={fuso} admin={acesso.admin} />
-              : ativa.id === 'livro' ? <LivroCaixa key={`${rid}|${params.join('/')}`} rid={rid} timezone={fuso} mesInicial={params[0]} contaInicial={params[1]} />
+              : ativa.id === 'livro' ? <LivroCaixa key={`${rid}|${params.join('/')}`} rid={rid} timezone={fuso} admin={acesso.admin} mesInicial={params[0]} contaInicial={params[1]} />
+              : ativa.id === 'conferir' ? <Conferir key={rid} rid={rid} timezone={fuso} userId={user?.id ?? ''} onMudou={() => void atualizarContagem()} />
               : ativa.id === 'vendas' ? <Vendas key={rid} rid={rid} timezone={fuso} />
               : ativa.id === 'dre' ? <Dre key={rid} rid={rid} timezone={fuso} semRetirada={current?.role === 'gerente'} admin={acesso.admin} nomeRestaurante={nomeRestaurante} />
               : ativa.id === 'fluxo' ? <Fluxo key={rid} rid={rid} timezone={fuso} semSocios={current?.role === 'gerente'} />

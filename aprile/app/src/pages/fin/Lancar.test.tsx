@@ -276,6 +276,28 @@ describe('Lancar', () => {
     expect(u).not.toHaveProperty('id')
   })
 
+  it('salva com o comprovante já no bucket quando não se envia arquivo', async () => {
+    render(<Lancar rid="r1" timezone="America/Bahia" comprovante="r1/2026/12/bot.jpg" />)
+    await screen.findByRole('option', { name: /Conta de água/ })
+    set('Valor', '10,00')
+    fireEvent.change(screen.getByLabelText('Conta'), { target: { value: 'f-ag' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Lançar' }))
+    await waitFor(() => expect(h.inserts).toHaveLength(1))
+    expect(h.inserts[0].row).toMatchObject({ receipt_path: 'r1/2026/12/bot.jpg' })
+    expect(h.upload).not.toHaveBeenCalled()
+  })
+
+  it('editar lançamento sem conta abre sem folha escolhida', async () => {
+    const editar = {
+      id: 'e9', restaurant_id: 'r1', kind: 'saida' as const, amount_cents: 1000, description: 'Nota', supplier: null, account_id: null,
+      partner_id: null, competence_on: '2026-12-03', due_on: null, paid_on: null, payment_method: 'pix',
+      status: 'a_conferir' as const, receipt_path: null, created_at: '2026-12-03T10:00:00Z',
+    }
+    render(<Lancar rid="r1" timezone="America/Bahia" editar={editar} />)
+    await screen.findByRole('option', { name: /Conta de água/ })
+    expect((screen.getByLabelText('Conta') as HTMLSelectElement).value).toBe('')
+  })
+
   it('gerente (não admin) não vê Repetir todo mês', async () => {
     await abrir(undefined, false)
     expect(screen.queryByLabelText('Repetir todo mês')).toBeNull()

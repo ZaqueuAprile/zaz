@@ -56,7 +56,7 @@ export default function Socios({ rid, timezone = PADRAO_FUSO }: { rid: string; t
       const p = a?.parent_id ? porId.get(a.parent_id) : undefined
       return !!a && (a.partner_kind !== null || p?.partner_kind != null || a.dre_group === 'retirada' || p?.dre_group === 'retirada')
     }
-    const lancsSocio = pronto.lancs.filter((e) => ehSocio(e.account_id))
+    const lancsSocio = pronto.lancs.filter((e) => e.account_id !== null && ehSocio(e.account_id))
     return grupos.map((g) => {
       const meus = pronto.moves.filter((m) => (g.id === SEM_SOCIO ? m.partner_id === null : m.partner_id === g.id))
       return {
@@ -111,7 +111,7 @@ export default function Socios({ rid, timezone = PADRAO_FUSO }: { rid: string; t
                   <thead><tr><th>Dia</th><th>Descrição</th><th>Conta</th><th className="num">Valor</th></tr></thead>
                   <tbody>
                     {c.lancs.map((e) => (
-                      <tr key={e.id}><td>{dia(e.competence_on)}</td><td>{e.description}</td><td>{nomeConta.get(e.account_id) ?? ''}</td><td className="num">{e.kind === 'saida' ? '-' : '+'}{formatBRL(Number(e.amount_cents))}</td></tr>
+                      <tr key={e.id}><td>{dia(e.competence_on)}</td><td>{e.description}</td><td>{(e.account_id && nomeConta.get(e.account_id)) || ''}</td><td className="num">{e.kind === 'saida' ? '-' : '+'}{formatBRL(Number(e.amount_cents))}</td></tr>
                     ))}
                   </tbody>
                 </table>

@@ -33,8 +33,10 @@ function ultimoDia(mes: string): string {
 const dataDe = (e: Linha) => e.paid_on ?? e.competence_on
 const dia = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
 
-export default function LivroCaixa({ rid, timezone = PADRAO_FUSO, mesInicial, contaInicial }: {
+export default function LivroCaixa({ rid, timezone = PADRAO_FUSO, mesInicial, contaInicial, admin = false }: {
   rid: string; timezone?: string; mesInicial?: string; contaInicial?: string
+  /** Só dona/suporte aprovam lançamentos a conferir. */
+  admin?: boolean
 }) {
   const { user } = useSession()
   const [mes, setMes] = useState(() => (mesInicial && /^\d{4}-\d{2}-01$/.test(mesInicial) ? mesInicial : mesAtual(timezone)))
@@ -95,17 +97,17 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO, mesInicial, co
     for (const v of vendas) if (v.payment_method !== 'fiado') porDia.set(v.day, (porDia.get(v.day) ?? 0) + Number(v.cents))
     return [...porDia].filter(([, c]) => c > 0).map(([day, c]) => ({
       id: `venda-${day}`, restaurant_id: rid, kind: 'entrada', amount_cents: c, description: 'Vendas do dia', supplier: null,
-      account_id: '', partner_id: null, competence_on: day, due_on: null, paid_on: day, payment_method: null,
+      account_id: null, partner_id: null, competence_on: day, due_on: null, paid_on: day, payment_method: null,
       status: 'confirmado', receipt_path: null, created_at: '', venda: true,
     }))
   }, [vendas, mostraSaldo, rid])
   const ordenadas = useMemo(
-    () => [...linhas.filter((e) => situacao !== 'a_pagar' || !semCaixa.has(e.account_id)), ...linhasVenda].sort((a, b) => dataDe(a).localeCompare(dataDe(b)) || a.created_at.localeCompare(b.created_at)),
+    () => [...linhas.filter((e) => situacao !== 'a_pagar' || !(e.account_id !== null && semCaixa.has(e.account_id))), ...linhasVenda].sort((a, b) => dataDe(a).localeCompare(dataDe(b)) || a.created_at.localeCompare(b.created_at)),
     [linhas, linhasVenda, situacao, semCaixa],
   )
 
   const saldos = useMemo(() => {
-    const pagos = ordenadas.filter((e) => e.paid_on !== null && e.status === 'confirmado' && !semCaixa.has(e.account_id))
+    const pagos = ordenadas.filter((e) => e.paid_on !== null && e.status === 'confirmado' && !(e.account_id !== null && semCaixa.has(e.account_id)))
     const corrido = saldoCorrido(
       saldoInicial,
       pagos.map((e) => ({ day: dataDe(e), in: e.kind === 'entrada' ? e.amount_cents : 0, out: e.kind === 'saida' ? e.amount_cents : 0 })),
@@ -176,8 +178,8 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO, mesInicial, co
               {ordenadas.map((e) => {
                 const s = saldos.get(e.id)
                 const aConferir = !e.venda && e.status === 'a_conferir'
-                const foraDoCaixa = !e.venda && semCaixa.has(e.account_id)
-                const nome = e.description || nomeConta.get(e.account_id) || 'Lançamento'
+                const foraDoCaixa = !e.venda && (e.account_id !== null && semCaixa.has(e.account_id))
+                const nome = e.description || (e.account_id && nomeConta.get(e.account_id)) || 'Lançamento'
                 return (
                   <tr key={e.id} className={aConferir ? 'a-conferir' : undefined}>
                     <td>{dia(dataDe(e))}</td>
@@ -191,7 +193,7 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO, mesInicial, co
                       )}
                       {erros[e.id] && <p className="erro" role="alert">{erros[e.id]}</p>}
                     </td>
-                    <td>{nomeConta.get(e.account_id) ?? ''}</td>
+                    <td>{e.venda ? '' : e.account_id ? nomeConta.get(e.account_id) ?? '' : 'Sem conta'}</td>
                     <td className={`num ${e.kind === 'entrada' ? 'entrada' : 'saida'}`}>{formatBRL(e.kind === 'entrada' ? e.amount_cents : -e.amount_cents)}</td>
                     <td>{e.payment_method ? FORMAS[e.payment_method] ?? e.payment_method : ''}</td>
                     <td>{aConferir ? <span className="pill">A conferir</span> : foraDoCaixa ? 'Sem caixa' : e.paid_on ? 'Pago' : 'A pagar'}</td>
@@ -207,7 +209,7 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO, mesInicial, co
                         </div>
                       ) : (
                         <div className="acoes">
-                          {aConferir && user && (
+                          {aConferir && admin && e.account_id && user && (
                             <button type="button" className="btn-line" disabled={ocupado === e.id} onClick={() => void executar(e.id, () => aprovarLancamento(e.id, user.id))}>Aprovar</button>
                           )}
                           {!aConferir && !foraDoCaixa && e.paid_on === null && (

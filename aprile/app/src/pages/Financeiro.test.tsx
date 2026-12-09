@@ -9,16 +9,17 @@ const h = vi.hoisted(() => ({
   rpc: vi.fn(),
   gate: null as Promise<void> | null,
   tabelas: [] as string[],
+  pendentes: 0,
 }))
 
 function builder(resultado: () => unknown) {
   const b: Record<string, unknown> = {}
-  for (const m of ['select', 'eq']) b[m] = () => b
+  for (const m of ['select', 'eq', 'order']) b[m] = () => b
   b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => (h.gate ?? Promise.resolve()).then(() => resultado()).then(res, rej)
   return b
 }
 const sbFalso = {
-  from: (t: string) => builder(() => (t === 'restaurants' ? { data: [{ timezone: 'America/Bahia' }], error: null } : { data: [], error: null })),
+  from: (t: string) => builder(() => (t === 'restaurants' ? { data: [{ timezone: 'America/Bahia' }], error: null } : { data: [], count: h.pendentes, error: null })),
   rpc: (...a: unknown[]) => h.rpc(...a),
 }
 vi.mock('../lib/supabase', () => ({ getSupabase: () => sbFalso }))
@@ -39,6 +40,7 @@ function Com({ aba }: { aba?: string }) {
 beforeEach(() => {
   h.role = 'dona'
   h.acesso = { ver: true, admin: false, socios: false }
+  h.pendentes = 0
   h.rpc.mockImplementation(async (nome: string) =>
     nome === 'fin_access' ? { data: [h.acesso], error: null } : { data: null, error: null })
 })
@@ -52,6 +54,27 @@ describe('Financeiro', () => {
     render(<Com aba="painel" />)
     for (const t of ['Lançar', 'Livro caixa', 'Vendas', 'Painel', 'DRE', 'Fluxo de caixa', 'Sócios', 'Cardápio', 'Configurar'])
       expect(await screen.findByRole('link', { name: t })).toBeTruthy()
+  })
+
+  it('a aba Conferir aparece para admin, com o contador', async () => {
+    h.acesso = { ver: true, admin: true, socios: true }
+    h.pendentes = 3
+    render(<Com aba="painel" />)
+    expect(await screen.findByRole('link', { name: 'Conferir (3)' })).toBeTruthy()
+  })
+
+  it('a aba Conferir fica sem número quando não há pendentes', async () => {
+    h.acesso = { ver: true, admin: true, socios: true }
+    render(<Com aba="painel" />)
+    expect(await screen.findByRole('link', { name: 'Conferir' })).toBeTruthy()
+  })
+
+  it('gerente não vê a aba Conferir', async () => {
+    h.role = 'gerente'
+    h.acesso = { ver: true, admin: false, socios: false }
+    render(<Com />)
+    await screen.findByRole('link', { name: 'Painel' })
+    expect(screen.queryByRole('link', { name: /Conferir/ })).toBeNull()
   })
 
   it('gerente não liberada vê o aviso', async () => {
