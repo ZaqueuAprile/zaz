@@ -9,6 +9,8 @@ const h = vi.hoisted(() => ({
   settings: null as Record<string, unknown> | null,
   meses: [] as Record<string, unknown>[],
   membros: [] as { id: string }[],
+  contas: [] as Record<string, unknown>[],
+  socios: [] as Record<string, unknown>[],
 }))
 
 const CONTAS = [
@@ -17,7 +19,8 @@ const CONTAS = [
   { id: 'c-pro', parent_id: null, level: 'conta', name: 'Pró-labore', dre_group: 'retirada', partner_kind: null, affects_cash: true, sort: 1, active: true },
   { id: 'f-pro', parent_id: 'c-pro', level: 'folha', name: 'Pró-labore', dre_group: 'retirada', partner_kind: 'pro_labore', affects_cash: true, sort: 1, active: true },
 ]
-const SOCIOS = [{ id: 'p1', name: 'Ana', active: true }]
+const FOLHA_ANA = { id: 'f-ana', parent_id: 'c-pro', level: 'folha', name: 'Pró-labore Ana', dre_group: 'retirada', partner_kind: 'pro_labore', affects_cash: true, sort: 2, active: true }
+const SOCIOS_BASE = [{ id: 'p1', name: 'Ana', active: true }]
 const FIXAS = [{ id: 'r1', description: 'Internet', amount_cents: 12990, due_day: 10, active: true, account_id: 'f-alu' }]
 
 function tabela(t: string) {
@@ -26,7 +29,7 @@ function tabela(t: string) {
   for (const m of ['select', 'order', 'gte', 'lte', 'neq']) b[m] = () => b
   b.eq = (c: string, v: unknown) => { op.f.push([c, v]); return b }
   const dados = () =>
-    t === 'fin_accounts' ? CONTAS : t === 'fin_partners' ? SOCIOS : t === 'fin_recurring' ? FIXAS
+    t === 'fin_accounts' ? h.contas : t === 'fin_partners' ? h.socios : t === 'fin_recurring' ? FIXAS
       : t === 'fin_settings' ? h.settings : t === 'fin_months' ? h.meses : t === 'members_public' ? h.membros : null
   const resolve = () => {
     if (op.op !== 'select') h.ops.push(op)
@@ -52,6 +55,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(AGORA)
   h.ops = []
+  h.contas = [...CONTAS, FOLHA_ANA]
+  h.socios = [...SOCIOS_BASE]
   h.erro = {}
   h.settings = { restaurant_id: 'r1', gerente_liberada: false, metas: { cmv: [28, 32] }, opening_balance_cents: 0, opening_balance_on: null }
   h.meses = []
@@ -76,17 +81,32 @@ describe('Configurar', () => {
     })
   })
 
-  it('sócio salvo e folha não: avisa e oferece tentar de novo sem duplicar o sócio', async () => {
+  it('folha falhou ao adicionar: avisa que o sócio foi salvo', async () => {
     await abrir()
     h.erro['fin_accounts.insert'] = { code: 'x' }
     fireEvent.change(screen.getByLabelText('Novo sócio'), { target: { value: 'Marina' } })
     fireEvent.click(screen.getByRole('button', { name: 'Adicionar sócio' }))
     expect(await screen.findByText(/O sócio foi salvo, mas a folha Pró-labore Marina não/)).toBeTruthy()
-    h.erro['fin_accounts.insert'] = null
-    fireEvent.click(screen.getByRole('button', { name: 'Tentar criar a folha de novo' }))
-    await waitFor(() => expect(gravou('fin_accounts', 'insert')).toHaveLength(2))
-    expect(gravou('fin_partners', 'insert')).toHaveLength(1)
-    await waitFor(() => expect(screen.queryByText(/não foi criada|mas a folha/)).toBeNull())
+  })
+
+  it('sócio ativo sem folha ao abrir: avisa e a nova tentativa cria só a folha', async () => {
+    h.socios = [...SOCIOS_BASE, { id: 'p2', name: 'Marina', active: true }]
+    await abrir()
+    expect(await screen.findByText('A folha Pró-labore Marina ainda não foi criada.')).toBeTruthy()
+    expect(screen.queryByText('A folha Pró-labore Ana ainda não foi criada.')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar criar a folha de Marina de novo' }))
+    await waitFor(() => expect(gravou('fin_accounts', 'insert')).toHaveLength(1))
+    expect(gravou('fin_partners', 'insert')).toHaveLength(0)
+    expect(gravou('fin_accounts', 'insert')[0].v).toMatchObject({ parent_id: 'c-pro', name: 'Pró-labore Marina', partner_kind: 'pro_labore' })
+  })
+
+  it('sem a conta Pró-labore não cria o sócio', async () => {
+    h.contas = h.contas.filter((c) => c.dre_group !== 'retirada')
+    await abrir()
+    fireEvent.change(screen.getByLabelText('Novo sócio'), { target: { value: 'Marina' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Adicionar sócio' }))
+    expect(await screen.findByText(/Não achei a conta Pró-labore/)).toBeTruthy()
+    expect(gravou('fin_partners', 'insert')).toHaveLength(0)
   })
 
   it('renomear e desativar sócio só mexem em nome e active', async () => {
@@ -95,6 +115,9 @@ describe('Configurar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Salvar nome de Ana' }))
     await waitFor(() => expect(gravou('fin_partners', 'update')).toHaveLength(1))
     expect(gravou('fin_partners', 'update')[0].v).toEqual({ name: 'Ana Lima' })
+    await waitFor(() => expect(gravou('fin_accounts', 'update')).toHaveLength(1))
+    expect(gravou('fin_accounts', 'update')[0].v).toEqual({ name: 'Pró-labore Ana Lima' })
+    expect(gravou('fin_accounts', 'update')[0].f).toContainEqual(['id', 'f-ana'])
     fireEvent.click(screen.getByRole('button', { name: 'Desativar Ana' }))
     await waitFor(() => expect(gravou('fin_partners', 'update')).toHaveLength(2))
     expect(gravou('fin_partners', 'update')[1].v).toEqual({ active: false })

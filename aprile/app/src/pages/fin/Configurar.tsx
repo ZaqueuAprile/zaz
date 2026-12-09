@@ -71,10 +71,13 @@ function SecaoSocios({ rid, socios, contas, recarregar }: { rid: string; socios:
   const [novo, setNovo] = useState('')
   const [nomes, setNomes] = useState<Record<string, string>>({})
   const [aviso, setAviso] = useState<Aviso>(null)
-  const [pendente, setPendente] = useState<string | null>(null)
   const [ocupado, setOcupado] = useState(false)
   const contaProLabore = contas.find((c) => c.level === 'conta' && c.dre_group === 'retirada' && c.name === 'Pró-labore')
     ?? contas.find((c) => c.level === 'conta' && c.dre_group === 'retirada')
+  const folhaDe = (nome: string) =>
+    contas.find((c) => c.level === 'folha' && c.parent_id === contaProLabore?.id && c.name === `Pró-labore ${nome}`)
+  // Sócios ativos sem a folha de pró-labore: vem do banco, então sobrevive a recarregar a página.
+  const semFolha = contaProLabore ? socios.filter((s) => s.active && !folhaDe(s.name)) : []
 
   async function criarFolha(nome: string) {
     if (!contaProLabore) return { data: null, error: { message: 'sem conta' } }
@@ -88,36 +91,39 @@ function SecaoSocios({ rid, socios, contas, recarregar }: { rid: string; socios:
   async function adicionar() {
     const nome = novo.trim()
     if (!nome) return setAviso({ ok: false, texto: 'Informe o nome do sócio.' })
+    if (!contaProLabore) return setAviso({ ok: false, texto: 'Não achei a conta Pró-labore no plano de contas. O sócio não foi criado.' })
     setOcupado(true)
     const s = await novoSocio(rid, nome)
     if (s.error) { setOcupado(false); return setAviso(falha(s.error)) }
     const f = await criarFolha(nome)
     setOcupado(false)
     setNovo('')
-    if (f.error) {
-      setPendente(nome)
-      setAviso({ ok: false, texto: `O sócio foi salvo, mas a folha Pró-labore ${nome} não foi criada.` })
-    } else {
-      setPendente(null)
-      setAviso({ ok: true, texto: MSG_SALVO })
-    }
+    setAviso(f.error
+      ? { ok: false, texto: `O sócio foi salvo, mas a folha Pró-labore ${nome} não foi criada.` }
+      : { ok: true, texto: MSG_SALVO })
     recarregar()
   }
 
-  async function tentarDeNovo() {
-    if (!pendente) return
+  async function tentarDeNovo(nome: string) {
     setOcupado(true)
-    const f = await criarFolha(pendente)
+    const f = await criarFolha(nome)
     setOcupado(false)
-    if (f.error) return setAviso({ ok: false, texto: `A folha Pró-labore ${pendente} ainda não foi criada. ${mensagemErro(f.error)}` })
-    setPendente(null)
+    if (f.error) return setAviso({ ok: false, texto: `A folha Pró-labore ${nome} ainda não foi criada. ${mensagemErro(f.error)}` })
     setAviso({ ok: true, texto: MSG_SALVO })
     recarregar()
   }
 
-  async function mudar(id: string, patch: { name?: string; active?: boolean }) {
-    const r = await atualizarSocio(id, patch)
+  async function mudar(s: Socio, patch: { name?: string; active?: boolean }) {
+    const r = await atualizarSocio(s.id, patch)
     if (r.error) return setAviso(falha(r.error))
+    const folha = patch.name && patch.name !== s.name ? folhaDe(s.name) : undefined
+    if (folha && patch.name) {
+      const r2 = await atualizarConta(folha.id, { name: `Pró-labore ${patch.name}` })
+      if (r2.error) {
+        setAviso({ ok: false, texto: `O nome do sócio foi salvo, mas a folha ${folha.name} não foi renomeada. Renomeie em Plano de contas.` })
+        return recarregar()
+      }
+    }
     setAviso({ ok: true, texto: MSG_SALVO })
     recarregar()
   }
@@ -134,13 +140,18 @@ function SecaoSocios({ rid, socios, contas, recarregar }: { rid: string; socios:
         {socios.map((s) => (
           <li key={s.id}>
             <input aria-label={`Nome do sócio ${s.name}`} value={nomes[s.id] ?? s.name} onChange={(e) => setNomes((n) => ({ ...n, [s.id]: e.target.value }))} />
-            <button type="button" onClick={() => void mudar(s.id, { name: (nomes[s.id] ?? s.name).trim() })} disabled={!(nomes[s.id] ?? s.name).trim()}>Salvar nome de {s.name}</button>
-            <button type="button" onClick={() => void mudar(s.id, { active: !s.active })}>{s.active ? 'Desativar' : 'Reativar'} {s.name}</button>
+            <button type="button" onClick={() => void mudar(s, { name: (nomes[s.id] ?? s.name).trim() })} disabled={!(nomes[s.id] ?? s.name).trim()}>Salvar nome de {s.name}</button>
+            <button type="button" onClick={() => void mudar(s, { active: !s.active })}>{s.active ? 'Desativar' : 'Reativar'} {s.name}</button>
             {!s.active && <span className="muted">Inativo</span>}
           </li>
         ))}
       </ul>
-      {pendente && <button type="button" onClick={() => void tentarDeNovo()} disabled={ocupado}>Tentar criar a folha de novo</button>}
+      {semFolha.map((s) => (
+        <p key={s.id} className="erro" role="alert">
+          A folha Pró-labore {s.name} ainda não foi criada.{' '}
+          <button type="button" onClick={() => void tentarDeNovo(s.name)} disabled={ocupado}>Tentar criar a folha de {s.name} de novo</button>
+        </p>
+      ))}
       <MostraAviso aviso={aviso} />
     </section>
   )
