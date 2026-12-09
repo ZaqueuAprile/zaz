@@ -22,6 +22,8 @@ describe('parseBRL', () => {
     expect(parseBRL('-R$ 3,10')).toBe(-310)
     expect(parseBRL(' 0,07 ')).toBe(7)
     expect(parseBRL('1.234')).toBe(123400)
+    expect(parseBRL('0,50')).toBe(50)
+    expect(parseBRL('0.5')).toBe(50)
   })
   it('recusa texto que não é valor', () => {
     expect(parseBRL('')).toBeNull()
@@ -30,6 +32,8 @@ describe('parseBRL', () => {
     expect(parseBRL('#REF!')).toBeNull()
     expect(parseBRL('12,34,5')).toBeNull()
     expect(parseBRL('R$')).toBeNull()
+    expect(parseBRL('0.123')).toBeNull()
+    expect(parseBRL('0.123,45')).toBeNull()
   })
 })
 

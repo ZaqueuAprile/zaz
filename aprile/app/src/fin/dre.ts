@@ -3,6 +3,8 @@
 // Sem dependências: usado pelas telas e pelo importador em Node.
 import { CMV_GROUPS, DRE_GROUP_LABEL, FIXAS_GROUPS, VARIAVEIS_GROUPS, type DreGroup } from './grupos.ts'
 
+const OUTROS_VARIAVEIS: DreGroup[] = VARIAVEIS_GROUPS.filter((g) => !CMV_GROUPS.includes(g))
+
 export interface Conta {
   id: string
   parentId: string | null
@@ -27,12 +29,15 @@ export interface MesDados {
   ticketDelivery: number | null
 }
 
+export type Nivel = 0 | 1 | 2 | 3 | 4
+
 export interface LinhaDre {
   key: string
   label: string
   cents: number
   pct: number | null
-  nivel: 0 | 1 | 2
+  /** Profundidade: 0 total, 1 grupo ou subtotal, 2+ grupo/conta/folha aninhados. */
+  nivel: Nivel
   contaId?: string
   children?: LinhaDre[]
 }
@@ -161,25 +166,25 @@ export function buildDre(contas: Conta[], mes: MesDados, opts: { semRetirada: bo
   const resultadoDre: ResultadoDre = {
     ...valores,
     indicadores: indicadoresDe(valores, {
-      produtividade: mes.staffCount ? Math.round(receitaBruta / mes.staffCount) : null,
+      produtividade: mes.staffCount !== null && mes.staffCount > 0 ? Math.round(receitaBruta / mes.staffCount) : null,
       ticketSalao: mes.ticketSalao,
       ticketDelivery: mes.ticketDelivery,
     }),
   }
 
   // Linhas.
-  const nv = (n: number): 0 | 1 | 2 => (n >= 2 ? 2 : n === 1 ? 1 : 0)
-  const linha = (key: string, label: string, cents: number, nivel: number, extra: Partial<LinhaDre> = {}): LinhaDre => ({
-    key, label, cents, pct: fracao(cents, receitaLiquida), nivel: nv(nivel), ...extra,
+  const linha = (key: string, label: string, cents: number, nivel: Nivel, extra: Partial<LinhaDre> = {}): LinhaDre => ({
+    key, label, cents, pct: fracao(cents, receitaLiquida), nivel, ...extra,
   })
-  const linhasContas = (g: DreGroup, nivel: number): LinhaDre[] =>
+  const linhasContas = (g: DreGroup, nivel: 1 | 2 | 3): LinhaDre[] =>
     (contasDe.get(g) ?? []).map((c) =>
       linha(c.id, c.name, somaConta(c), nivel, {
         contaId: c.id,
-        children: (folhasDe.get(c.id) ?? []).map((f) => linha(f.id, f.name, valor(f.id), nivel + 1, { contaId: f.id })),
+        children: (folhasDe.get(c.id) ?? []).map((f) => linha(f.id, f.name, valor(f.id), (nivel + 1) as Nivel, { contaId: f.id })),
       }),
     )
-  const linhaGrupo = (g: DreGroup): LinhaDre => linha(g, DRE_GROUP_LABEL[g], somaGrupo(g), 1, { children: linhasContas(g, 2) })
+  const linhaGrupo = (g: DreGroup, nivel: 1 | 2 = 1): LinhaDre =>
+    linha(g, DRE_GROUP_LABEL[g], somaGrupo(g), nivel, { children: linhasContas(g, (nivel + 1) as 2 | 3) })
 
   const metodos = Object.keys(mes.salesByMethod).sort((a, b) => {
     const ia = SALES_METHOD_ORDER.indexOf(a)
@@ -192,9 +197,14 @@ export function buildDre(contas: Conta[], mes: MesDados, opts: { semRetirada: bo
     linha('receita_bruta', 'Receita bruta', receitaBruta, 0, { children: [...linhasVendas, ...linhasContas('receita', 1)] }),
     linha('deducoes', 'Deduções', deducoes, 0, { children: linhasContas('deducoes', 1) }),
     linha('receita_liquida', 'Receita líquida', receitaLiquida, 0),
-    linha('custos_variaveis', 'Custos variáveis', custosVariaveis, 0, { children: VARIAVEIS_GROUPS.map(linhaGrupo) }),
+    linha('custos_variaveis', 'Custos variáveis', custosVariaveis, 0, {
+      children: [
+        linha('cmv', 'CMV (compras do mês)', cmv, 1, { children: CMV_GROUPS.map((g) => linhaGrupo(g, 2)) }),
+        ...OUTROS_VARIAVEIS.map((g) => linhaGrupo(g)),
+      ],
+    }),
     linha('margem', 'Margem de contribuição', margem, 0),
-    linha('fixas', 'Despesas fixas', fixas, 0, { children: gruposFixas.map(linhaGrupo) }),
+    linha('fixas', 'Despesas fixas', fixas, 0, { children: gruposFixas.map((g) => linhaGrupo(g)) }),
     linha('gastos_operacionais', 'Total de gastos operacionais', gastosOperacionais, 0),
     linha('resultado', opts.semRetirada ? LABEL_RESULTADO_SEM_RETIRADA : LABEL_RESULTADO, resultado, 0),
     linha('nao_operacional', 'Gastos fora do resultado', naoOperacional, 0, { children: linhasContas('nao_operacional', 1) }),

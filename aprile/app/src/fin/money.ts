@@ -33,7 +33,7 @@ export function parseBRL(text: string): number | null {
   let int: string
   let frac = ''
   let m: RegExpMatchArray | null
-  if ((m = s.match(/^(\d{1,3}(?:\.\d{3})+|\d+),(\d+)$/)) || (m = s.match(/^(\d{1,3}(?:\.\d{3})+|\d+)$/))) {
+  if ((m = s.match(/^([1-9]\d{0,2}(?:\.\d{3})+|\d+),(\d+)$/)) || (m = s.match(/^([1-9]\d{0,2}(?:\.\d{3})+|\d+)$/))) {
     int = m[1].replace(/\./g, '')
     frac = m[2] ?? ''
   } else if ((m = s.match(/^(\d+)\.(\d{1,2})$/))) {

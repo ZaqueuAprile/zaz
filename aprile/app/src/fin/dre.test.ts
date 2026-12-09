@@ -89,7 +89,7 @@ describe('buildDre — mês completo', () => {
     const i = r.indicadores
     expect(i.cmvPct).toBeCloseTo(30000 / 105000, 10)
     expect(i.cmoPct).toBeCloseTo(22000 / 105000, 10)
-    expect(i.primePct).toBeCloseTo((i.cmvPct ?? 0) + (i.cmoPct ?? 0), 10)
+    expect(i.primePct).toBeCloseTo((30000 + 22000) / 105000, 10)
     expect(i.margemPct).toBeCloseTo(65000 / 105000, 10)
     expect(i.resultadoPct).toBeCloseTo(16000 / 105000, 10)
     expect(i.pontoEquilibrio).toBe(Math.round(49000 / (65000 / 105000)))
@@ -107,6 +107,7 @@ describe('buildDre — mês completo', () => {
   it('produtividade é nula sem número de funcionários', () => {
     expect(buildDre(contas, mesBase('2026-08-01', { staffCount: null }), { semRetirada: false }).resultado.indicadores.produtividade).toBeNull()
     expect(buildDre(contas, mesBase('2026-08-01', { staffCount: 0 }), { semRetirada: false }).resultado.indicadores.produtividade).toBeNull()
+    expect(buildDre(contas, mesBase('2026-08-01', { staffCount: -3 }), { semRetirada: false }).resultado.indicadores.produtividade).toBeNull()
   })
 
   it('monta as linhas na ordem do DRE', () => {
@@ -116,7 +117,18 @@ describe('buildDre — mês completo', () => {
     ])
     expect(linhas.every((l) => l.nivel === 0)).toBe(true)
     const custos = linhas.find((l) => l.key === 'custos_variaveis')!
-    expect(custos.children!.map((l) => l.key)).toEqual(['cmv_comida', 'cmv_bebidas', 'cmv_embalagens', 'cmo_eventual', 'tarifas', 'impostos'])
+    expect(custos.children!.map((l) => l.key)).toEqual(['cmv', 'cmo_eventual', 'tarifas', 'impostos'])
+    const cmv = custos.children![0]
+    expect(cmv.label).toBe('CMV (compras do mês)')
+    expect(cmv.cents).toBe(30000)
+    expect(cmv.nivel).toBe(1)
+    expect(cmv.pct).toBeCloseTo(30000 / 105000, 10)
+    expect(cmv.children!.map((l) => [l.key, l.cents, l.nivel])).toEqual([
+      ['cmv_comida', 20000, 2], ['cmv_bebidas', 8000, 2], ['cmv_embalagens', 2000, 2],
+    ])
+    const comida = cmv.children![0]
+    expect(comida.children!.map((l) => [l.contaId, l.nivel])).toEqual([['c-cmv_comida', 3]])
+    expect(comida.children![0].children!.map((l) => [l.contaId, l.cents, l.nivel])).toEqual([['f-cmv_comida', 20000, 4]])
     const fixas = linhas.find((l) => l.key === 'fixas')!
     expect(fixas.children!.map((l) => l.key)).toEqual([
       'ocupacao', 'utilidades', 'administrativas', 'marketing', 'manutencao', 'terceirizados', 'pessoal', 'retirada', 'financeiras',
@@ -149,8 +161,8 @@ describe('buildDre — mês completo', () => {
   it('aninha folha na conta e conta no grupo', () => {
     const pessoal = flat(linhas).find((l) => l.key === 'pessoal')!
     expect(pessoal.nivel).toBe(1)
-    expect(pessoal.children!.map((l) => l.contaId)).toEqual(['c-pessoal'])
-    expect(pessoal.children![0].children!.map((l) => [l.contaId, l.cents])).toEqual([['f-pessoal', 22000]])
+    expect(pessoal.children!.map((l) => [l.contaId, l.nivel])).toEqual([['c-pessoal', 2]])
+    expect(pessoal.children![0].children!.map((l) => [l.contaId, l.cents, l.nivel])).toEqual([['f-pessoal', 22000, 3]])
   })
 
   it('nunca mostra o grupo só de caixa', () => {
