@@ -289,6 +289,204 @@ describe('Saipos (banco)', () => {
     })
   })
 
+  describe('fin_saipos_pagamentos', () => {
+    type Venda = { dia: string; forma: string; cents: number }
+    const pagamentos = (inicio: string, fim: string, vendas: Venda[], arquivo = 'pagamentos.xlsx') =>
+      ({ arquivo, inicio, fim, linhas_lidas: vendas.length + 3, vendas })
+    const gravar = (p: unknown, substituir = false, rid = a) =>
+      t.db.query<{ r: { import_id: string; dias: number; linhas: number } }>(
+        `select fin_saipos_pagamentos($1, $2::jsonb, $3) as r`, [rid, JSON.stringify(p), substituir])
+    const vendas = () => semRls(async () => (await t.db.query<{
+      day: string; payment_method: string; channel: string; cents: number; orders: number | null; import_id: string | null
+    }>(
+      `select to_char(day, 'YYYY-MM-DD') as day, payment_method, channel, amount_cents::int as cents, orders, import_id
+       from fin_sales_daily where restaurant_id = $1 order by day, payment_method, channel`, [a])).rows)
+    const digitada = (d: string, forma = 'pix', cents = 500) => semRls(() => t.db.query(
+      `insert into fin_sales_daily (restaurant_id, day, payment_method, channel, amount_cents, orders) values ($1, $2, $3, 'salao', $4, 2)`,
+      [a, d, forma, cents]))
+
+    beforeEach(async () => {
+      await t.as(U.dona)
+    })
+
+    it('pagamentos sem pedidos vai tudo para salão', async () => {
+      const r = await gravar(pagamentos('2026-12-03', '2026-12-03', [
+        { dia: '2026-12-03', forma: 'credito', cents: 141020 },
+        { dia: '2026-12-03', forma: 'debito', cents: 23320 },
+      ]))
+      const imp = await semRls(async () => (await t.db.query<{ id: string; kind: string; file_name: string; period_start: string; period_end: string; rows_read: number; rows_written: number }>(
+        `select id, kind, file_name, to_char(period_start, 'YYYY-MM-DD') as period_start, to_char(period_end, 'YYYY-MM-DD') as period_end,
+           rows_read, rows_written from fin_imports`)).rows)
+      expect(imp).toHaveLength(1)
+      expect(imp[0]).toMatchObject({ kind: 'saipos_pagamentos', file_name: 'pagamentos.xlsx', period_start: '2026-12-03', period_end: '2026-12-03', rows_read: 5, rows_written: 2 })
+      expect(r.rows[0].r).toEqual({ import_id: imp[0].id, dias: 1, linhas: 2 })
+      expect(await vendas()).toEqual([
+        { day: '2026-12-03', payment_method: 'credito', channel: 'salao', cents: 141020, orders: null, import_id: imp[0].id },
+        { day: '2026-12-03', payment_method: 'debito', channel: 'salao', cents: 23320, orders: null, import_id: imp[0].id },
+      ])
+    })
+
+    it('reparte por origem na proporção do período, total exato', async () => {
+      // Pesos do período 01..04: salão 200 + delivery 100 (dias diferentes); fora do período não conta.
+      await importar(periodo('2026-11-30', '2026-12-04', [
+        dia('2026-11-30', 0, { channel: 'delivery', total_cents: 99999 }),
+        dia('2026-12-02', 0, { total_cents: 200 }),
+        dia('2026-12-04', 0, { channel: 'delivery', total_cents: 100 }),
+      ]))
+      await gravar(pagamentos('2026-12-01', '2026-12-04', [{ dia: '2026-12-03', forma: 'credito', cents: 1000 }]))
+      expect((await vendas()).map((v) => [v.day, v.payment_method, v.channel, v.cents])).toEqual([
+        ['2026-12-03', 'credito', 'delivery', 333],
+        ['2026-12-03', 'credito', 'salao', 667],
+      ])
+
+      const formas: Venda[] = [
+        { dia: '2026-12-01', forma: 'dinheiro', cents: 1 },
+        { dia: '2026-12-01', forma: 'pix', cents: 2 },
+        { dia: '2026-12-01', forma: 'fiado', cents: 0 },
+        { dia: '2026-12-02', forma: 'credito', cents: 12345 },
+        { dia: '2026-12-02', forma: 'externa', cents: 7 },
+      ]
+      const r = await gravar(pagamentos('2026-12-01', '2026-12-04', formas))
+      const vs = await vendas()
+      for (const f of formas) {
+        const soma = vs.filter((v) => v.day === f.dia && v.payment_method === f.forma).reduce((s, v) => s + v.cents, 0)
+        expect(soma, `${f.dia} ${f.forma}`).toBe(f.cents)
+      }
+      // 1 centavo: só o resto, que vai ao salão (200 > 100). 2 centavos: salão 1 de base; o resto vai ao delivery (200 > 100).
+      expect(vs.map((v) => [v.day, v.payment_method, v.channel, v.cents])).toEqual([
+        ['2026-12-01', 'dinheiro', 'salao', 1],
+        ['2026-12-01', 'pix', 'delivery', 1],
+        ['2026-12-01', 'pix', 'salao', 1],
+        ['2026-12-02', 'credito', 'delivery', 4115],
+        ['2026-12-02', 'credito', 'salao', 8230],
+        ['2026-12-02', 'externa', 'delivery', 2],
+        ['2026-12-02', 'externa', 'salao', 5],
+      ])
+      expect(vs.every((v) => v.cents > 0)).toBe(true)
+      expect(r.rows[0].r).toMatchObject({ dias: 2, linhas: 7 })
+    })
+
+    it('empate no resto vai para a origem em ordem alfabética', async () => {
+      await importar(periodo('2026-12-01', '2026-12-01', [
+        dia('2026-12-01', 0, { total_cents: 100 }),
+        dia('2026-12-01', 0, { channel: 'delivery', total_cents: 100 }),
+      ]))
+      await gravar(pagamentos('2026-12-01', '2026-12-01', [{ dia: '2026-12-01', forma: 'pix', cents: 3 }]))
+      expect((await vendas()).map((v) => [v.channel, v.cents])).toEqual([['delivery', 2], ['salao', 1]])
+    })
+
+    it('reimportar pagamentos não duplica', async () => {
+      await importar(periodo('2026-12-01', '2026-12-04', [
+        dia('2026-12-02', 0, { total_cents: 200 }),
+        dia('2026-12-02', 0, { channel: 'delivery', total_cents: 100 }),
+      ]))
+      const p = pagamentos('2026-12-01', '2026-12-04', [
+        { dia: '2026-12-02', forma: 'credito', cents: 1000 },
+        { dia: '2026-12-03', forma: 'pix', cents: 501 },
+      ])
+      await gravar(p)
+      const antes = (await vendas()).map((v) => [v.day, v.payment_method, v.channel, v.cents])
+      await gravar(p)
+      const depois = (await vendas()).map((v) => [v.day, v.payment_method, v.channel, v.cents])
+      expect(depois).toEqual(antes)
+      expect(await contar('fin_sales_daily')).toBe(4)
+      expect(await contar('fin_imports')).toBe(3)
+    })
+
+    it('dia sem vendas no período apaga o antigo', async () => {
+      await gravar(pagamentos('2026-12-04', '2026-12-06', [
+        { dia: '2026-12-04', forma: 'pix', cents: 100 },
+        { dia: '2026-12-05', forma: 'pix', cents: 200 },
+      ]))
+      await gravar(pagamentos('2026-12-07', '2026-12-07', [{ dia: '2026-12-07', forma: 'pix', cents: 300 }]))
+      await gravar(pagamentos('2026-12-04', '2026-12-06', [{ dia: '2026-12-04', forma: 'debito', cents: 150 }]))
+      expect((await vendas()).map((v) => [v.day, v.payment_method, v.cents])).toEqual([
+        ['2026-12-04', 'debito', 150],
+        ['2026-12-07', 'pix', 300],
+      ])
+    })
+
+    it('digitadas bloqueiam sem a caixa', async () => {
+      await digitada('2026-12-03')
+      await digitada('2026-12-08')
+      const p = pagamentos('2026-12-02', '2026-12-04', [{ dia: '2026-12-02', forma: 'pix', cents: 900 }])
+      const err = await gravar(p).then(() => null, (e: unknown) => e as { code: string; message: string; detail: string })
+      expect(err).toMatchObject(erro('vendas_digitadas'))
+      expect(JSON.parse(err!.detail)).toEqual({ dias: ['2026-12-03'] })
+      expect((await vendas()).map((v) => [v.day, v.cents, v.import_id])).toEqual([['2026-12-03', 500, null], ['2026-12-08', 500, null]])
+      expect(await contar('fin_imports')).toBe(0)
+
+      await gravar(p, true)
+      expect((await vendas()).map((v) => [v.day, v.payment_method, v.cents, v.import_id === null])).toEqual([
+        ['2026-12-02', 'pix', 900, false],
+        ['2026-12-08', 'pix', 500, true],
+      ])
+    })
+
+    it('nao_informado do período é substituído', async () => {
+      const antiga = await semRls(async () => (await t.db.query<{ id: string }>(
+        `insert into fin_imports (restaurant_id, kind, file_name, period_start, period_end, rows_read, rows_written)
+         values ($1, 'vendas', 'antiga.xlsx', '2026-12-01', '2026-12-31', 1, 1) returning id`, [a])).rows[0].id)
+      await semRls(() => t.db.query(
+        `insert into fin_sales_daily (restaurant_id, day, payment_method, channel, amount_cents, import_id)
+         values ($1, '2026-12-03', 'nao_informado', 'delivery', 4000, $2)`, [a, antiga]))
+      await gravar(pagamentos('2026-12-03', '2026-12-03', [{ dia: '2026-12-03', forma: 'credito', cents: 4100 }]))
+      expect((await vendas()).map((v) => [v.day, v.payment_method, v.channel, v.cents])).toEqual([
+        ['2026-12-03', 'credito', 'salao', 4100],
+      ])
+    })
+
+    it('mes fechado recusa', async () => {
+      await semRls(() => t.db.query(`insert into fin_months (restaurant_id, month, closed_at) values ($1, '2026-11-01', now())`, [a]))
+      const err = await gravar(pagamentos('2026-11-30', '2026-12-01', [{ dia: '2026-12-01', forma: 'pix', cents: 10 }]))
+        .then(() => null, (e: unknown) => e as { code: string; message: string; detail: string })
+      expect(err).toMatchObject(erro('mes_fechado'))
+      expect(JSON.parse(err!.detail)).toEqual({ meses: ['2026-11-01'] })
+      expect(await contar('fin_sales_daily')).toBe(0)
+      expect(await contar('fin_imports')).toBe(0)
+    })
+
+    it('gerente recusado', async () => {
+      await t.as(U.gerente)
+      await expect(gravar(pagamentos('2026-12-03', '2026-12-03', [{ dia: '2026-12-03', forma: 'pix', cents: 10 }]))).rejects.toMatchObject(priv)
+      await t.as(U.dona)
+      expect(await contar('fin_sales_daily')).toBe(0)
+      expect(await contar('fin_imports')).toBe(0)
+    })
+
+    it('restaurante alheio recusado', async () => {
+      await t.as(U.donaB)
+      await expect(gravar(pagamentos('2026-12-03', '2026-12-03', [{ dia: '2026-12-03', forma: 'pix', cents: 10 }]))).rejects.toMatchObject(priv)
+      await t.as(U.dona)
+      expect(await contar('fin_sales_daily')).toBe(0)
+      expect(await contar('fin_imports')).toBe(0)
+    })
+
+    it('payload inválido', async () => {
+      const v = (extra: Partial<Venda> = {}): Venda => ({ dia: '2026-12-03', forma: 'pix', cents: 10, ...extra })
+      const casos: unknown[] = [
+        pagamentos('2026-12-03', '2026-12-03', [v({ forma: 'nao_informado' })]),
+        pagamentos('2026-12-03', '2026-12-03', [v({ forma: 'Pix' })]),
+        pagamentos('2026-12-03', '2026-12-03', [v({ cents: -1 })]),
+        pagamentos('2026-12-03', '2026-12-03', [v({ cents: 1.5 })]),
+        pagamentos('2026-12-03', '2026-12-03', [v({ cents: '10' as unknown as number })]),
+        pagamentos('2026-12-03', '2026-12-03', [v(), v({ cents: 20 })]),
+        pagamentos('2026-12-03', '2026-12-03', [v({ dia: '2026-12-04' })]),
+        pagamentos('2026-12-03', '2026-12-03', [v({ dia: '2026-02-30' })]),
+        pagamentos('2026-12-04', '2026-12-03', []),
+        pagamentos('2026-12-03', '2026-12-03', [v()], ''),
+        { ...pagamentos('2026-12-03', '2026-12-03', [v()]), vendas: 'x' },
+        { ...pagamentos('2026-12-03', '2026-12-03', [v()]), fim: null },
+        { ...pagamentos('2026-12-03', '2026-12-03', [v()]), linhas_lidas: -1 },
+      ]
+      for (const p of casos) {
+        await expect(gravar(p), JSON.stringify(p)).rejects.toMatchObject(erro('formato_invalido'))
+      }
+      expect(await contar('fin_sales_daily')).toBe(0)
+      expect(await contar('fin_imports')).toBe(0)
+    })
+  })
+
   describe('menu_aliases', () => {
     it('só admin lê; ninguém do app grava; apagar o prato apaga o apelido', async () => {
       const prato = (await t.db.query<{ id: string }>(
