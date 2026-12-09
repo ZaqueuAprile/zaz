@@ -5,12 +5,22 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 const CONTAS = [
   { id: 'c-cmv', parent_id: null, level: 'conta', name: 'Compras', dre_group: 'cmv_comida', partner_kind: null, sort: 1 },
   { id: 'f-cmv', parent_id: 'c-cmv', level: 'folha', name: 'Hortifruti', dre_group: 'cmv_comida', partner_kind: null, sort: 1 },
+  { id: 'c-ocu', parent_id: null, level: 'conta', name: 'Ocupação', dre_group: 'ocupacao', partner_kind: null, sort: 2 },
+  { id: 'f-alu', parent_id: 'c-ocu', level: 'folha', name: 'Aluguel', dre_group: 'ocupacao', partner_kind: null, sort: 1 },
+  { id: 'f-cond', parent_id: 'c-ocu', level: 'folha', name: 'Condomínio', dre_group: 'ocupacao', partner_kind: null, sort: 2 },
+  { id: 'c-uti', parent_id: null, level: 'conta', name: 'Utilidades', dre_group: 'utilidades', partner_kind: null, sort: 3 },
+  { id: 'f-luz', parent_id: 'c-uti', level: 'folha', name: 'Luz', dre_group: 'utilidades', partner_kind: null, sort: 1 },
 ]
 const VENDAS = [
   { day: '2026-09-01', payment_method: 'pix', channel: 'salao', cents: 1000, orders: 0 },
   { day: '2026-09-02', payment_method: 'pix', channel: 'salao', cents: 2000, orders: 0 },
 ]
-const TOTAIS = [{ month: '2026-09-01', account_id: 'f-cmv', cents: 900 }]
+const TOTAIS = [
+  { month: '2026-09-01', account_id: 'f-cmv', cents: 900 },
+  { month: '2026-09-01', account_id: 'f-alu', cents: 500 },
+  { month: '2026-09-01', account_id: 'f-cond', cents: 100 },
+  { month: '2026-09-01', account_id: 'f-luz', cents: 90 },
+]
 let MESES: Record<string, unknown>[] = []
 
 function tabela(t: string) {
@@ -56,5 +66,22 @@ describe('Painel', () => {
     render(<Painel rid="r1" timezone="America/Bahia" mesInicial="2026-09-01" />)
     const card = (await screen.findByText('Ticket médio')).closest('.ind') as HTMLElement
     await waitFor(() => expect(within(card).getByText('R$ 3,00')).toBeTruthy())
+  })
+
+  it('cards das outras metas: aluguel pela folha Aluguel e utilidades pelo grupo, com cor e meta', async () => {
+    render(<Painel rid="r1" timezone="America/Bahia" mesInicial="2026-09-01" />)
+    const alu = (await screen.findByText('Aluguel')).closest('.ind') as HTMLElement
+    // 500 de 3.000 de receita líquida (o condomínio fica de fora): 16,7%, acima de 8 + 2 → vermelho
+    expect(within(alu).getByText('16,7%')).toBeTruthy()
+    expect(alu.classList.contains('vermelho')).toBe(true)
+    expect(within(alu).getByText('Meta 5–8%')).toBeTruthy()
+    const uti = screen.getByText('Utilidades').closest('.ind') as HTMLElement
+    expect(within(uti).getByText('3,0%')).toBeTruthy()
+    expect(uti.classList.contains('verde')).toBe(true)
+    expect(within(uti).getByText('Meta 3–5%')).toBeTruthy()
+    for (const r of ['Marketing', 'Administrativas', 'Manutenção']) expect(screen.getByText(r).closest('.ind')).toBeTruthy()
+    const imp = screen.getByText('Impostos sobre venda').closest('.ind') as HTMLElement
+    expect(within(imp).getByText('Meta até 9%')).toBeTruthy()
+    expect(screen.getByText('Tarifas de cartão').closest('.ind')).toBeTruthy()
   })
 })

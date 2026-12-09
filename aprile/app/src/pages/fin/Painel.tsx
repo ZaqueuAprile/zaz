@@ -2,11 +2,27 @@ import { useEffect, useMemo, useState } from 'react'
 import Barras from '../../components/Barras'
 import { config as carregarConfig, contas as carregarContas, meses as carregarMeses, totaisMes, vendasDias } from '../../fin/api'
 import { contasDeDb, montarMes, ultimoDia, type ContaDb, type MesDb, type Total, type VendaLinha } from '../../fin/dados'
-import { buildDre, type Conta } from '../../fin/dre'
+import { buildDre, type Conta, type LinhaDre } from '../../fin/dre'
+import { DRE_GROUP_LABEL, type DreGroup } from '../../fin/grupos'
 import { mapaDoMes } from '../../fin/mapa'
 import { METAS_PADRAO, statusMeta, type Meta } from '../../fin/metas'
 import { formatBRL, formatPct } from '../../fin/money'
 import { mesAtual, PADRAO_FUSO } from '../../fin/mes'
+
+// Metas de despesa como % da receita líquida, cada uma pela soma do seu grupo no DRE.
+const METAS_GRUPO: [string, DreGroup][] = [
+  ['utilidades', 'utilidades'], ['marketing', 'marketing'], ['administrativas', 'administrativas'],
+  ['manutencao', 'manutencao'], ['impostos', 'impostos'], ['tarifas', 'tarifas'],
+]
+
+function acharLinha(linhas: LinhaDre[], key: string): LinhaDre | undefined {
+  for (const l of linhas) {
+    if (l.key === key) return l
+    const f = l.children && acharLinha(l.children, key)
+    if (f) return f
+  }
+  return undefined
+}
 
 const DIAS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom']
 const ORD = ['1ª', '2ª', '3ª', '4ª', '5ª', '6ª']
@@ -60,10 +76,20 @@ export default function Painel({ rid, timezone = PADRAO_FUSO, semRetirada = fals
     for (const l of pronto.vendas) porDia.set(l.day, (porDia.get(l.day) ?? 0) + Number(l.cents))
     const dados = montarMes(mes, pronto.vendas, pronto.totais, pronto.mesDb)
     const pedidos = dados.orders ?? 0
-    const { resultado } = buildDre(pronto.contas, dados, { semRetirada })
+    const { resultado, linhas } = buildDre(pronto.contas, dados, { semRetirada })
     const vendas = [...porDia].map(([day, cents]) => ({ day, cents }))
     const bruta = Object.values(dados.salesByMethod).reduce((s, v) => s + v, 0)
-    return { mapa: mapaDoMes(mes, vendas), porDia, resultado, ticketMedio: pedidos > 0 ? Math.round(bruta / pedidos) : null }
+    const rl = resultado.receitaLiquida
+    const pct = (cents: number) => (rl > 0 ? cents / rl : null)
+    const grupo = (g: DreGroup) => pct(acharLinha(linhas, g)?.cents ?? 0)
+    // Aluguel: a folha "Aluguel", se houver; senão o grupo Ocupação inteiro.
+    const folhaAluguel = pronto.contas.find((c) => c.level === 'folha' && c.name.trim().toLowerCase() === 'aluguel')
+    const aluguel = folhaAluguel ? pct(dados.totals.get(folhaAluguel.id) ?? 0) : grupo('ocupacao')
+    const despesas = [
+      { chave: 'aluguel', rotulo: 'Aluguel', pct: aluguel },
+      ...METAS_GRUPO.map(([chave, g]) => ({ chave, rotulo: DRE_GROUP_LABEL[g], pct: grupo(g) })),
+    ]
+    return { mapa: mapaDoMes(mes, vendas), porDia, resultado, despesas, ticketMedio: pedidos > 0 ? Math.round(bruta / pedidos) : null }
   }, [pronto, mes, semRetirada])
 
   const cartoes = useMemo(() => {
@@ -83,6 +109,7 @@ export default function Painel({ rid, timezone = PADRAO_FUSO, semRetirada = fals
       { chave: 'pe', rotulo: 'Ponto de equilíbrio', valor: ind.pontoEquilibrio === null ? '—' : formatBRL(ind.pontoEquilibrio), status: null, meta: '' },
       comMeta('lucro', 'Resultado %', ind.resultadoPct, m.lucro),
       { chave: 'ticket', rotulo: 'Ticket médio', valor: calc.ticketMedio === null ? '—' : formatBRL(calc.ticketMedio), status: null, meta: '' },
+      ...calc.despesas.map((d) => comMeta(d.chave, d.rotulo, d.pct, m[d.chave])),
     ]
   }, [pronto, calc])
 
