@@ -1,0 +1,177 @@
+// Porta de acesso a dados da importação de notas + implementação em memória para os testes.
+import type { ContaBot } from '../finbot/conta.ts'
+import type { Nota } from './xml.ts'
+
+export type SituacaoNota = 'resumo' | 'lancada' | 'cancelada' | 'recusada'
+export type StatusLancamento = 'a_conferir' | 'confirmado' | 'descartado'
+export type FormaPagamento = 'pix' | 'dinheiro' | 'boleto' | 'cartao_pj' | 'debito' | 'transferencia'
+
+export interface NotaGravada {
+  id: string
+  restaurantId: string
+  chave: string
+  numero: string | null
+  serie: string | null
+  emitidaEm: string | null
+  emitenteCnpj: string | null
+  emitenteNome: string | null
+  valorCents: number | null
+  situacao: SituacaoNota
+  motivo: string | null
+  origem: 'xml' | 'sefaz'
+  xmlPath: string | null
+  alertaDispensado: boolean
+  canceladaEm: string | null
+}
+
+export type NovaNota = Omit<NotaGravada, 'id'>
+export type AjusteNota = Partial<Omit<NotaGravada, 'id' | 'restaurantId' | 'chave'>>
+
+export interface NovoLancamentoNfe {
+  restaurantId: string
+  kind: 'saida'
+  amountCents: number
+  description: string
+  supplier: string
+  accountId: string | null
+  competenceOn: string
+  dueOn: string
+  paidOn: string | null
+  paymentMethod: FormaPagamento | null
+  receiptPath: string
+  status: 'a_conferir'
+  origin: 'sefaz'
+}
+
+export interface NfeStore {
+  restaurante(id: string): Promise<{ cnpj: string | null } | null>
+  notaPorChave(restaurantId: string, chave: string): Promise<NotaGravada | null>
+  inserirNota(n: NovaNota): Promise<{ id: string }>
+  atualizarNota(id: string, ajuste: AjusteNota): Promise<void>
+  /** Grava os itens da nota (substitui os que já existirem). */
+  gravarItens(nfeId: string, itens: Nota['itens']): Promise<void>
+  /** Parcelas (1..n) que já têm lançamento ligado à nota. */
+  parcelasLigadas(nfeId: string): Promise<number[]>
+  ligarLancamento(nfeId: string, entryId: string, parcela: number, duplicateOf: string | null): Promise<void>
+  salvarXml(path: string, xml: string): Promise<void>
+  classificacao(restaurantId: string): Promise<{
+    contas: ContaBot[]
+    aliases: Map<string, string>
+    historico: { textoNorm: string; accountId: string }[]
+  }>
+  /** Lançamento parecido (mesmo tipo e valor, data a até 3 dias, não descartado), sem contar os ids de `ignorar`. */
+  findDuplicate(p: { restaurantId: string; kind: 'saida'; amountCents: number; data: string; ignorar: string[] }): Promise<string | null>
+  insertEntry(e: NovoLancamentoNfe): Promise<{ id: string } | { erro: 'mes_fechado' | 'outro'; detalhe?: string }>
+  /** Status dos lançamentos ligados à nota. */
+  statusDosLancamentos(nfeId: string): Promise<StatusLancamento[]>
+  /** Passa a 'descartado' os lançamentos a_conferir da nota; os de mês fechado ficam como estão. */
+  descartarAConferir(nfeId: string): Promise<{ mesFechado: boolean }>
+}
+
+export interface LancamentoGravado extends Omit<NovoLancamentoNfe, 'status'> {
+  id: string
+  status: StatusLancamento
+}
+
+const DIA_MS = 86_400_000
+
+export class FakeNfeStore implements NfeStore {
+  restaurantes = new Map<string, { cnpj: string | null }>()
+  notas: NotaGravada[] = []
+  itens = new Map<string, Nota['itens']>()
+  ligacoes: { nfeId: string; entryId: string; parcela: number; duplicateOf: string | null }[] = []
+  lancamentos: LancamentoGravado[] = []
+  xmls = new Map<string, string>()
+  contas: ContaBot[] = []
+  aliases = new Map<string, string>()
+  historico: { textoNorm: string; accountId: string }[] = []
+  private fechados = new Set<string>()
+  private seq = 0
+
+  /** Marca o mês (AAAA-MM) do restaurante como fechado. */
+  fecharMes(restaurantId: string, mes: string): void {
+    this.fechados.add(`${restaurantId}|${mes}`)
+  }
+
+  private fechado(restaurantId: string, data: string): boolean {
+    return this.fechados.has(`${restaurantId}|${data.slice(0, 7)}`)
+  }
+
+  async restaurante(id: string) {
+    return this.restaurantes.get(id) ?? null
+  }
+
+  async notaPorChave(restaurantId: string, chave: string) {
+    return this.notas.find((n) => n.restaurantId === restaurantId && n.chave === chave) ?? null
+  }
+
+  async inserirNota(n: NovaNota) {
+    if (this.notas.some((x) => x.restaurantId === n.restaurantId && x.chave === n.chave)) throw new Error('chave repetida')
+    const id = `nfe-${++this.seq}`
+    this.notas.push({ ...n, id })
+    return { id }
+  }
+
+  async atualizarNota(id: string, ajuste: AjusteNota) {
+    const n = this.notas.find((x) => x.id === id)
+    if (!n) throw new Error(`nota ${id} não existe`)
+    Object.assign(n, ajuste)
+  }
+
+  async gravarItens(nfeId: string, itens: Nota['itens']) {
+    this.itens.set(nfeId, itens)
+  }
+
+  async parcelasLigadas(nfeId: string) {
+    return this.ligacoes.filter((l) => l.nfeId === nfeId).map((l) => l.parcela)
+  }
+
+  async ligarLancamento(nfeId: string, entryId: string, parcela: number, duplicateOf: string | null) {
+    this.ligacoes.push({ nfeId, entryId, parcela, duplicateOf })
+  }
+
+  async salvarXml(path: string, xml: string) {
+    this.xmls.set(path, xml)
+  }
+
+  async classificacao(_restaurantId: string) {
+    return { contas: this.contas, aliases: this.aliases, historico: this.historico }
+  }
+
+  async findDuplicate(p: { restaurantId: string; kind: 'saida'; amountCents: number; data: string; ignorar: string[] }) {
+    const alvo = Date.parse(p.data)
+    const perto = (d: string | null) => d !== null && Math.abs(Date.parse(d) - alvo) <= 3 * DIA_MS
+    const achado = this.lancamentos.find(
+      (e) =>
+        e.restaurantId === p.restaurantId && e.kind === p.kind && e.amountCents === p.amountCents &&
+        e.status !== 'descartado' && !p.ignorar.includes(e.id) && (perto(e.competenceOn) || perto(e.paidOn)),
+    )
+    return achado?.id ?? null
+  }
+
+  async insertEntry(e: NovoLancamentoNfe) {
+    if (this.fechado(e.restaurantId, e.competenceOn)) return { erro: 'mes_fechado' as const }
+    const id = `ent-${++this.seq}`
+    this.lancamentos.push({ ...e, id })
+    return { id }
+  }
+
+  private doNota(nfeId: string): LancamentoGravado[] {
+    const ids = new Set(this.ligacoes.filter((l) => l.nfeId === nfeId).map((l) => l.entryId))
+    return this.lancamentos.filter((l) => ids.has(l.id))
+  }
+
+  async statusDosLancamentos(nfeId: string) {
+    return this.doNota(nfeId).map((l) => l.status)
+  }
+
+  async descartarAConferir(nfeId: string) {
+    let mesFechado = false
+    for (const l of this.doNota(nfeId)) {
+      if (l.status !== 'a_conferir') continue
+      if (this.fechado(l.restaurantId, l.competenceOn)) mesFechado = true
+      else l.status = 'descartado'
+    }
+    return { mesFechado }
+  }
+}
