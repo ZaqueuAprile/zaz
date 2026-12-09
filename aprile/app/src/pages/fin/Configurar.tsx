@@ -4,6 +4,9 @@ import {
   membrosAtivos, meses as carregarMeses, novaFolha, novoSocio, recorrencias as carregarRecorrencias, salvarConfig, salvarMes,
   socios as carregarSocios, desligarGrupo, gruposBot, ligarGrupo, type ErroApi, type GrupoBot,
 } from '../../fin/api'
+import {
+  cnpjDoRestaurante, enviarCertificado, removerCertificado, salvarCnpj, statusCertificado, type StatusCertificado,
+} from '../../fin/apiNfe'
 import { DRE_GROUP_LABEL } from '../../fin/grupos'
 import { hojeNoFuso, mesAtual, PADRAO_FUSO } from '../../fin/mes'
 import { METAS_PADRAO, type Meta } from '../../fin/metas'
@@ -65,6 +68,7 @@ export default function Configurar({ rid, timezone = PADRAO_FUSO }: { rid: strin
       <SecaoSaldo rid={rid} cfg={carga.cfg} />
       <SecaoMes rid={rid} timezone={timezone} />
       <SecaoGerente rid={rid} cfg={carga.cfg} />
+      <SecaoNotas rid={rid} timezone={timezone} suporte={current?.role === 'suporte'} />
       {current?.role === 'suporte' && <SecaoGrupo rid={rid} timezone={timezone} />}
     </div>
   )
@@ -473,6 +477,132 @@ function SecaoGrupo({ rid, timezone }: { rid: string; timezone: string }) {
               </li>
             ))}
           </ul>
+        </>
+      )}
+      <MostraAviso aviso={aviso} />
+    </section>
+  )
+}
+
+const UFS = ['AC', 'AL', 'AP', 'AM', 'BA', 'CE', 'DF', 'ES', 'GO', 'MA', 'MT', 'MS', 'MG', 'PA', 'PB', 'PR', 'PE', 'PI', 'RJ', 'RN', 'RS', 'RO', 'RR', 'SC', 'SP', 'SE', 'TO']
+const DIAS_AVISO_CERT = 30
+const MSG_SEM_CNPJ = 'Cadastre o CNPJ do restaurante em Configurar.'
+
+const cnpjBonito = (c: string) => {
+  const d = c.replace(/\D/g, '')
+  return d.length === 14 ? `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}` : c
+}
+const dataBr = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
+const diasEntre = (de: string, ate: string) => Math.round((Date.parse(`${ate}T00:00:00Z`) - Date.parse(`${de}T00:00:00Z`)) / 86_400_000)
+function quandoBusca(iso: string, timezone: string): string {
+  const f = (tz: string) => new Intl.DateTimeFormat('pt-BR', { timeZone: tz, day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23' }).format(new Date(iso))
+  try { return f(timezone).replace(', ', ' ') } catch { return f(PADRAO_FUSO).replace(', ', ' ') }
+}
+
+function SecaoNotas({ rid, timezone, suporte }: { rid: string; timezone: string; suporte: boolean }) {
+  const [cnpj, setCnpj] = useState<string | null | undefined>(undefined)
+  const [uf, setUf] = useState('BA')
+  const [campoCnpj, setCampoCnpj] = useState('')
+  const [campoUf, setCampoUf] = useState('BA')
+  const [status, setStatus] = useState<StatusCertificado | null>(null)
+  const [arquivo, setArquivo] = useState<File | null>(null)
+  const [senha, setSenha] = useState('')
+  const [aviso, setAviso] = useState<Aviso>(null)
+  const [ocupado, setOcupado] = useState(false)
+  const [recarga, setRecarga] = useState(0)
+
+  useEffect(() => {
+    let vivo = true
+    void (async () => {
+      const [r, c, st] = await Promise.all([cnpjDoRestaurante(rid), carregarConfig(rid), statusCertificado(rid)])
+      if (!vivo) return
+      const digitos = (r.data?.cnpj ?? '').replace(/\D/g, '')
+      const ufAtual = (c.data as { uf?: string } | null)?.uf || 'BA'
+      setCnpj(digitos || null)
+      setUf(ufAtual)
+      setCampoCnpj(digitos ? cnpjBonito(digitos) : '')
+      setCampoUf(ufAtual)
+      setStatus(st.data)
+    })()
+    return () => { vivo = false }
+  }, [rid, recarga])
+
+  const recarregar = () => setRecarga((n) => n + 1)
+  if (cnpj === undefined) return null
+
+  async function gravarCnpj() {
+    setOcupado(true)
+    const r = await salvarCnpj(rid, campoCnpj, campoUf)
+    setOcupado(false)
+    if (r.error) {
+      const invalido = r.error.message === 'cnpj_invalido' || r.error.message === 'uf_invalida'
+      return setAviso({ ok: false, texto: invalido ? 'CNPJ ou UF inválidos.' : mensagemErro(r.error) })
+    }
+    setAviso({ ok: true, texto: MSG_SALVO })
+    recarregar()
+  }
+
+  async function enviar() {
+    if (!arquivo || !senha) return setAviso({ ok: false, texto: 'Escolha o arquivo e digite a senha.' })
+    setOcupado(true)
+    const r = await enviarCertificado(rid, arquivo, senha)
+    setOcupado(false)
+    setSenha('')
+    if (r.error) return setAviso({ ok: false, texto: r.error.message || 'Não foi possível enviar. Tente de novo.' })
+    setArquivo(null)
+    setAviso({ ok: true, texto: 'Certificado salvo.' })
+    recarregar()
+  }
+
+  async function remover() {
+    if (!window.confirm('Remover o certificado? A busca automática de notas para.')) return
+    setOcupado(true)
+    const r = await removerCertificado(rid)
+    setOcupado(false)
+    if (r.error) return setAviso({ ok: false, texto: r.error.message || 'Não foi possível remover.' })
+    setAviso({ ok: true, texto: 'Certificado removido.' })
+    recarregar()
+  }
+
+  const hoje = hojeNoFuso(timezone)
+  const dias = status?.valido_ate ? diasEntre(hoje, status.valido_ate) : null
+  return (
+    <section aria-label="Notas da SEFAZ" className="cfg-secao">
+      <h2>Notas da SEFAZ</h2>
+      {!cnpj && <p className="muted">{MSG_SEM_CNPJ}</p>}
+      {suporte ? (
+        <form className="livro-filtros" onSubmit={(e) => { e.preventDefault(); void gravarCnpj() }}>
+          <label>CNPJ<input value={campoCnpj} onChange={(e) => setCampoCnpj(e.target.value)} inputMode="numeric" /></label>
+          <label>UF
+            <select value={campoUf} onChange={(e) => setCampoUf(e.target.value)}>{UFS.map((u) => <option key={u} value={u}>{u}</option>)}</select>
+          </label>
+          <button type="submit" disabled={ocupado}>Salvar CNPJ</button>
+        </form>
+      ) : cnpj ? <p>{`CNPJ ${cnpjBonito(cnpj)} · UF ${uf}`}</p> : <p className="muted">Peça à Aprile para cadastrar o CNPJ.</p>}
+      {cnpj && (
+        <>
+          <h3>Certificado digital (A1)</h3>
+          {status?.cnpj && (
+            <div>
+              <p>{`Titular: ${status.titular ?? ''}`}</p>
+              <p>{`CNPJ do certificado: ${cnpjBonito(status.cnpj)}`}</p>
+              {status.valido_ate && <p>{`Válido até ${dataBr(status.valido_ate)}`}</p>}
+              {dias !== null && dias < 0 && status.valido_ate && <p className="erro" role="alert">{`Certificado vencido em ${dataBr(status.valido_ate)}. A busca está parada.`}</p>}
+              {dias !== null && dias >= 0 && dias <= DIAS_AVISO_CERT && status.valido_ate && <p className="aviso" role="status">{`Certificado vence em ${dataBr(status.valido_ate)}`}</p>}
+              <button type="button" className="btn-line perigo-txt" disabled={ocupado} onClick={() => void remover()}>Remover certificado</button>
+              <p>{status.ultima_em ? `Última busca: ${quandoBusca(status.ultima_em, timezone)} — ${status.notas_ultima === 1 ? '1 nota nova' : `${status.notas_ultima} notas novas`}` : 'Nenhuma busca ainda'}</p>
+              {status.ultimo_erro && <p className="erro">{status.ultimo_erro}</p>}
+            </div>
+          )}
+          <form className="livro-filtros" onSubmit={(e) => { e.preventDefault(); void enviar() }}>
+            <label>Certificado (.pfx ou .p12)
+              <input type="file" accept=".pfx,.p12" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
+            </label>
+            <label>Senha do certificado
+              <input type="password" value={senha} autoComplete="off" onChange={(e) => setSenha(e.target.value)} />
+            </label>
+            <button type="submit" disabled={ocupado}>Enviar certificado</button>
+          </form>
         </>
       )}
       <MostraAviso aviso={aviso} />

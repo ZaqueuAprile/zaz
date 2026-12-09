@@ -3,9 +3,11 @@ import {
   aprovarLancamento, descartarLancamento, dispensarMensagem, filaConferir, lancamentosPorId, mensagemErro, mensagensBot, mensagensDosLancamentos,
   urlComprovante, type Entrada, type MensagemBot,
 } from '../../fin/api'
+import { alertasCancelada, dispensarAlerta, notasDosLancamentos, type LigacaoNota, type Nota } from '../../fin/apiNfe'
 import { formatBRL } from '../../fin/money'
 import { PADRAO_FUSO } from '../../fin/mes'
 import Lancar from './Lancar'
+import NotasAlertas, { MSG_ERRO_DISPENSAR } from './NotasAlertas'
 
 const DIA_MS = 86_400_000
 const DEZ_MIN_MS = 10 * 60_000
@@ -56,6 +58,9 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
   const [ocupado, setOcupado] = useState<string | null>(null)
   const [erros, setErros] = useState<Record<string, string>>({})
   const [lancando, setLancando] = useState<string | null>(null)
+  const [ligacoes, setLigacoes] = useState<Map<string, LigacaoNota>>(new Map())
+  const [alertas, setAlertas] = useState<Nota[]>([])
+  const [erroAlerta, setErroAlerta] = useState('')
   const [versao, setVersao] = useState(0)
   const recarregar = useCallback(() => setVersao((v) => v + 1), [])
 
@@ -69,7 +74,12 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
       const md = idsFila.length ? await mensagensDosLancamentos(rid, idsFila) : null
       const ids = [...new Set((md?.data ?? []).filter((x) => x.duplicate_of).map((x) => x.duplicate_of as string))]
       const o = ids.length ? await lancamentosPorId(ids) : null
+      // Notas da SEFAZ: falha aqui não derruba a fila (só some o link e o alerta).
+      const idsSefaz = (f.data ?? []).filter((e) => e.origin === 'sefaz').map((e) => e.id)
+      const [lig, al] = await Promise.all([idsSefaz.length ? notasDosLancamentos(idsSefaz) : null, alertasCancelada(rid)])
       if (!vivo) return
+      setLigacoes(new Map((lig?.data ?? []).map((l) => [l.entry_id, l])))
+      setAlertas(al.data ?? [])
       setDaFila(md?.data ?? [])
       setOriginaisFalhou(!!o?.error)
       const vivos = new Set(idsFila)
@@ -114,9 +124,17 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
     }
   }
 
+  async function dispensarNota(id: string) {
+    setErroAlerta('')
+    const r = await dispensarAlerta(id)
+    if (r.error) return setErroAlerta(MSG_ERRO_DISPENSAR)
+    recarregar()
+  }
+
   if (carregando) return <p className="muted">Carregando...</p>
   return (
     <div className="conferir">
+      <NotasAlertas alertas={alertas} onDispensar={(id) => void dispensarNota(id)} erro={erroAlerta} />
       {falhou && <p className="erro" role="alert">Não foi possível carregar a fila.</p>}
       {!falhou && fila.length === 0 && <p className="muted">Nada para conferir.</p>}
       {fila.map((e) => {
@@ -124,7 +142,12 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
         const orig = msg?.duplicate_of ? originais.get(msg.duplicate_of) : undefined
         return (
           <article key={e.id} className="conferir-item" aria-label={e.description || 'Lançamento'}>
-            {e.receipt_path && <Miniatura path={e.receipt_path} />}
+            {e.origin === 'sefaz' ? (() => {
+              const l = ligacoes.get(e.id)
+              return l
+                ? <p>{`Nota ${l.numero ?? 's/n'} de ${l.emitente_nome ?? e.supplier ?? 'fornecedor'}`} <a href={`#/financeiro/notas/${l.nfe_id}`}>Ver nota</a></p>
+                : <p className="muted">Nota fiscal da SEFAZ</p>
+            })() : e.receipt_path && <Miniatura path={e.receipt_path} />}
             {msg && <p className="muted">Enviado por {msg.sender_name || msg.sender_phone} em {quando(msg.created_at, timezone)}</p>}
             {msg?.duplicate_of && !orig && originaisFalhou && <p className="muted">Não foi possível checar repetidos.</p>}
             {orig && <p className="aviso" role="status">Parece repetido de {orig.description} ({formatBRL(orig.amount_cents)}, {diaMes(orig.competence_on)})</p>}

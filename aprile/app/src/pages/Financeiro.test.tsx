@@ -69,6 +69,22 @@ describe('Financeiro', () => {
     expect(await screen.findByRole('link', { name: 'Conferir' })).toBeTruthy()
   })
 
+  it('a aba Notas aparece para admin logo depois de Conferir', async () => {
+    h.acesso = { ver: true, admin: true, socios: true }
+    render(<Com aba="painel" />)
+    const links = (await screen.findAllByRole('link')).map((a) => a.textContent)
+    expect(links.indexOf('Notas')).toBe(links.indexOf('Conferir') + 1)
+    expect(links.indexOf('Notas')).toBeGreaterThan(0)
+  })
+
+  it('gerente não vê a aba Notas', async () => {
+    h.role = 'gerente'
+    h.acesso = { ver: true, admin: false, socios: false }
+    render(<Com />)
+    await screen.findByRole('link', { name: 'Painel' })
+    expect(screen.queryByRole('link', { name: 'Notas' })).toBeNull()
+  })
+
   it('gerente não vê a aba Conferir', async () => {
     h.role = 'gerente'
     h.acesso = { ver: true, admin: false, socios: false }
