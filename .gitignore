@@ -24,3 +24,7 @@ dist-ssr
 *.sw?
 __pycache__/
 dist-arquivo
+
+# Importador do financeiro: arquivos de trabalho com dados de cliente
+ligacao.json
+pendencias.csv

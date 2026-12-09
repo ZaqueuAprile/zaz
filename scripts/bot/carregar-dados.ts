@@ -27,10 +27,12 @@ if (!url || !key) {
 const data = validateKnowledge(JSON.parse(readFileSync(file, 'utf8')))
 const db = createClient(url, key, { auth: { persistSession: false } })
 const { data: rest, error } = await db.from('restaurants').upsert({
-  name: values.name, instance: values.instance, instance_token: values.token,
+  name: values.name, instance: values.instance,
   team_phone: values.team!.replace(/\D/g, ''), cnpj: values.cnpj ?? null, default_lang: values.lang, timezone: values.tz,
 }, { onConflict: 'instance' }).select('id').single()
 if (error) throw error
+const { error: e1 } = await db.from('restaurant_secrets').upsert({ restaurant_id: rest.id, instance_token: values.token })
+if (e1) throw e1
 const { error: e2 } = await db.from('knowledge').upsert({ restaurant_id: rest.id, data, published_at: new Date().toISOString() })
 if (e2) throw e2
 console.log(`OK: ${values.name} (${rest.id}) com ${data.menu.length} pratos.`)

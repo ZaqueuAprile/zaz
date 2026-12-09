@@ -1,0 +1,188 @@
+import { useEffect, useMemo, useState } from 'react'
+import { cardapio as carregarCardapio, mensagemErro, salvarPreco, vendasCardapio } from '../../fin/api'
+import { matriz, precoVigente, type Classe } from '../../fin/cardapio'
+import { hojeNoFuso, PADRAO_FUSO } from '../../fin/mes'
+import { formatBRL, formatPct, parseBRL } from '../../fin/money'
+
+interface Preco { since: string; price_cents: number; cost_cents: number | null }
+interface Item { id: string; name: string; category: string; active?: boolean; menu_item_prices: Preco[] | null }
+interface Venda { item_id: string; period_start: string; period_end: string; quantity: number }
+interface Carga { chave: string; falhou: boolean; itens: Item[]; vendas: Venda[] }
+
+const CLASSES: { id: Exclude<Classe, 'sem_custo'>; nome: string }[] = [
+  { id: 'estrela', nome: 'Estrela' },
+  { id: 'burro_de_carga', nome: 'Burro de carga' },
+  { id: 'quebra_cabeca', nome: 'Quebra-cabeça' },
+  { id: 'cao', nome: 'Cão' },
+]
+const NOME_CLASSE: Record<Classe, string> = {
+  estrela: 'Estrela', burro_de_carga: 'Burro de carga', quebra_cabeca: 'Quebra-cabeça', cao: 'Cão', sem_custo: 'Sem custo',
+}
+const AVISO_SEM_VENDAS = 'Ainda não há vendas de produtos. Importar produtos do Saipos: em breve'
+const periodoRotulo = (p: string) => {
+  const [a, b] = p.split('|')
+  const f = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
+  return `${f(a)} a ${f(b)}`
+}
+
+export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: string; timezone?: string; admin: boolean }) {
+  const [carga, setCarga] = useState<Carga | null>(null)
+  const [recarga, setRecarga] = useState(0)
+  const [periodo, setPeriodo] = useState<string | null>(null)
+  const [categoria, setCategoria] = useState('')
+  const [edicao, setEdicao] = useState<{ id: string; preco: string; custo: string } | null>(null)
+  const [erro, setErro] = useState<string | null>(null)
+  const hoje = hojeNoFuso(timezone)
+  const chave = `${rid}|${recarga}`
+
+  useEffect(() => {
+    let vivo = true
+    void (async () => {
+      const [c, v] = await Promise.all([carregarCardapio(rid), vendasCardapio(rid)])
+      if (!vivo) return
+      setCarga({
+        chave, falhou: !!c.error || !!v.error,
+        itens: (c.data as Item[] | null) ?? [], vendas: ((v.data as Venda[] | null) ?? []).map((x) => ({ ...x, quantity: Number(x.quantity) })),
+      })
+    })()
+    return () => { vivo = false }
+  }, [rid, chave])
+
+  const pronto = carga?.chave === chave ? carga : null
+
+  const periodos = useMemo(() => {
+    const set = new Set((pronto?.vendas ?? []).map((v) => `${v.period_start}|${v.period_end}`))
+    return [...set].sort((a, b) => (a.split('|')[1] < b.split('|')[1] ? 1 : a.split('|')[1] > b.split('|')[1] ? -1 : a < b ? 1 : -1))
+  }, [pronto])
+  const atual = periodo && periodos.includes(periodo) ? periodo : (periodos[0] ?? null)
+
+  const linhas = useMemo(() => {
+    if (!pronto || pronto.falhou || !atual) return []
+    const [ini, fim] = atual.split('|')
+    const qtd = new Map<string, number>()
+    for (const v of pronto.vendas) if (v.period_start === ini && v.period_end === fim) qtd.set(v.item_id, (qtd.get(v.item_id) ?? 0) + v.quantity)
+    const base = pronto.itens.filter((i) => qtd.has(i.id)).map((i) => {
+      // O período usa o preço que valia no fim dele; um preço mais novo (ex.: editado hoje) aparece à parte.
+      const p = precoVigente(i.menu_item_prices ?? [], fim)
+      const n = precoVigente(i.menu_item_prices ?? [], hoje)
+      const novo = n && n.since > fim ? { since: n.since, price: Number(n.price_cents), cost: n.cost_cents == null ? null : Number(n.cost_cents) } : null
+      return { item: i, price: Number(p?.price_cents ?? 0), cost: p?.cost_cents == null ? null : Number(p.cost_cents), quantity: qtd.get(i.id) ?? 0, novo }
+    })
+    const m = matriz(base.map((b) => ({ id: b.item.id, category: b.item.category, price: b.price, cost: b.cost, quantity: b.quantity })))
+    return base.map((b, k) => ({ ...b, ...m[k] }))
+  }, [pronto, atual, hoje])
+
+  const categorias = useMemo(() => [...new Set(linhas.map((l) => l.item.category))].sort(), [linhas])
+  const visiveis = linhas.filter((l) => !categoria || l.item.category === categoria)
+
+  async function salvar() {
+    if (!edicao) return
+    const preco = parseBRL(edicao.preco)
+    const custo = edicao.custo.trim() === '' ? null : parseBRL(edicao.custo)
+    if (preco === null || preco < 0 || (edicao.custo.trim() !== '' && (custo === null || custo < 0))) return setErro('Informe valores válidos.')
+    setErro(null)
+    const r = await salvarPreco(edicao.id, hoje, preco, custo)
+    if (r.error) return setErro(mensagemErro(r.error))
+    setEdicao(null)
+    setRecarga((n) => n + 1)
+  }
+
+  const semVendas = pronto && !pronto.falhou && periodos.length === 0
+
+  return (
+    <div className="cardapio">
+      {!pronto && <p className="muted">Carregando...</p>}
+      {pronto?.falhou && <p className="erro" role="alert">Não foi possível carregar o cardápio.</p>}
+      {semVendas && <p className="muted">{AVISO_SEM_VENDAS}</p>}
+      {pronto && !pronto.falhou && !semVendas && (
+        <>
+          <div className="livro-filtros">
+            <label>Período
+              <select value={atual ?? ''} onChange={(e) => setPeriodo(e.target.value)}>
+                {periodos.map((p) => <option key={p} value={p}>{periodoRotulo(p)}</option>)}
+              </select>
+            </label>
+            <label>Categoria
+              <select value={categoria} onChange={(e) => setCategoria(e.target.value)}>
+                <option value="">Todas</option>
+                {categorias.map((c) => <option key={c} value={c}>{c}</option>)}
+              </select>
+            </label>
+            <button type="button" disabled>Importar produtos do Saipos: em breve</button>
+          </div>
+          <div className="matriz-2x2">
+            {CLASSES.map((c) => (
+              <section key={c.id} aria-label={c.nome}>
+                <h2>{c.nome}</h2>
+                <ul>{visiveis.filter((l) => l.classe === c.id).map((l) => <li key={l.item.id}>{l.item.name}</li>)}</ul>
+              </section>
+            ))}
+          </div>
+          <section aria-label="Sem custo">
+            <h2>Sem custo</h2>
+            <p className="muted">Sem o custo não dá para classificar.</p>
+            <ul>{visiveis.filter((l) => l.classe === 'sem_custo').map((l) => <li key={l.item.id}>{l.item.name}</li>)}</ul>
+          </section>
+          {erro && <p className="erro" role="alert">{erro}</p>}
+          <div className="tabela-rolagem">
+            <table className="livro-tabela">
+              <thead>
+                <tr>
+                  <th>Item</th><th>Categoria</th><th className="num">Preço</th><th className="num">Custo</th><th className="num">CMV %</th>
+                  <th className="num">Margem</th><th className="num">Quantidade</th><th className="num">Participação</th><th>Classe</th>{admin && <th />}
+                </tr>
+              </thead>
+              <tbody>
+                {visiveis.map((l) => {
+                  const editando = edicao?.id === l.item.id
+                  return (
+                    <tr key={l.item.id}>
+                      <td>{l.item.name}</td>
+                      <td>{l.item.category}</td>
+                      <td className="num">
+                        {editando ? <input aria-label={`Preço de ${l.item.name}`} inputMode="decimal" value={edicao.preco} onChange={(e) => setEdicao({ ...edicao, preco: e.target.value })} /> : formatBRL(l.price)}
+                        {!editando && l.novo && (
+                          <div className="muted">
+                            {formatBRL(l.novo.price)}{l.novo.cost !== null && `, custo ${formatBRL(l.novo.cost)}`}.{' '}
+                            {l.novo.since === hoje ? 'Vale a partir de hoje' : `Vale a partir de ${l.novo.since.slice(8, 10)}/${l.novo.since.slice(5, 7)}/${l.novo.since.slice(0, 4)}`}
+                          </div>
+                        )}
+                      </td>
+                      <td className="num">
+                        {editando ? <input aria-label={`Custo de ${l.item.name}`} inputMode="decimal" value={edicao.custo} onChange={(e) => setEdicao({ ...edicao, custo: e.target.value })} /> : l.cost === null ? '—' : formatBRL(l.cost)}
+                      </td>
+                      <td className="num">{formatPct(l.cmvPct)}</td>
+                      <td className="num">{l.margem === null ? '—' : formatBRL(l.margem)}</td>
+                      <td className="num">{l.quantity}</td>
+                      <td className="num">{formatPct(l.participacao)}</td>
+                      <td>{NOME_CLASSE[l.classe]}</td>
+                      {admin && (
+                        <td>
+                          {editando ? (
+                            <>
+                              <button type="button" aria-label={`Salvar ${l.item.name}`} onClick={() => void salvar()}>Salvar</button>
+                              <button type="button" onClick={() => { setEdicao(null); setErro(null) }}>Cancelar</button>
+                            </>
+                          ) : (
+                            <button
+                              type="button" aria-label={`Editar ${l.item.name}`}
+                              onClick={() => {
+                                const v = l.novo ?? l
+                                setErro(null)
+                                setEdicao({ id: l.item.id, preco: (v.price / 100).toFixed(2).replace('.', ','), custo: v.cost === null ? '' : (v.cost / 100).toFixed(2).replace('.', ',') })
+                              }}
+                            >Editar</button>
+                          )}
+                        </td>
+                      )}
+                    </tr>
+                  )
+                })}
+              </tbody>
+            </table>
+          </div>
+        </>
+      )}
+    </div>
+  )
+}

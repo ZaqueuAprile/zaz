@@ -3,13 +3,15 @@ import type { BrainReply } from './brain.ts'
 import { buildMessages, buildSystemPrompt, HISTORY_LIMIT, localNow } from './knowledge.ts'
 import { classify, FIXED, isPaused, pauseUntil, teamAlert, wantsHuman } from './rules.ts'
 import type { Store } from './store.ts'
+import type { ToolContext } from './tools.ts'
 import type { Conversation, IncomingMessage, Lang, Restaurant } from './types.ts'
 import { parseWebhook, type UazapiClient } from './uazapi.ts'
 
 export interface Deps {
   store: Store
   uazapi: (r: Restaurant) => UazapiClient
-  brain: (system: string, messages: Anthropic.MessageParam[]) => Promise<BrainReply>
+  /** ctx: restaurante, fuso, telefone e conversa para as ferramentas de reserva. */
+  brain: (system: string, messages: Anthropic.MessageParam[], ctx: ToolContext) => Promise<BrainReply>
   now: () => Date
   sleep: (ms: number) => Promise<void>
   log: (event: string, data: Record<string, unknown>) => void
@@ -65,6 +67,7 @@ async function run(deps: Deps, body: unknown): Promise<Outcome> {
   if (msg.kind === 'other') return 'ignored'
 
   const wa = deps.uazapi(r)
+  try { await wa.markRead([msg.externalId]) } catch (e) { deps.log('falha_marcar_lida', { error: String(e) }) }
   const lang: Lang = conv.lang ?? r.defaultLang
   let alerted = false
   const handoffOnce = async (reason: string) => {
@@ -89,7 +92,15 @@ async function run(deps: Deps, body: unknown): Promise<Outcome> {
     try {
       const history = await deps.store.history(conv.id, HISTORY_LIMIT + 1)
       const previous = history.filter((m) => m.externalId !== msg.externalId).slice(-HISTORY_LIMIT)
-      answer = await deps.brain(buildSystemPrompt(r, knowledge), buildMessages(previous, msg.text, localNow(now, r.timezone)))
+      const hours = await deps.store.openingHours(r.id).catch((e) => {
+        deps.log('falha_horario', { error: String(e), restaurant: r.id })
+        return []
+      })
+      answer = await deps.brain(
+        buildSystemPrompt(r, knowledge, hours),
+        buildMessages(previous, msg.text, localNow(now, r.timezone)),
+        { rid: r.id, tz: r.timezone, phone: msg.phone, conversationId: conv.id },
+      )
     } catch (e) {
       deps.log('falha_ia', { error: String(e), restaurant: r.id })
       await handoffOnce('falha no atendimento automático')
@@ -123,6 +134,11 @@ async function handoff(
   deps: Deps, wa: UazapiClient, r: Restaurant, conv: Conversation, msg: IncomingMessage, reason: string, now: Date,
 ) {
   await deps.store.setPause(conv.id, pauseUntil(now, r.handoffHours))
+  try {
+    await deps.store.saveHandoff(r.id, conv.id, reason, msg.text)
+  } catch (e) {
+    deps.log('falha_registro_passagem', { error: String(e), restaurant: r.id })
+  }
   try {
     await wa.sendText(r.teamPhone, teamAlert(msg.phone, reason, msg.text))
   } catch (e) {

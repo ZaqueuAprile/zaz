@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import exemplo from '../../../../bot/restaurantes/exemplo.json'
 import fixture from './fixtures/uazapi-message.json'
-import type { BrainReply } from './brain.ts'
+import type Anthropic from '@anthropic-ai/sdk'
+import { askBrain, type BrainReply } from './brain.ts'
 import { handleWebhook, type Deps } from './handler.ts'
 import { validateKnowledge } from './knowledge.ts'
 import { FIXED } from './rules.ts'
 import { FakeStore } from './store.ts'
+import { RESERVATION_TOOLS, toolOutcome, type ReservationPort } from './tools.ts'
 import type { Restaurant } from './types.ts'
 
 const r: Restaurant = {
@@ -25,6 +27,8 @@ let sent: { to: string; text: string }[]
 let brainCalls: number
 let brainImpl: () => Promise<BrainReply>
 let now: Date
+let marked: string[][]
+let markReadImpl: () => Promise<void>
 
 const ok = (reply: string, handoff = false, reason = ''): BrainReply =>
   ({ reply, handoff, reason, lang: 'pt', usage: { input: 10, output: 5, cacheRead: 0 } })
@@ -35,6 +39,9 @@ function deps(): Deps {
     uazapi: () => ({
       sendText: async (to, text) => { sent.push({ to, text }) },
       sendTyping: async () => {},
+      markRead: async (ids) => { marked.push(ids); await markReadImpl() },
+      instanceStatus: async () => 'connected',
+      connect: async () => ({ status: 'connected' }),
     }),
     brain: async () => { brainCalls++; return brainImpl() },
     now: () => now,
@@ -47,12 +54,45 @@ beforeEach(() => {
   store = new FakeStore()
   store.seed({ ...r }, validateKnowledge(exemplo))
   sent = []
+  marked = []
+  markReadImpl = async () => {}
   brainCalls = 0
   brainImpl = async () => ok('Abrimos às 18h, até as 23h.')
   now = new Date('2026-11-20T21:00:00Z')
 })
 
 describe('handleWebhook', () => {
+  it('marca a mensagem como lida e segue se isso falhar', async () => {
+    const b = body()
+    await handleWebhook(deps(), b)
+    expect(marked).toEqual([[b.message.messageid]])
+    markReadImpl = async () => { throw new Error('uazapi fora') }
+    const res = await handleWebhook(deps(), body())
+    expect(res.outcome).toBe('replied')
+    expect(sent).toHaveLength(2)
+  })
+
+  it('registra a passagem pedida pelo cliente', async () => {
+    const res = await handleWebhook(deps(), body({ text: 'quero falar com um atendente' }))
+    expect(res.outcome).toBe('handoff')
+    expect(store.handoffs).toEqual([
+      { restaurantId: 'r1', convId: 'c1', reason: 'cliente pediu para falar com uma pessoa', lastText: 'quero falar com um atendente' },
+    ])
+  })
+
+  it('registra a passagem pedida pela IA, uma vez só', async () => {
+    brainImpl = async () => ok('Vou chamar a equipe.', true, 'reclamação')
+    await handleWebhook(deps(), body())
+    expect(store.handoffs.map((h) => h.reason)).toEqual(['reclamação'])
+  })
+
+  it('falha ao registrar a passagem não impede o alerta nem a resposta', async () => {
+    store.saveHandoff = async () => { throw new Error('banco fora') }
+    const res = await handleWebhook(deps(), body({ text: 'quero falar com um atendente' }))
+    expect(res.outcome).toBe('handoff')
+    expect(sent.some((s) => s.to === r.teamPhone)).toBe(true)
+  })
+
   it('responde o cliente e guarda a resposta', async () => {
     const res = await handleWebhook(deps(), body())
     expect(res).toEqual({ status: 200, outcome: 'replied' })
@@ -151,6 +191,9 @@ describe('correções da revisão', () => {
     d.uazapi = () => ({
       sendText: async (to, text) => { if (to === CLIENT) throw new Error('uazapi 500'); sent.push({ to, text }) },
       sendTyping: async () => {},
+      markRead: async () => {},
+      instanceStatus: async () => 'connected',
+      connect: async () => ({ status: 'connected' }),
     })
     const res = await handleWebhook(d, body())
     expect(res).toEqual({ status: 200, outcome: 'failure' })
@@ -196,5 +239,106 @@ describe('correções da revisão', () => {
     d.brain = async (_s, messages) => { last = String(messages.at(-1)!.content); return ok('sim') }
     await handleWebhook(d, body())
     expect(last).toContain('[agora: sexta-feira, 20/11/2026 18:00]')
+  })
+})
+
+describe('reservas pelo WhatsApp', () => {
+  type Resp = { stop: string; content: Record<string, unknown>[] }
+  function model(responses: Resp[]) {
+    const seen: any[] = []
+    let i = 0
+    const client = {
+      messages: {
+        create: async (params: Record<string, unknown>) => {
+          seen.push(structuredClone(params))
+          const r = responses[Math.min(i++, responses.length - 1)]
+          return {
+            id: `m${i}`, type: 'message', role: 'assistant', model: 'claude-haiku-5-5', stop_reason: r.stop, stop_sequence: null,
+            content: r.content, usage: { input_tokens: 1, output_tokens: 1, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 },
+          }
+        },
+      },
+    }
+    return { client: client as unknown as Anthropic, seen }
+  }
+  const port = (over: Partial<ReservationPort> = {}): ReservationPort => ({
+    check: async () => ({ ok: true }), book: async () => 'res-1', mine: async () => [], change: async () => {},
+    cancel: async () => {}, alternatives: async () => [], ...over,
+  })
+  function withModel(client: Anthropic, p: ReservationPort, ctxs: unknown[] = [], logs: string[] = []): Deps {
+    const d = deps()
+    d.log = (event) => { logs.push(event) }
+    d.brain = (system, messages, ctx) => {
+      ctxs.push(ctx)
+      return askBrain(client, {
+        model: 'claude-haiku-5-5', system, messages, tools: RESERVATION_TOOLS,
+        runTool: (name, input) => toolOutcome(p, ctx, name, input), log: d.log,
+      })
+    }
+    return d
+  }
+  const ignoring = (tool: Record<string, unknown>) => model([
+    { stop: 'tool_use', content: [{ type: 'tool_use', id: 'tu_1', ...tool }] },
+    { stop: 'end_turn', content: [{ type: 'text', text: '{"reply":"Tudo certo!","handoff":false,"reason":"","lang":"pt"}' }] },
+  ])
+
+  it('grupo de 9 passa para a equipe mesmo se a IA ignorar a instrução', async () => {
+    const { client } = ignoring({ name: 'criar_reserva', input: { data_hora: '2026-11-21T20:00', pessoas: 9, nome: 'Ana', observacao: '' } })
+    const p = port({ check: async () => ({ ok: false, reason: 'grupo_grande' }) })
+    const res = await handleWebhook(withModel(client, p), body({ text: 'mesa pra 9' }))
+    expect(res.outcome).toBe('handoff')
+    expect(store.handoffs.map((h) => h.reason)).toEqual(['reserva para grupo grande'])
+    expect(sent).toEqual(expect.arrayContaining([{ to: CLIENT, text: FIXED.bigGroup.pt }]))
+    expect(sent.some((m) => m.text === 'Tudo certo!')).toBe(false)
+  })
+
+  it('erro do banco numa ferramenta passa para a equipe e vai para o log do handler', async () => {
+    const { client } = ignoring({ name: 'minhas_reservas', input: {} })
+    const p = port({ mine: async () => { throw new Error('banco fora') } })
+    const logs: string[] = []
+    const res = await handleWebhook(withModel(client, p, [], logs), body({ text: 'minhas reservas?' }))
+    expect(res.outcome).toBe('handoff')
+    expect(store.handoffs.map((h) => h.reason)).toEqual(['falha ao consultar as reservas'])
+    expect(logs).toContain('falha_ferramenta')
+    expect(sent).toEqual(expect.arrayContaining([{ to: CLIENT, text: FIXED.failure.pt }]))
+    expect(sent.some((m) => m.text === 'Tudo certo!')).toBe(false)
+  })
+
+  it('grupo de 9 → passa para a equipe com o motivo "reserva para grupo grande"', async () => {
+    const checks: number[] = []
+    const p = port({ check: async (_rid, _at, party) => { checks.push(party); return { ok: false, reason: 'grupo_grande' } } })
+    const { client, seen } = model([
+      {
+        stop: 'tool_use',
+        content: [{ type: 'tool_use', id: 'tu_1', name: 'criar_reserva', input: { data_hora: '2026-11-21T20:00', pessoas: 9, nome: 'Ana', observacao: '' } }],
+      },
+      {
+        stop: 'end_turn',
+        content: [{ type: 'text', text: '{"reply":"Para grupos grandes, vou chamar a equipe.","handoff":true,"reason":"reserva para grupo grande","lang":"pt"}' }],
+      },
+    ])
+    const ctxs: unknown[] = []
+    const res = await handleWebhook(withModel(client, p, ctxs), body({ text: 'mesa pra 9 amanhã 20h, nome Ana' }))
+    expect(res.outcome).toBe('handoff')
+    expect(ctxs).toEqual([{ rid: 'r1', tz: 'America/Bahia', phone: CLIENT, conversationId: 'c1' }])
+    expect(checks).toEqual([9])
+    expect(JSON.stringify(seen[1].messages.at(-1))).toContain('reserva para grupo grande')
+    expect(store.handoffs.map((h) => h.reason)).toEqual(['reserva para grupo grande'])
+    expect(sent).toEqual(expect.arrayContaining([
+      { to: CLIENT, text: FIXED.bigGroup.pt },
+      { to: r.teamPhone, text: expect.stringContaining('reserva para grupo grande') },
+    ]))
+  })
+
+  it('laço de ferramentas sem fim → texto fixo de falha e passagem para a equipe', async () => {
+    const { client, seen } = model([{ stop: 'tool_use', content: [{ type: 'tool_use', id: 'x', name: 'minhas_reservas', input: {} }] }])
+    const res = await handleWebhook(withModel(client, port()), body({ text: 'quais minhas reservas?' }))
+    expect(res.outcome).toBe('failure')
+    expect(seen).toHaveLength(6)
+    expect(sent).toEqual(expect.arrayContaining([
+      { to: CLIENT, text: FIXED.failure.pt },
+      { to: r.teamPhone, text: expect.stringContaining('[Aprile]') },
+    ]))
+    expect(store.handoffs.map((h) => h.reason)).toEqual(['falha no atendimento automático'])
   })
 })

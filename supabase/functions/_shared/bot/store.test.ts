@@ -53,4 +53,15 @@ describe('FakeStore', () => {
     expect(again.pausedUntil).toEqual(until)
     expect(again.lang).toBe('es')
   })
+
+  it('guarda horário, passagens e token', async () => {
+    const s = new FakeStore()
+    s.seed(r, validateKnowledge(exemplo))
+    s.hours.r1 = [{ weekday: 1, opens: '18:00', closes: '23:00' }]
+    expect(await s.openingHours('r1')).toEqual([{ weekday: 1, opens: '18:00', closes: '23:00' }])
+    expect(await s.openingHours('r2')).toEqual([])
+    await s.saveHandoff('r1', 'c1', 'motivo', 'texto')
+    expect(s.handoffs).toHaveLength(1)
+    expect(await s.instanceToken('r1')).toBe('t')
+  })
 })

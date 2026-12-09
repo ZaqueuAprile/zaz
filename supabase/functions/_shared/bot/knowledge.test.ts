@@ -34,12 +34,30 @@ describe('buildSystemPrompt', () => {
   it('esconde prato indisponível', () => {
     expect(p).not.toContain('Camarão na moranga')
   })
+  it('explica as reservas pelas ferramentas', () => {
+    expect(p).toContain('criar_reserva')
+    expect(p).toContain('minhas_reservas')
+    expect(p).toMatch(/YYYY-MM-DDTHH:mm/)
+    expect(p).toContain('reserva para grupo grande')
+    expect(p).toMatch(/nunca diga que a reserva está feita/i)
+  })
   it('manda usar só os dados e responder no idioma do cliente', () => {
     expect(p).toMatch(/somente com as informações/i)
     expect(p).toMatch(/idioma do cliente/i)
   })
   it('é determinístico', () => {
     expect(buildSystemPrompt(r, k)).toBe(p)
+  })
+  it('lista o horário estruturado por dia', () => {
+    const hs = buildSystemPrompt(r, k, [
+      { weekday: 2, opens: '18:00:00', closes: '23:00:00' },
+      { weekday: 3, opens: '12:00', closes: '15:00' },
+      { weekday: 3, opens: '18:00', closes: '23:00' },
+    ])
+    expect(hs).toContain('Segunda: fechado')
+    expect(hs).toContain('Terça: 18:00–23:00')
+    expect(hs).toContain('Quarta: 12:00–15:00, 18:00–23:00')
+    expect(hs).toContain('Domingo: fechado')
   })
 })
 

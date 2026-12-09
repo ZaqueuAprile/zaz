@@ -1,0 +1,101 @@
+import { useEffect, useRef, useState } from 'react'
+import { garantirRecorrencias } from '../fin/api'
+import { mesAtual, PADRAO_FUSO } from '../fin/mes'
+import type { FinAcesso } from '../fin/useFinAcesso'
+import Dre from './fin/Dre'
+import Fluxo from './fin/Fluxo'
+import Lancar from './fin/Lancar'
+import LivroCaixa from './fin/LivroCaixa'
+import Cardapio from './fin/Cardapio'
+import Configurar from './fin/Configurar'
+import Painel from './fin/Painel'
+import Socios from './fin/Socios'
+import Vendas from './fin/Vendas'
+import { useSession } from '../lib/session-context'
+import { getSupabase } from '../lib/supabase'
+
+const ABAS = [
+  { id: 'lancar', label: 'Lançar' },
+  { id: 'livro', label: 'Livro caixa' },
+  { id: 'vendas', label: 'Vendas' },
+  { id: 'painel', label: 'Painel' },
+  { id: 'dre', label: 'DRE' },
+  { id: 'fluxo', label: 'Fluxo de caixa' },
+  { id: 'socios', label: 'Sócios' },
+  { id: 'cardapio', label: 'Cardápio' },
+  { id: 'configurar', label: 'Configurar' },
+] as const
+
+async function fusoDoRestaurante(rid: string): Promise<string> {
+  try {
+    const r = await getSupabase()?.from('restaurants').select('timezone').eq('id', rid)
+    const tz = (r?.data as Array<{ timezone?: string }> | null | undefined)?.[0]?.timezone
+    return tz || PADRAO_FUSO
+  } catch {
+    return PADRAO_FUSO
+  }
+}
+
+export default function Financeiro({ aba, acesso, params = [] }: { aba?: string; acesso: FinAcesso; params?: string[] }) {
+  const { current, members } = useSession()
+  const nomeRestaurante = members?.find((m) => m.restaurantId === current?.restaurantId)?.name ?? ''
+  const rid = current?.restaurantId ?? null
+  const feitos = useRef(new Set<string>())
+  const [carregado, setCarregado] = useState<{ rid: string; tz: string } | null>(null)
+  const fuso = carregado && carregado.rid === rid ? carregado.tz : null
+
+  useEffect(() => {
+    if (!rid || !acesso.ver) return
+    let vivo = true
+    void (async () => {
+      const tz = await fusoDoRestaurante(rid)
+      if (vivo) setCarregado({ rid, tz })
+      const mes = mesAtual(tz)
+      const chave = `${rid}:${mes}`
+      if (vivo && !feitos.current.has(chave)) {
+        feitos.current.add(chave)
+        await garantirRecorrencias(rid, mes)
+      }
+    })()
+    return () => {
+      vivo = false
+    }
+  }, [rid, acesso.ver])
+
+  if (acesso.carregando) return <p className="muted">Carregando...</p>
+  if (!acesso.ver)
+    return (
+      <>
+        <div className="head"><h1>Financeiro</h1></div>
+        <p className="muted">O financeiro não foi liberado para a sua função. Fale com a dona.</p>
+      </>
+    )
+
+  const abas = ABAS.filter((a) => (a.id === 'socios' ? acesso.socios : a.id === 'configurar' ? acesso.admin : true))
+  const ativa = abas.find((a) => a.id === aba) ?? abas.find((a) => a.id === 'painel')!
+  return (
+    <>
+      <div className="head"><h1>Financeiro</h1></div>
+      <nav className="fin-tabs" aria-label="Seções do financeiro">
+        {abas.map((a) => (
+          <a key={a.id} href={`#/financeiro/${a.id}`} aria-current={a.id === ativa.id ? 'page' : undefined}>{a.label}</a>
+        ))}
+      </nav>
+      <section aria-label={ativa.label}>
+        {(ativa.id === 'lancar' || ativa.id === 'livro' || ativa.id === 'vendas' || ativa.id === 'painel' || ativa.id === 'dre' || ativa.id === 'fluxo' || ativa.id === 'cardapio' || ativa.id === 'socios' || ativa.id === 'configurar') && rid ? (
+          fuso ? (
+            ativa.id === 'lancar' ? <Lancar key={rid} rid={rid} timezone={fuso} admin={acesso.admin} />
+              : ativa.id === 'livro' ? <LivroCaixa key={`${rid}|${params.join('/')}`} rid={rid} timezone={fuso} mesInicial={params[0]} contaInicial={params[1]} />
+              : ativa.id === 'vendas' ? <Vendas key={rid} rid={rid} timezone={fuso} />
+              : ativa.id === 'dre' ? <Dre key={rid} rid={rid} timezone={fuso} semRetirada={current?.role === 'gerente'} admin={acesso.admin} nomeRestaurante={nomeRestaurante} />
+              : ativa.id === 'fluxo' ? <Fluxo key={rid} rid={rid} timezone={fuso} semSocios={current?.role === 'gerente'} />
+              : ativa.id === 'cardapio' ? <Cardapio key={rid} rid={rid} timezone={fuso} admin={acesso.admin} />
+              : ativa.id === 'configurar' ? <Configurar key={rid} rid={rid} timezone={fuso} />
+              : ativa.id === 'socios' ? <Socios key={rid} rid={rid} timezone={fuso} />
+              : <Painel key={rid} rid={rid} timezone={fuso} semRetirada={current?.role === 'gerente'} />
+          ) : <p className="muted">Carregando...</p>
+        ) : <p className="muted">Em construção</p>}
+      </section>
+    </>
+  )
+}
