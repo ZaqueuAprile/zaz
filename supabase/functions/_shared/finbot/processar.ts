@@ -59,7 +59,7 @@ async function processar(m: GroupMessage, id: string, restaurantId: string, deps
   try {
     await lancar(m, id, restaurantId, deps)
   } catch (e) {
-    const erro = e instanceof ErroMensagem ? e.message : 'Não consegui processar a mensagem.'
+    const erro = e instanceof ErroMensagem ? e.message : 'Não consegui ler o comprovante.'
     if (!(e instanceof ErroMensagem)) log('processar_falhou', { id, externalId: m.externalId, erro: e instanceof Error ? e.name : 'desconhecido' })
     try {
       await store.updateMessage(id, { status: 'erro', error: erro })
@@ -67,7 +67,6 @@ async function processar(m: GroupMessage, id: string, restaurantId: string, deps
       log('registrar_erro_falhou', { id, erro: e2 instanceof Error ? e2.name : 'desconhecido' })
     }
     await reagirNaMensagem(m, '❓', deps)
-    return
   }
 }
 
@@ -82,9 +81,11 @@ async function reagirNaMensagem(m: GroupMessage, emoji: string, deps: FinBotDeps
 async function lancar(m: GroupMessage, id: string, restaurantId: string, deps: FinBotDeps): Promise<void> {
   const { store } = deps
   const restaurante = await store.restaurant(restaurantId)
+  if (!restaurante) deps.log('restaurante_sem_fuso', { restaurantId })
   const fuso = restaurante?.timezone ?? FUSO_PADRAO
 
   let media: { bytes: Uint8Array; mimetype: string } | undefined
+  let entrada: { bytes: Uint8Array; mimetype: string } | undefined
   let receiptPath: string | null = null
   if (m.kind !== 'texto') {
     try {
@@ -99,6 +100,7 @@ async function lancar(m: GroupMessage, id: string, restaurantId: string, deps: F
       await store.updateMessage(id, { status: 'ignorada' })
       return
     }
+    entrada = { bytes: media.bytes, mimetype }
     receiptPath = `${restaurantId}/bot/${m.externalId}.${ext}`
     await store.uploadReceipt(receiptPath, media.bytes, mimetype)
     await store.updateMessage(id, { mediaPath: receiptPath })
@@ -106,7 +108,7 @@ async function lancar(m: GroupMessage, id: string, restaurantId: string, deps: F
 
   let leitura
   try {
-    leitura = await deps.ler({ media, texto: m.text, hoje: diaNoFuso(deps.now(), fuso) })
+    leitura = await deps.ler({ media: entrada, texto: m.text, hoje: diaNoFuso(deps.now(), fuso) })
   } catch {
     throw new ErroMensagem('Não consegui ler o comprovante.')
   }
@@ -139,9 +141,14 @@ async function lancar(m: GroupMessage, id: string, restaurantId: string, deps: F
   })
   if ('erro' in r) {
     if (r.erro === 'mes_fechado') throw new ErroMensagem('Mês fechado.')
-    throw new Error(r.detalhe ?? 'insert falhou')
+    deps.log('insert_lancamento_falhou', { id, restaurantId, detalhe: r.detalhe ?? null })
+    throw new Error('insert falhou')
   }
 
-  await store.updateMessage(id, { status: 'lancada', error: null, entryId: r.id, duplicateOf })
+  try {
+    await store.updateMessage(id, { status: 'lancada', error: null, entryId: r.id, duplicateOf })
+  } catch (e) {
+    deps.log('registrar_lancada_falhou', { id, entryId: r.id, erro: e instanceof Error ? e.name : 'desconhecido' })
+  }
   await reagirNaMensagem(m, '✅', deps)
 }

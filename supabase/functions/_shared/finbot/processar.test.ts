@@ -157,6 +157,7 @@ describe('handleFinBotWebhook', () => {
     downloadMedia.mockResolvedValue({ bytes: new Uint8Array([1]), mimetype: 'image/png; charset=binary' })
     await rodar(fixture.imagem)
     expect(msg().mediaPath).toBe(`${RID}/bot/3EB0IMG0001.png`)
+    expect(ler.mock.calls[0][0].media.mimetype).toBe('image/png')
     expect(msg().status).toBe('lancada')
   })
 
@@ -204,9 +205,22 @@ describe('handleFinBotWebhook', () => {
   it('exceção inesperada vira erro e nunca deixa a mensagem recebida', async () => {
     store.insertEntry = async () => { throw new Error('banco fora') }
     await rodar(fixture.imagem)
-    expect(msg().status).toBe('erro')
+    expect(msg()).toMatchObject({ status: 'erro', error: 'Não consegui ler o comprovante.' })
     expect(msg().processedAt).not.toBeNull()
     expect(react).toHaveBeenCalledWith(JID, '3EB0IMG0001', '❓')
+  })
+
+  it('falha ao gravar lancada depois do insert: não vira erro e reage ✅', async () => {
+    const orig = store.updateMessage.bind(store)
+    store.updateMessage = async (id, patch) => {
+      if (patch.status === 'lancada') throw new Error('db')
+      return orig(id, patch)
+    }
+    await rodar(fixture.imagem)
+    expect(store.lancamentos).toHaveLength(1)
+    expect(msg().status).toBe('recebida')
+    expect(react).toHaveBeenCalledWith(JID, '3EB0IMG0001', '✅')
+    expect(log).toHaveBeenCalledWith('registrar_lancada_falhou', expect.any(Object))
   })
 
   it('duplicado: lança e grava duplicate_of', async () => {
