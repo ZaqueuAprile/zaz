@@ -7,6 +7,7 @@ import type { Conta } from '../../aprile/app/src/fin/dre.ts'
 import type { DreGroup } from '../../aprile/app/src/fin/grupos.ts'
 import { normalizar, sugerirConta } from '../../aprile/app/src/fin/sugestao.ts'
 import { lerCardapio, lerConsumo, lerCustoFixo, lerDreMensal, lerLivroCaixa, lerMapa, norm } from './leitores.ts'
+
 import type { Consumo, CustoFixo, LinhaLivro, MesDre, MesMapa, Pendencia, PratoPlanilha } from './tipos.ts'
 
 export interface Periodo {
@@ -98,6 +99,23 @@ export function chaveTexto(texto: string): string {
   return normalizar(texto) || texto.trim().toLowerCase()
 }
 
+/** Alvo especial de uma linha do DRE que é venda por forma de pagamento (vem do mapa, não vira lançamento). */
+export const PREFIXO_VENDAS = 'vendas:'
+export const ehAlvoDeVendas = (folha: string | null | undefined): boolean => !!folha && folha.startsWith(PREFIXO_VENDAS)
+
+/** "Dinheiro", "PIX/Transferência", "Cartão de Débito"... → forma de pagamento das vendas; senão null. */
+export function formaDeVendas(rotulo: string): string | null {
+  const n = norm(rotulo).replace(/[^A-Z0-9 /]/g, ' ').replace(/\s+/g, ' ').trim()
+  if (/^(TAXA|TARIFA|ANTECIPACAO|RECEBIMENTO|SERVICO|DEVOLUCAO|PAGAMENTO)/.test(n)) return null
+  if (n.includes('FIADO')) return 'fiado'
+  if (n.includes('EXTERNA') || n.includes('EVENTO')) return 'externa'
+  if (n.includes('PIX')) return 'pix'
+  if (n.includes('DEBITO')) return 'debito'
+  if (n.includes('CREDITO')) return 'credito'
+  if (n === 'DINHEIRO' || n === 'VENDAS EM DINHEIRO' || n === 'VENDAS DINHEIRO') return 'dinheiro'
+  return null
+}
+
 const mesDe = (dia: string): string => `${dia.slice(0, 7)}-01`
 
 export function mesesComLivro(dados: DadosPlanilha): Set<string> {
@@ -146,7 +164,8 @@ export function montarLigacao(dados: DadosPlanilha, abas: Abas, plano: PlanoRest
       const k = chaveTexto(x.rotulo)
       if (vistos.has(k)) continue
       vistos.add(k)
-      dreLinhas.push({ rotulo: x.rotulo, ...sugerir(x.rotulo) })
+      const forma = formaDeVendas(x.rotulo)
+      dreLinhas.push({ rotulo: x.rotulo, ...(forma ? { folha: `${PREFIXO_VENDAS}${forma}`, sugestao: `${PREFIXO_VENDAS}${forma}` } : sugerir(x.rotulo)) })
     }
   }
   const fixos: Ligacao['custoFixo'] = []
@@ -213,6 +232,44 @@ export function detectarAbas(nomes: string[], ano: number): Abas {
     anoMapa: ano,
     periodoCardapio: null,
   }
+}
+
+function seguro<T>(f: () => T, vazio: T): T {
+  try {
+    return f()
+  } catch {
+    return vazio
+  }
+}
+
+/**
+ * Escolhe cada aba pelo conteúdo: a que o leitor entende e que devolve mais itens. O nome só desempata
+ * (FLUXO/LIVRO/CAIXA, MAPA, DRE...). Sem conteúdo reconhecível, cai no palpite por nome.
+ */
+export function detectarAbasPorConteudo(wb: Workbook, ano?: number): Abas {
+  const nomes = wb.worksheets.map((w) => w.name)
+  const porNome = detectarAbas(nomes, ano ?? new Date().getFullYear())
+  const usadas = new Set<string>()
+  const escolher = (pontua: (ws: Worksheet) => number, nomeBom: (n: string) => boolean): string | null => {
+    let melhor: { nome: string; pts: number; bom: boolean } | null = null
+    for (const ws of wb.worksheets) {
+      if (usadas.has(ws.name)) continue
+      const pts = seguro(() => pontua(ws), 0)
+      if (pts <= 0) continue
+      const c = { nome: ws.name, pts, bom: nomeBom(norm(ws.name)) }
+      if (!melhor || c.pts > melhor.pts || (c.pts === melhor.pts && c.bom && !melhor.bom)) melhor = c
+    }
+    if (melhor) usadas.add(melhor.nome)
+    return melhor?.nome ?? null
+  }
+  const livro = escolher((ws) => lerLivroCaixa(ws).itens.length, (n) => n.includes('FLUXO')) ?? porNome.livro
+  const wsLivro = livro ? wb.getWorksheet(livro) : undefined
+  const anoMapa = ano ?? anoDosDados({ ...dadosVazios(), livro: wsLivro ? seguro(() => lerLivroCaixa(wsLivro).itens, []) : [] })
+  const mapa = escolher((ws) => lerMapa(ws, anoMapa).itens.reduce((s, m) => s + m.dias.length, 0), (n) => n.includes('MAPA')) ?? porNome.mapa
+  const dre = escolher((ws) => lerDreMensal(ws).itens.reduce((s, m) => s + m.linhas.length, 0), (n) => /\bDRE\b/.test(n)) ?? porNome.dre
+  const cardapio = escolher((ws) => lerCardapio(ws).itens.length, (n) => n.includes('CARDAPIO')) ?? porNome.cardapio
+  const custoFixo = escolher((ws) => lerCustoFixo(ws).itens.length, (n) => n.includes('FIXO')) ?? porNome.custoFixo
+  return { ...porNome, livro, mapa, dre, cardapio, custoFixo, anoMapa }
 }
 
 const PERIODO = /(\d{2})\/(\d{2})\/(\d{4})\s*a\s*(\d{2})\/(\d{2})\/(\d{4})/i

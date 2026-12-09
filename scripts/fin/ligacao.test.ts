@@ -5,6 +5,7 @@ import {
   dadosVazios,
   dentroDoRepositorio,
   detectarAbas,
+  detectarAbasPorConteudo,
   lerPeriodoCardapio,
   montarLigacao,
   pendenciasDeVendas,
@@ -150,5 +151,70 @@ describe('abas e relatório', () => {
     ws.addRow(['Data Inicial', '01/07/2025 a 01/07/2026'])
     expect(lerPeriodoCardapio(ws)).toEqual({ inicio: '2025-07-01', fim: '2026-07-01' })
     expect(lerPeriodoCardapio(new ExcelJS.Workbook().addWorksheet('x'))).toBeNull()
+  })
+})
+
+describe('detectarAbasPorConteudo', () => {
+  const d = (dia: number) => new Date(Date.UTC(2026, 5, dia))
+  function pasta() {
+    const wb = new ExcelJS.Workbook()
+    // Isca: nome parece livro, mas o layout é outro (sem o cabeçalho do livro caixa).
+    for (const nome of ['Regime Caixa', 'Cópia de Regime Caixa']) {
+      const r = wb.addWorksheet(nome)
+      r.addRow(['Resumo'])
+      r.addRow(['Mês', 'Total'])
+      r.addRow(['JUNHO', 1000])
+    }
+    const f = wb.addWorksheet('Fluxo')
+    f.addRow([' data ', 'Descrição', 'Saída', 'Entrada', 'Saldo', 'Pagamento', 'Forma', 'Classificação'])
+    f.addRow(['JUNHO'])
+    f.addRow([d(10), 'Feira', 50, null, null, null, 'P', 'Insumos'])
+    f.addRow([d(11), 'Luz', 30, null, null, null, 'P', 'Luz'])
+    const m = wb.addWorksheet('Faturamento')
+    m.addRow(['JUNHO'])
+    m.addRow(['PRIMEIRA SEMANA', 100, 200])
+    const c = wb.addWorksheet('Pratos')
+    c.addRow(['Itens', 'Quant', 'Valor Total', 'Cardápio novo', 'Ficha técnica'])
+    c.addRow(['Nhoque', 3, 30, 10, 4])
+    return wb
+  }
+
+  it('escolhe o livro pelo conteúdo, não pelo nome', () => {
+    const a = detectarAbasPorConteudo(pasta(), 2026)
+    expect(a.livro).toBe('Fluxo')
+    expect(a.mapa).toBe('Faturamento')
+    expect(a.cardapio).toBe('Pratos')
+  })
+
+  it('empate de conteúdo: prefere o nome com FLUXO', () => {
+    const wb = pasta()
+    const g = wb.addWorksheet('Livro velho')
+    g.addRow([' data ', 'Descrição', 'Saída', 'Entrada'])
+    g.addRow(['JUNHO'])
+    g.addRow([d(10), 'a', 50, null])
+    g.addRow([d(11), 'b', 30, null])
+    expect(detectarAbasPorConteudo(wb, 2026).livro).toBe('Fluxo')
+  })
+
+  it('sem conteúdo reconhecível, volta para o nome', () => {
+    const wb = new ExcelJS.Workbook()
+    wb.addWorksheet('Livro Caixa').addRow(['nada'])
+    expect(detectarAbasPorConteudo(wb, 2026).livro).toBe('Livro Caixa')
+  })
+})
+
+describe('linhas de vendas do DRE', () => {
+  it('rótulos por forma de pagamento viram vendas:<forma>, sem virar folha', () => {
+    const rot = ['Dinheiro', 'PIX/Transferência', 'Cartão de Débito', 'Cartão de Crédito', 'Vendas do Fiado', 'Vendas externas (eventos)', 'Taxa de Pix', 'Recebimento de fiado', 'Aluguel']
+    const dados: DadosPlanilha = { ...dadosVazios(), dre: [{ month: '2026-05-01', linhas: rot.map((r, i) => ({ rotulo: r, linha: i + 3, cents: 100 })) }] }
+    const l = montarLigacao(dados, abas, plano())
+    const f = Object.fromEntries(l.dreLinhas.map((x) => [x.rotulo, x.folha]))
+    expect(f).toMatchObject({
+      Dinheiro: 'vendas:dinheiro', 'PIX/Transferência': 'vendas:pix', 'Cartão de Débito': 'vendas:debito',
+      'Cartão de Crédito': 'vendas:credito', 'Vendas do Fiado': 'vendas:fiado', 'Vendas externas (eventos)': 'vendas:externa',
+      Aluguel: 'Aluguel',
+    })
+    expect(String(f['Taxa de Pix'])).not.toMatch(/^vendas:/)
+    expect(String(f['Recebimento de fiado'])).not.toMatch(/^vendas:/)
   })
 })

@@ -54,3 +54,30 @@ describe('conferir', () => {
     expect(r).toEqual([{ month: '2026-06-01', linha: 'Luz', planilha: 0, hub: 300, diferenca: 300 }])
   })
 })
+
+describe('conferir: receita bruta por forma de pagamento', () => {
+  const lig2 = {
+    dreLinhas: [
+      { rotulo: 'Dinheiro', folha: 'vendas:dinheiro', sugestao: null },
+      { rotulo: 'PIX/Transferência', folha: 'vendas:pix', sugestao: null },
+      { rotulo: 'Vendas do Fiado', folha: 'vendas:fiado', sugestao: null },
+      { rotulo: 'Serviço 10% (-)', folha: null, sugestao: null },
+    ],
+  } as unknown as Ligacao
+  const planilha = [{
+    month: '2026-06-01',
+    linhas: [
+      { rotulo: 'Dinheiro', linha: 3, cents: 10000 },
+      { rotulo: 'PIX/Transferência', linha: 4, cents: 5000 },
+      { rotulo: 'Vendas do Fiado', linha: 5, cents: 1000 },
+      { rotulo: 'Serviço 10% (-)', linha: 6, cents: 1600 },
+    ],
+  }]
+  const rodar = (bruta: number) => conferir(new Map([['2026-06-01', hub(bruta)]]), planilha, lig2, { contas, porFolha: new Map() })
+  it('soma das linhas de forma bate com o mapa: sem diferença', () => {
+    expect(rodar(16000)).toEqual([])
+  })
+  it('1 centavo a menos no Hub aparece', () => {
+    expect(rodar(15999)).toEqual([{ month: '2026-06-01', linha: 'Receita bruta', planilha: 16000, hub: 15999, diferenca: -1 }])
+  })
+})

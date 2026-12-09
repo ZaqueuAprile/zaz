@@ -15,10 +15,9 @@ import { contasDeDb, type ContaDb } from '../../aprile/app/src/fin/dados.ts'
 import { conferir } from './conferir.ts'
 import { ErroGravacao, gravar, planejar, totaisHub } from './gravar.ts'
 import {
-  anoDosDados, csvPendencias, dadosVazios, dentroDoRepositorio, detectarAbas, lerPlanilha, montarLigacao,
+  csvPendencias, dentroDoRepositorio, detectarAbasPorConteudo, lerPlanilha, montarLigacao,
   pendenciasDeVendas, resumoPendencias, type Ligacao, type PlanoRestaurante,
 } from './ligacao.ts'
-import { lerLivroCaixa } from './leitores.ts'
 import type { Pendencia } from './tipos.ts'
 
 const RAIZ = resolve(dirname(fileURLToPath(import.meta.url)), '../..')
@@ -64,11 +63,7 @@ async function ler(db: SupabaseClient, v: Record<string, string | boolean | unde
   const saida = resolve(String(v.saida))
   if (dentroDoRepositorio(saida, RAIZ)) console.warn(`ATENÇÃO: ${AVISO_REPO}`)
   const wb = await abrir(String(v.arquivo))
-  let abas = detectarAbas(wb.worksheets.map((w) => w.name), v.ano ? Number(v.ano) : new Date().getFullYear())
-  if (!v.ano && abas.livro) {
-    const ws = wb.getWorksheet(abas.livro)
-    if (ws) abas = { ...abas, anoMapa: anoDosDados({ ...dadosVazios(), livro: lerLivroCaixa(ws).itens }) }
-  }
+  let abas = detectarAbasPorConteudo(wb, v.ano ? Number(v.ano) : undefined)
   const dados = lerPlanilha(wb, abas)
   abas = { ...abas, periodoCardapio: dados.periodoCardapio }
   const plano = await carregarPlano(db, String(v.restaurante))

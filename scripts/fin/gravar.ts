@@ -5,7 +5,7 @@ import { ultimoDia } from '../../aprile/app/src/fin/dados.ts'
 import { buildDre, type Conta, type MesDados, type ResultadoDre } from '../../aprile/app/src/fin/dre.ts'
 import { normalizar } from '../../aprile/app/src/fin/sugestao.ts'
 import {
-  chaveTexto, ehFolhaDeVendas, folhasDoPlano, METODOS, type DadosPlanilha, type FolhaPlano, type Ligacao, type Periodo,
+  chaveTexto, ehAlvoDeVendas, ehFolhaDeVendas, folhasDoPlano, METODOS, type DadosPlanilha, type FolhaPlano, type Ligacao, type Periodo,
 } from './ligacao.ts'
 import { norm } from './leitores.ts'
 import type { Pendencia } from './tipos.ts'
@@ -140,6 +140,7 @@ export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; cont
     for (const l of mes.linhas) {
       lidasDre++
       const lig = dreFolha.get(l.rotulo)
+      if (ehAlvoDeVendas(lig?.folha)) continue // vendas por forma: vêm dos dias do mapa
       const folha = lig?.folha ? porNome.get(norm(lig.folha)) : undefined
       if (!folha) {
         pendencias.push({ aba: abaDre, linha: l.linha, motivo: 'Linha do DRE sem folha', texto: l.rotulo })

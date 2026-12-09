@@ -70,6 +70,22 @@ describe('planejar', () => {
     expect(p.meses).toEqual([{ month: '2026-06-01', orders: 120, ticket_salao_cents: 6500 }])
   })
 
+  it('pedidos e ticket do mapa vão para fin_months, mesmo só um dos dois', () => {
+    const dados: DadosPlanilha = {
+      ...dadosVazios(),
+      mapa: [
+        { month: '2026-06-01', dias: [], pedidos: 120, ticket: null },
+        { month: '2026-07-01', dias: [], pedidos: null, ticket: 6500 },
+        { month: '2026-08-01', dias: [], pedidos: null, ticket: null },
+      ],
+    }
+    const p = planejar({ dados, ligacao: ligacaoDe(dados), contas })
+    expect(p.meses).toEqual([
+      { month: '2026-06-01', orders: 120, ticket_salao_cents: null },
+      { month: '2026-07-01', orders: null, ticket_salao_cents: 6500 },
+    ])
+  })
+
   it('mês resumido grava uma linha por folha do DRE no último dia, sem repetir as vendas', () => {
     const dados: DadosPlanilha = {
       ...dadosVazios(),

@@ -1,7 +1,7 @@
 // Conferência: o DRE que o Hub calcula com o que foi (ou será) gravado, contra o DRE da planilha.
 // Mostra só as diferenças, por linha-folha ligada a uma folha, mais a receita bruta.
 import type { Conta, ResultadoDre } from '../../aprile/app/src/fin/dre.ts'
-import { ehFolhaDeVendas, folhasDoPlano, type Ligacao } from './ligacao.ts'
+import { ehAlvoDeVendas, ehFolhaDeVendas, folhasDoPlano, type Ligacao } from './ligacao.ts'
 import type { MesDre } from './tipos.ts'
 
 export interface Diferenca {
@@ -40,7 +40,7 @@ export function conferir(
     let planilhaReceita = 0
     let temReceita = false
     for (const [f, c] of planilha) {
-      if (vendas.has(f)) {
+      if (vendas.has(f) || ehAlvoDeVendas(f)) {
         planilhaReceita += c
         temReceita = true
       }
@@ -49,7 +49,7 @@ export function conferir(
       const hub = dreHub.get(mes.month)?.receitaBruta ?? 0
       if (hub !== planilhaReceita) linhas.push({ month: mes.month, linha: LINHA_RECEITA_BRUTA, planilha: planilhaReceita, hub, diferenca: hub - planilhaReceita })
     }
-    for (const f of [...folhasDaPlanilha].filter((x) => !vendas.has(x)).sort((a, b) => a.localeCompare(b))) {
+    for (const f of [...folhasDaPlanilha].filter((x) => !vendas.has(x) && !ehAlvoDeVendas(x)).sort((a, b) => a.localeCompare(b))) {
       const p = planilha.get(f) ?? 0
       const h = hubFolhas.get(f) ?? 0
       if (p !== h) linhas.push({ month: mes.month, linha: f, planilha: p, hub: h, diferenca: h - p })
