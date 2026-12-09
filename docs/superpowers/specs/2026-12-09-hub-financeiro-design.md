@@ -32,7 +32,7 @@ A Aprile vende isso como serviço. A importação do histórico e a conferência
    - Reputação.
    - Calendário de temporada.
    - Open Finance.
-   - Ficha técnica e margem por prato.
+   - Ficha técnica por ingrediente (o custo por prato já entra no projeto 1).
 
 O projeto 1 já deixa os campos que os projetos 2 e 3 vão usar: origem do lançamento, situação "a conferir" e comprovante anexo.
 
@@ -59,12 +59,15 @@ O projeto 1 já deixa os campos que os projetos 2 e 3 vão usar: origem do lanç
   - Cada nome usado nas planilhas ou no lançamento ("Bebodas alcoólicas", "Hortifruit e hortaliça bar") fica ligado a uma conta.
   - O Hub sugere a conta pelo nome do fornecedor ou pela descrição, com base nos lançamentos anteriores do mesmo restaurante.
 
+- **Conta dos sócios.** Aportes, empréstimos, devoluções, consumo ("notinhas") e pró-labore de cada sócio, com o saldo de cada um por mês.
+- **Engenharia de cardápio.** Preço, custo, margem e popularidade de cada prato, com a classificação na matriz (estrela, burro de carga, quebra-cabeça, cão).
+
 ## Fora deste projeto
 
 - **Leitura de fotos pelo WhatsApp** (projeto 2). Aqui só o anexo manual de comprovante.
 - **Notas da SEFAZ** (projeto 3).
 - **Orçamento e previsão (forecast) por mês.** As planilhas têm a área, mas ela está vazia.
-- **Ficha técnica e margem por prato.**
+- **Ficha técnica por ingrediente** (receita, rendimento, preço de cada insumo). Aqui o custo de cada prato é um número só, como na planilha dela.
 - **Conciliação bancária.**
 - **Emissão de nota fiscal**, ou qualquer coisa fiscal ou contábil oficial. Isto é gerencial. O contador continua com o fiscal.
 
@@ -173,6 +176,29 @@ São três níveis, iguais à planilha: **grupo do DRE → conta → folha**. Os
   - Toda alteração ou exclusão de lançamento, em qualquer mês, grava quem, quando e o antes e depois.
 - **Lançamentos "a conferir" e "descartados"** não entram em nenhum painel.
 
+### Conta dos sócios (decidido pelo dono; detalhes são decisão minha)
+
+- Cada sócio é cadastrado em Configurar e ganha a sua folha de pró-labore.
+- O lançamento leva o sócio sempre que a folha for: aporte, empréstimo do sócio, devolução de empréstimo, consumo dos sócios, pró-labore ou distribuição de lucro. Sem sócio, não grava.
+- **Saldo do sócio** = aportes + empréstimos dele − devoluções − consumo. É o que a planilha faz no bloco "APORTE × NOTINHAS". O pró-labore e a distribuição aparecem na tela, mas não entram no saldo, como na planilha.
+- **Consumo do sócio.** A "notinha" é registrada com valor, data e sócio. No DRE entra em "consumo dos sócios" (dedução) e não mexe no caixa, porque não entrou dinheiro.
+- **Quem vê:** só a dona e o suporte. A gerente nunca vê, mesmo com o financeiro liberado.
+
+### Engenharia de cardápio (decidido pelo dono; detalhes são decisão minha)
+
+- **Cada prato tem:** nome, categoria, preço de venda e custo, sendo que o custo é um valor só, como na coluna "Ficha Técnica" dela. Preço e custo guardam histórico com data de início, e o cálculo de um período usa o valor que valia nele.
+- **Quantidades vendidas** vêm da exportação de produtos vendidos do Saipos, por período. O histórico de 01/07/2025 a 01/07/2026 vem da planilha.
+- **Por prato:**
+  - CMV % = custo ÷ preço;
+  - margem = preço − custo;
+  - participação nas vendas = quantidade ÷ total da categoria.
+- **Matriz**, dentro de cada categoria:
+  - O prato é **popular** se a participação for ≥ 70% da participação média (1 ÷ número de pratos da categoria).
+  - O prato é **rentável** se a margem for ≥ a margem média ponderada pelas quantidades da categoria.
+  - Popular e rentável = estrela. Popular e não rentável = burro de carga. Rentável e não popular = quebra-cabeça. Nem um nem outro = cão.
+- **O "custo unitário fixo" da planilha fica de fora.** Ele rateia as despesas fixas por prato, e essas despesas já estão no DRE. A tela mostra a margem bruta (preço − custo).
+- **Prato sem custo** aparece na lista marcado "sem custo" e fica fora da matriz.
+
 ## Telas (aba Financeiro)
 
 Tudo funciona a partir de 360 px. O lançamento é pensado para o celular, e os painéis rolam na horizontal só dentro das tabelas.
@@ -194,7 +220,15 @@ Tudo funciona a partir de 360 px. O lançamento é pensado para o celular, e os 
    - Botão "Fechar mês" (dona e suporte).
 6. **Fluxo de caixa.**
    - Resumo do mês por conta, como na aba "Fluxo de caixa resumo", e a linha do previsto para 35 dias.
-7. **Configurar**, só para dona e suporte:
+7. **Sócios**, só para dona e suporte.
+   - Saldo de cada sócio no mês e acumulado, com os movimentos que o compõem.
+   - Botão rápido "notinha" (sócio, valor, data).
+8. **Cardápio.**
+   - Matriz por categoria e tabela de pratos (preço, custo, CMV %, margem, quantidade, classificação).
+   - Editar preço e custo; importar a exportação de produtos do Saipos por período.
+   - A gerente liberada vê e não edita.
+9. **Configurar**, só para dona e suporte:
+   - sócios;
    - plano de contas, incluindo uma folha de pró-labore por sócio;
    - metas;
    - despesas fixas recorrentes;
@@ -235,10 +269,16 @@ Tudo funciona a partir de 360 px. O lançamento é pensado para o celular, e os 
 - **O DRE de junho em diante foi somado à mão** a partir do livro caixa (células como `=620.49+351.18`). É aqui que o relatório de diferenças importa: cada diferença sai com os lançamentos envolvidos.
 - **Indicadores quebrados.** Os indicadores do DRE dela apontam para linhas erradas, e a produtividade usa 13 funcionários fixo. O Hub usa as fórmulas certas (as do Bossa). O ticket médio digitado por ela entra como dado do mês.
 - **Datas com ano errado** (uma linha em 2023 e outra em 2027 no meio de 2026). Toda data fora do bloco do mês em que está vai para pendências.
-- **Sócios.** São cinco pessoas com aportes, "notinhas" de consumo (abas "Consumo Grasi" e "Consumo Elaine", e a aba "Consumo viko", que é citada mas não existe mais) e empréstimos lançados como entrada com a classificação "Pró-labore". Ver a pergunta em aberto abaixo.
+- **Sócios.** São cinco pessoas com aportes, "notinhas" de consumo (abas "Consumo Grasi" e "Consumo Elaine", e a aba "Consumo viko", que é citada mas não existe mais) e empréstimos lançados como entrada com a classificação "Pró-labore".
+  - O arquivo de ligação diz de que sócio é cada aba de consumo. Hoje a aba "Consumo Grasi" é somada como Loredano.
+  - Uma entrada com classificação de pró-labore vira "empréstimo do sócio".
+  - Uma referência à aba que não existe vai para pendências.
 - **Fica de fora:** "Orçamento" e "Forecast" (quase vazios, com `#REF!`) e "Análise Comparativa" (um único mês, abril de 2024, num modelo antigo).
 - **Metas.** A aba "Metas" dela só tem os nomes das categorias, sem faixas. *Decisão minha:* as faixas do Bossa servem de padrão para os dois, e cada dona edita as suas.
-- **Cardápio.** São 128 pratos, 114 deles com custo de ficha técnica, quantidade vendida no ano e margem. Ver a pergunta em aberto abaixo.
+- **Cardápio.** São 128 pratos, 114 deles com custo, quantidade e valor vendidos de 01/07/2025 a 01/07/2026.
+  - Viram pratos com preço e custo, mais um período de vendas com essas quantidades.
+  - As letras das colunas A (N/F) e B (A, B, D, E, K, M, R, S) parecem categoria. O arquivo de ligação diz o que cada uma é, e a Aprile confirma com a dona.
+  - Algumas fórmulas de margem das últimas linhas estão invertidas. O Hub recalcula tudo e não importa margens.
 
 ## Dados (Supabase, mesmo projeto do Hub)
 
@@ -256,6 +296,9 @@ Tudo funciona a partir de 360 px. O lançamento é pensado para o celular, e os 
 - **`fin_settings`**: restaurante, metas (faixas), saldo inicial e financeiro liberado à gerente (sim ou não).
 - **`fin_months`**: restaurante, mês, número de funcionários, fechado (quem e quando), e o histórico de reaberturas com motivo.
 - **`fin_audit`**: cada alteração ou exclusão de lançamento, com quem, quando, antes e depois.
+- **`fin_partners`**: restaurante, nome, ativo. `fin_entries` ganha o sócio (opcional, obrigatório nas folhas de sócio).
+- **`menu_items`**: restaurante, nome, categoria, código do Saipos (opcional), ativo. **`menu_item_prices`**: prato, desde, preço e custo.
+- **`menu_sales`**: restaurante, prato, início e fim do período, quantidade, valor e a importação de onde veio. Reimportar o mesmo período substitui.
 - **`fin_imports`**: registro de cada importação (vendas ou histórico): arquivo, período, linhas lidas, gravadas e com pendência.
 
 Os cálculos dos painéis ficam em funções SQL (`security definer`, com checagem de função como no resto do Hub) ou em views com RLS. Assim o app só desenha e a regra fica num lugar só.
@@ -276,10 +319,13 @@ Os cálculos dos painéis ficam em funções SQL (`security definer`, com checag
 - A gerente, mesmo liberada, não vê pró-labore.
 - Desenho aprovado em 09/12/2026, antes da conferência das abas do Seu Beira Mar.
 
-## Em aberto (com o dono)
+- Conta dos sócios e engenharia de cardápio entram neste projeto.
 
-1. **Conta dos sócios.** O Seu Beira Mar acompanha, por sócio, os aportes, as "notinhas" de consumo e os empréstimos. Proposta: cada lançamento desses leva o nome do sócio, e uma tela "Sócios" mostra o saldo de cada um por mês.
-2. **Engenharia de cardápio.** A aba "Cardápio" do Seu Beira Mar já tem o custo de 114 pratos. Proposta: trazer a engenharia de cardápio para este projeto, com o custo importado da planilha e as quantidades vindas da exportação do Saipos, em vez de deixá-la para o projeto 4.
+## Depende do dono antes de construir os leitores
+
+- Exportação de **vendas** do Saipos de cada restaurante (para o leitor de vendas diárias).
+- Exportação de **produtos vendidos** do Saipos (para o leitor do cardápio).
+Sem elas, o resto do projeto anda, e as telas aceitam digitação.
 
 ## Deixado para quem constrói
 
