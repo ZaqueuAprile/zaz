@@ -32,6 +32,7 @@ export interface DepsCertificado {
   log: (e: string, d: Record<string, unknown>) => void
 }
 
+const soDigitos = (s: string) => s.replace(/\D/g, '')
 const erro = (status: number, error: string): HttpResult => ({ status, body: { error } })
 const recusa = (motivo: string): HttpResult => ({ status: 422, body: { erro: motivo } })
 
@@ -72,6 +73,8 @@ export async function handleCertificado(body: unknown, deps: DepsCertificado): P
 
   const restaurante = await deps.store.restaurante(rid)
   if (!restaurante) return erro(404, 'not_found')
+
+  if (soDigitos(restaurante.cnpj ?? '').length < 8) return recusa('Cadastre o CNPJ do restaurante antes')
 
   const senha = b.senha as string
   try {

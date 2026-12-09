@@ -8,13 +8,13 @@ const CNPJ = '12345678000199'
 const R = '11111111-1111-4111-8111-111111111111'
 const CHAVE = btoa(String.fromCharCode(...new Uint8Array(32).fill(7)))
 
-interface Opcoes { cn: string; fim?: Date; san?: string }
+interface Opcoes { cn: string; ini?: Date; fim?: Date; san?: string; algo?: '3des' | 'aes256' }
 
 function gerarPfx(keys: forge.pki.rsa.KeyPair, o: Opcoes, senha = SENHA): Uint8Array {
   const cert = forge.pki.createCertificate()
   cert.publicKey = keys.publicKey
   cert.serialNumber = '01'
-  cert.validity.notBefore = new Date('2025-01-01T00:00:00Z')
+  cert.validity.notBefore = o.ini ?? new Date('2025-01-01T00:00:00Z')
   cert.validity.notAfter = o.fim ?? new Date('2027-06-30T12:00:00Z')
   const attrs = [{ name: 'commonName', value: o.cn }]
   cert.setSubject(attrs)
@@ -30,7 +30,7 @@ function gerarPfx(keys: forge.pki.rsa.KeyPair, o: Opcoes, senha = SENHA): Uint8A
     cert.setExtensions([{ id: '2.5.29.17', name: 'subjectAltName', altNames: [], value: A.toDer(san).getBytes() } as never])
   }
   cert.sign(keys.privateKey, forge.md.sha256.create())
-  const p12 = forge.pkcs12.toPkcs12Asn1(keys.privateKey, [cert], senha, { algorithm: '3des' })
+  const p12 = forge.pkcs12.toPkcs12Asn1(keys.privateKey, [cert], senha, { algorithm: o.algo ?? '3des' })
   const der = forge.asn1.toDer(p12).getBytes()
   return Uint8Array.from(der, (c) => c.charCodeAt(0))
 }
@@ -39,12 +39,18 @@ let pfx: Uint8Array
 let pfxSan: Uint8Array
 let pfxSemCnpj: Uint8Array
 let pfxVencido: Uint8Array
+let pfxFuturo: Uint8Array
+let pfxAcento: Uint8Array
+const SENHA_ACENTO = 'sênha-çã'
 
 beforeAll(() => {
   const keys = forge.pki.rsa.generateKeyPair({ bits: 1024 })
   pfx = gerarPfx(keys, { cn: `EMPRESA TESTE:${CNPJ}` })
   pfxSan = gerarPfx(keys, { cn: 'EMPRESA SAN', san: '98765432000110' })
   pfxSemCnpj = gerarPfx(keys, { cn: 'FULANO DE TAL' })
+  pfxFuturo = gerarPfx(keys, { cn: `EMPRESA TESTE:${CNPJ}`, ini: new Date('2027-01-01T00:00:00Z'), fim: new Date('2028-01-01T00:00:00Z') })
+  // como o OpenSSL faz: a senha entra em UTF-8
+  pfxAcento = gerarPfx(keys, { cn: `EMPRESA TESTE:${CNPJ}`, algo: 'aes256' }, forge.util.encodeUtf8(SENHA_ACENTO))
   pfxVencido = gerarPfx(keys, { cn: `EMPRESA TESTE:${CNPJ}`, fim: new Date('2026-01-10T00:00:00Z') })
 }, 60_000)
 
@@ -90,6 +96,12 @@ describe('abrirPfx', () => {
     expect(c.titular).toBe('EMPRESA SAN')
   })
 
+  it('senha com acento em pfx moderno (AES) abre pelo retry em UTF-8; senha errada continua errada', () => {
+    expect(abrirPfx(pfxAcento, SENHA_ACENTO).cnpj).toBe(CNPJ)
+    expect(() => abrirPfx(pfxAcento, 'sênha-errada')).toThrow('Senha errada')
+    expect(() => abrirPfx(pfxAcento, 'senha-sem-acento')).toThrow('Senha errada')
+  })
+
   it('senha errada, arquivo que não é pfx, sem CNPJ', () => {
     expect(() => abrirPfx(pfx, 'errada')).toThrow(new ErroCertificado('Senha errada'))
     expect(() => abrirPfx(new TextEncoder().encode('isto não é um certificado'), SENHA)).toThrow('Arquivo não é um certificado A1')
@@ -98,12 +110,13 @@ describe('abrirPfx', () => {
 })
 
 describe('conferirCertificado', () => {
-  const c: Certificado = { cnpj: CNPJ, titular: 'X', validoAte: '2027-06-30', certPem: '', keyPem: '' }
+  const c: Certificado = { cnpj: CNPJ, titular: 'X', validoDe: '2025-01-01', validoAte: '2027-06-30', certPem: '', keyPem: '' }
   it('mesma raiz (filial) passa; outra raiz, vencido e sem CNPJ não', () => {
     expect(conferirCertificado(c, '12345678000270', '2026-12-10')).toBeNull()
     expect(conferirCertificado(c, '99999999000100', '2026-12-10')).toBe('Certificado de outra empresa')
     expect(conferirCertificado(c, CNPJ, '2027-07-01')).toBe('Certificado vencido')
     expect(conferirCertificado(c, CNPJ, '2027-06-30')).toBeNull()
+    expect(conferirCertificado(c, CNPJ, '2024-12-31')).toBe('Certificado ainda não é válido')
     expect(conferirCertificado(c, '', '2026-12-10')).toBe('Cadastre o CNPJ do restaurante antes')
   })
 })
@@ -165,7 +178,14 @@ describe('handleCertificado', () => {
     expect(await motivo(deps(), pfxVencido)).toBe('Certificado vencido')
     expect(await motivo(deps(true, '99999999000100'), pfx)).toBe('Certificado de outra empresa')
     expect(await motivo(deps(true, null), pfx)).toBe('Cadastre o CNPJ do restaurante antes')
+    expect(await motivo(deps(), pfxFuturo)).toBe('Certificado ainda não é válido')
     expect(await motivo(deps(), pfxSemCnpj)).toBe('Certificado sem CNPJ')
+    const sem = deps(true, null)
+    const abrir = vi.spyOn(forge.pkcs12, 'pkcs12FromAsn1')
+    abrir.mockClear()
+    expect(await motivo(sem, pfx)).toBe('Cadastre o CNPJ do restaurante antes')
+    expect(abrir).not.toHaveBeenCalled() // checado antes de abrir o pfx
+    abrir.mockRestore()
     const d = deps()
     expect(await motivo(d, new Uint8Array(50 * 1024 + 1))).toBe('Arquivo grande demais')
     expect(d.salvos).toHaveLength(0)

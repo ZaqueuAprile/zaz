@@ -12,6 +12,8 @@ export class ErroCertificado extends Error {
 export interface Certificado {
   cnpj: string
   titular: string
+  /** Início da validade, AAAA-MM-DD (UTC). */
+  validoDe: string
   /** Fim da validade, AAAA-MM-DD (UTC). */
   validoAte: string
   certPem: string
@@ -98,15 +100,23 @@ function dadosDoCert(cert: forge.pki.Certificate): { cnpj: string; titular: stri
 
 export function abrirPfx(pfx: Uint8Array, senha: string): Certificado {
   const naoA1 = () => new ErroCertificado('Arquivo não é um certificado A1')
+  let bin = ''
+  for (const b of pfx) bin += String.fromCharCode(b)
+  const abrir = (pw: string) => forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(bin), pw)
   let p12: forge.pkcs12.Pkcs12Pfx
   try {
-    let bin = ''
-    for (const b of pfx) bin += String.fromCharCode(b)
-    p12 = forge.pkcs12.pkcs12FromAsn1(forge.asn1.fromDer(bin), senha)
+    p12 = abrir(senha)
   } catch (e) {
     const msg = e instanceof Error ? e.message : ''
-    if (/password|MAC/i.test(msg)) throw new ErroCertificado('Senha errada')
-    throw naoA1()
+    if (!/password|MAC|decrypt/i.test(msg)) throw naoA1()
+    // pfx moderno (PBES2/AES) cifra com a senha em UTF-8; o forge usa os caracteres crus.
+    const utf8 = forge.util.encodeUtf8(senha)
+    try {
+      if (utf8 === senha) throw e
+      p12 = abrir(utf8)
+    } catch {
+      throw new ErroCertificado('Senha errada')
+    }
   }
 
   const chaves = [
@@ -127,6 +137,7 @@ export function abrirPfx(pfx: Uint8Array, senha: string): Certificado {
   if (!dados) throw new ErroCertificado('Certificado sem CNPJ')
   return {
     ...dados,
+    validoDe: cert.validity.notBefore.toISOString().slice(0, 10),
     validoAte: cert.validity.notAfter.toISOString().slice(0, 10),
     certPem: forge.pki.certificateToPem(cert),
     keyPem: forge.pki.privateKeyToPem(chave),
@@ -138,6 +149,7 @@ export function conferirCertificado(c: Certificado, cnpjRestaurante: string, hoj
   const rest = soDigitos(cnpjRestaurante)
   if (rest.length < 8) return 'Cadastre o CNPJ do restaurante antes'
   if (c.cnpj.slice(0, 8) !== rest.slice(0, 8)) return 'Certificado de outra empresa'
+  if (c.validoDe > hoje) return 'Certificado ainda não é válido'
   if (c.validoAte < hoje) return 'Certificado vencido'
   return null
 }
