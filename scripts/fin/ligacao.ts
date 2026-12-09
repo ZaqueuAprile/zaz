@@ -424,3 +424,9 @@ export function dentroDoRepositorio(caminho: string, raiz: string): boolean {
   const rel = relative(resolve(raiz), resolve(caminho))
   return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))
 }
+
+/** `ler` grava dados da cliente: dentro do repositório só com --forcar. Devolve a mensagem de erro, ou null. */
+export function erroSaidaNoRepositorio(saida: string, raiz: string, forcar: boolean): string | null {
+  if (forcar || !dentroDoRepositorio(saida, raiz)) return null
+  return `A pasta de saída (${saida}) fica dentro do repositório. Use uma pasta fora do repositório: são dados da cliente. Para gravar assim mesmo, use --forcar.`
+}

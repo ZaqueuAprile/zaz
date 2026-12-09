@@ -129,10 +129,28 @@ describe('planejar', () => {
     expect(p.vendas).toEqual([{ day: '2026-02-03', amount_cents: 900000 }])
   })
 
+  it('pendências do consumo levam a linha da planilha', () => {
+    const dados: DadosPlanilha = {
+      ...dadosVazios(),
+      consumos: [
+        { aba: 'Consumo Ana', itens: [{ day: '2026-06-15', cents: 0, obs: null, linha: 8 }] },
+        { aba: 'Consumo X', itens: [{ day: '2026-06-16', cents: 100, obs: null, linha: 12 }] },
+      ],
+    }
+    const l = ligacaoDe(dados, () => {}, { ...abas, consumos: [{ aba: 'Consumo Ana', socio: 'Ana' }, { aba: 'Consumo X', socio: '' }] })
+    const p = planejar({ dados, ligacao: l, contas })
+    expect(p.pendencias).toEqual([
+      { aba: 'Consumo Ana', linha: 8, motivo: 'Valor zero ou negativo', texto: '2026-06-15' },
+      { aba: 'Consumo X', linha: 12, motivo: 'Sócio não definido', texto: '2026-06-16' },
+    ])
+    const semFolha = planejar({ dados, ligacao: l, contas: contas.filter((c) => c.partnerKind !== 'consumo_socio' || c.level === 'conta') })
+    expect(semFolha.pendencias[0]).toEqual({ aba: 'Consumo Ana', linha: 8, motivo: 'Plano sem folha de consumo dos sócios' })
+  })
+
   it('consumo vira Consumo dos sócios com o sócio da aba; custo fixo vira recorrência no mês seguinte', () => {
     const dados: DadosPlanilha = {
       ...dadosBase(),
-      consumos: [{ aba: 'Consumo Ana', itens: [{ day: '2026-06-15', cents: 4500, obs: 'jantar' }] }],
+      consumos: [{ aba: 'Consumo Ana', itens: [{ day: '2026-06-15', cents: 4500, obs: 'jantar', linha: 5 }] }],
       custoFixo: [{ descricao: 'Aluguel do salão', cents: 350000 }],
     }
     const l = ligacaoDe(dados, (x) => {

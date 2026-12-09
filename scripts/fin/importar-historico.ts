@@ -1,6 +1,7 @@
 // Importa o histórico financeiro de um restaurante (planilhas) para o Hub, em dois passos.
 // Uso (com SUPABASE_URL e SUPABASE_SERVICE_ROLE_KEY definidos):
 //   npx tsx scripts/fin/importar-historico.ts ler --restaurante <id> --arquivo planilha.xlsx --saida ../trabalho/ [--ano 2026]
+//     (a saída precisa ficar fora do repositório; --forcar grava dentro assim mesmo)
 //   npx tsx scripts/fin/importar-historico.ts importar --restaurante <id> --arquivo planilha.xlsx \
 //     --ligacao ../trabalho/ligacao.json [--confirmar]
 // `ler` escreve ligacao.json e pendencias.csv; revise a ligação e rode `importar`. Sem --confirmar, só mostra
@@ -15,7 +16,7 @@ import { conferir } from './conferir.ts'
 import { carregarPlano } from './plano-db.ts'
 import { diasComVendasDigitadas, ErroGravacao, gravar, pendenciasVendasDigitadas, planejar, totaisHub } from './gravar.ts'
 import {
-  csvPendencias, dentroDoRepositorio, detectarAbasPorConteudo, lerPlanilha, montarLigacao,
+  csvPendencias, dentroDoRepositorio, detectarAbasPorConteudo, erroSaidaNoRepositorio, lerPlanilha, montarLigacao,
   pendenciasDeVendas, resumoPendencias, type Ligacao,
 } from './ligacao.ts'
 import type { Pendencia } from './tipos.ts'
@@ -39,6 +40,11 @@ async function abrir(arquivo: string): Promise<ExcelJS.Workbook> {
 
 async function ler(db: SupabaseClient, v: Record<string, string | boolean | undefined>): Promise<void> {
   const saida = resolve(String(v.saida))
+  const recusa = erroSaidaNoRepositorio(saida, RAIZ, !!v.forcar)
+  if (recusa) {
+    console.error(recusa)
+    process.exit(1)
+  }
   if (dentroDoRepositorio(saida, RAIZ)) console.warn(`ATENÇÃO: ${AVISO_REPO}`)
   const wb = await abrir(String(v.arquivo))
   let abas = detectarAbasPorConteudo(wb, v.ano ? Number(v.ano) : undefined)
@@ -109,7 +115,7 @@ const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     restaurante: { type: 'string' }, arquivo: { type: 'string' }, saida: { type: 'string' }, ligacao: { type: 'string' },
-    ano: { type: 'string' }, confirmar: { type: 'boolean' },
+    ano: { type: 'string' }, confirmar: { type: 'boolean' }, forcar: { type: 'boolean' },
   },
 })
 const comando = positionals[0]

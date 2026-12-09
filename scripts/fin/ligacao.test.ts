@@ -4,6 +4,7 @@ import {
   csvPendencias,
   dadosVazios,
   dentroDoRepositorio,
+  erroSaidaNoRepositorio,
   detectarAbas,
   detectarAbasPorConteudo,
   lerPeriodoCardapio,
@@ -143,6 +144,12 @@ describe('abas e relatório', () => {
     expect(dentroDoRepositorio('/repo', '/repo')).toBe(true)
     expect(dentroDoRepositorio('/repo-outro/x', '/repo')).toBe(false)
     expect(dentroDoRepositorio('/tmp/x', '/repo')).toBe(false)
+  })
+
+  it('ler recusa saída dentro do repositório, a não ser com --forcar', () => {
+    expect(erroSaidaNoRepositorio('/repo/trabalho', '/repo', false)).toMatch(/fora do repositório.*--forcar/)
+    expect(erroSaidaNoRepositorio('/repo/trabalho', '/repo', true)).toBeNull()
+    expect(erroSaidaNoRepositorio('/fora/trabalho', '/repo', false)).toBeNull()
   })
 
   it('lê o período do cardápio (Data Inicial dd/mm/aaaa a dd/mm/aaaa)', () => {

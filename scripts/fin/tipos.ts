@@ -44,7 +44,8 @@ export interface CustoFixo {
 
 export interface Consumo {
   aba: string
-  itens: { day: string; cents: number; obs: string | null }[]
+  /** `linha`: linha da planilha (para as pendências). */
+  itens: { day: string; cents: number; obs: string | null; linha: number }[]
 }
 
 export interface PratoPlanilha {

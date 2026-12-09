@@ -174,16 +174,16 @@ export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; cont
     const socio = ligacao.abas.consumos.find((x) => x.aba === c.aba)?.socio ?? null
     lidasConsumo += c.itens.length
     if (!consumo) {
-      if (c.itens.length) pendencias.push({ aba: c.aba, linha: 0, motivo: 'Plano sem folha de consumo dos sócios' })
+      if (c.itens.length) pendencias.push({ aba: c.aba, linha: c.itens[0].linha, motivo: 'Plano sem folha de consumo dos sócios' })
       continue
     }
     for (const it of c.itens) {
       if (!socio) {
-        pendencias.push({ aba: c.aba, linha: 0, motivo: 'Sócio não definido', texto: it.day })
+        pendencias.push({ aba: c.aba, linha: it.linha, motivo: 'Sócio não definido', texto: it.day })
         continue
       }
       if (it.cents <= 0) {
-        pendencias.push({ aba: c.aba, linha: 0, motivo: 'Valor zero ou negativo', texto: it.day })
+        pendencias.push({ aba: c.aba, linha: it.linha, motivo: 'Valor zero ou negativo', texto: it.day })
         continue
       }
       nova({

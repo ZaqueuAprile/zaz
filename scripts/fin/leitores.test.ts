@@ -290,8 +290,8 @@ describe('lerConsumo', () => {
     expect(itens).toEqual({
       aba: 'Consumo Ana',
       itens: [
-        { day: '2026-03-05', cents: 4000, obs: 'almoço' },
-        { day: '2026-03-10', cents: 1250, obs: null },
+        { day: '2026-03-05', cents: 4000, obs: 'almoço', linha: 2 },
+        { day: '2026-03-10', cents: 1250, obs: null, linha: 3 },
       ],
     })
     expect(pendencias).toEqual([{ aba: 'Consumo Ana', linha: 4, motivo: 'Valor inválido', texto: 'x' }])

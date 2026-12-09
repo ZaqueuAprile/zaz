@@ -488,7 +488,7 @@ export function lerConsumo(ws: Worksheet): Leitura<Consumo> {
       pendencias.push({ aba, linha: r, motivo: 'Valor inválido', texto: textoCru(bv) })
       continue
     }
-    vazioConsumo.itens.push({ day, cents, obs: colObs ? celulaTexto(ws, r, colObs) : null })
+    vazioConsumo.itens.push({ day, cents, obs: colObs ? celulaTexto(ws, r, colObs) : null, linha: r })
   }
   return { itens: vazioConsumo, pendencias }
 }
