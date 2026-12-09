@@ -10,3 +10,6 @@ verify_jwt = false
 
 [functions.fin-bot-webhook]
 verify_jwt = false
+
+[functions.fin-nfe-sync]
+verify_jwt = false

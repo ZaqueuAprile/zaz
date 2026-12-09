@@ -11,20 +11,22 @@ const data = (v: unknown): Date | null => (v ? new Date(v as string) : null)
 export function createSupabaseSyncStore(db: SupabaseClient): SyncStore {
   return {
     async restaurantesComCertificado() {
-      const certs = await db.from('fin_nfe_certificados').select('restaurant_id, cnpj, pfx_cifrado, senha_cifrada')
+      const certs = await db.from('fin_nfe_certificados').select('restaurant_id, pfx_cifrado, senha_cifrada')
       falha('certificados', certs.error)
       const linhas = (certs.data ?? []) as Record<string, string>[]
       if (linhas.length === 0) return []
       const ids = linhas.map((l) => l.restaurant_id)
-      const rest = await db.from('restaurants').select('id, timezone').in('id', ids)
+      const rest = await db.from('restaurants').select('id, cnpj, timezone').in('id', ids)
       falha('restaurantes', rest.error)
       const sets = await db.from('fin_settings').select('restaurant_id, uf').in('restaurant_id', ids)
       falha('fin_settings', sets.error)
       const tz = new Map(((rest.data ?? []) as Record<string, string | null>[]).map((r) => [r.id as string, r.timezone]))
       const uf = new Map(((sets.data ?? []) as Record<string, string | null>[]).map((r) => [r.restaurant_id as string, r.uf]))
-      return linhas.map((l) => ({
+      // O destinatário da consulta e da Ciência é o CNPJ do restaurante, não o do certificado (que pode ser da matriz).
+      const cnpj = new Map(((rest.data ?? []) as Record<string, string | null>[]).map((r) => [r.id as string, (r.cnpj ?? '').replace(/\D/g, '')]))
+      return linhas.filter((l) => cnpj.get(l.restaurant_id)).map((l) => ({
         restaurantId: l.restaurant_id,
-        cnpj: l.cnpj,
+        cnpj: cnpj.get(l.restaurant_id) as string,
         uf: uf.get(l.restaurant_id) ?? 'BA',
         timezone: tz.get(l.restaurant_id) ?? 'America/Bahia',
         pfxCifrado: l.pfx_cifrado,

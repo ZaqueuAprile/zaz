@@ -1,6 +1,6 @@
 // Busca automática das notas na SEFAZ (spec: "Busca automática na SEFAZ"): consulta por NSU, importa cada
 // documento e manda a Ciência da operação dos resumos. Log: só ids, chave, NSU, códigos e nomes de erro.
-import type { Certificado } from './certificado.ts'
+import { type Certificado, ErroCertificado } from './certificado.ts'
 import {
   ACAO_DISTRIBUICAO, ACAO_EVENTO, envelopeDistNSU, ErroSoap, ErroTransporte, lerRetornoDistribuicao, type Transporte,
   UF_IBGE, URL_DISTRIBUICAO, URL_EVENTO,
@@ -32,6 +32,9 @@ function erroDeConexao(e: unknown): string {
   if (e instanceof ErroSoap && /certificat|certificad/i.test(e.message)) return 'Certificado recusado'
   return 'SEFAZ fora do ar'
 }
+
+/** O maior de dois NSUs (15 dígitos); vazio conta como zero. O NSU nunca anda para trás. */
+const maiorNsu = (a: string, b: string) => (BigInt(a || '0') >= BigInt(b || '0') ? a || b : b)
 
 /** Ciência da operação de um resumo. Qualquer falha só é registrada: nunca interrompe a busca. */
 async function enviarCiencia(p: ParamsSincronizar, chave: string): Promise<void> {
@@ -78,13 +81,16 @@ export async function sincronizarRestaurante(p: ParamsSincronizar): Promise<{ no
     } catch (e) {
       const erro = erroDeConexao(e)
       await store.gravarSync(rid, { ultimoErro: erro, proximaEm: daqui1h })
-      log('nfe_sync_erro', { restaurantId: rid, erro: e instanceof Error ? e.name : 'desconhecido' })
+      log('nfe_sync_erro', {
+        restaurantId: rid, erro: e instanceof Error ? e.name : 'desconhecido',
+        ...(e instanceof ErroTransporte ? { status: e.status } : {}),
+      })
       return { novas, status: erro === 'Certificado recusado' ? 'certificado_recusado' : 'sefaz_fora' }
     }
     status = ret.cStat
 
     if (ret.cStat === '137') {
-      await store.gravarSync(rid, { ultNsu: ret.ultNSU || ultNsu, maxNsu: ret.maxNSU || ultNsu })
+      await store.gravarSync(rid, { ultNsu: maiorNsu(ret.ultNSU, ultNsu), maxNsu: ret.maxNSU || ultNsu })
       temMais = false
       break
     }
@@ -104,9 +110,10 @@ export async function sincronizarRestaurante(p: ParamsSincronizar): Promise<{ no
         await enviarCiencia(p, r.chave)
       }
     }
-    await store.gravarSync(rid, { ultNsu: ret.ultNSU, maxNsu: ret.maxNSU })
-    const avancou = BigInt(ret.ultNSU || '0') > BigInt(ultNsu)
-    ultNsu = ret.ultNSU
+    const novoNsu = maiorNsu(ret.ultNSU, ultNsu)
+    await store.gravarSync(rid, { ultNsu: novoNsu, maxNsu: ret.maxNSU || novoNsu })
+    const avancou = BigInt(novoNsu) > BigInt(ultNsu)
+    ultNsu = novoNsu
     temMais = avancou && BigInt(ret.ultNSU || '0') < BigInt(ret.maxNSU || '0')
     if (!temMais) break
   }
@@ -143,6 +150,15 @@ export async function sincronizarTodos(p: ParamsSincronizarTodos): Promise<{ res
       novas += res.novas
     } catch (e) {
       p.log('nfe_sync_falhou', { restaurantId: r.restaurantId, erro: e instanceof Error ? e.name : 'desconhecido' })
+      // Deixa o motivo visível em Configurar; o NSU fica como estava. Nunca quebra o isolamento entre restaurantes.
+      try {
+        await p.store.gravarSync(r.restaurantId, {
+          ultimoErro: e instanceof ErroCertificado ? 'Certificado recusado' : 'Erro na busca',
+          proximaEm: depoisDe(p.agora, HORA_MS),
+        })
+      } catch (e2) {
+        p.log('nfe_sync_falhou_gravar', { restaurantId: r.restaurantId, erro: e2 instanceof Error ? e2.name : 'desconhecido' })
+      }
     }
   }
   return { restaurantes: lista.length, novas }

@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs'
 import forge from 'node-forge'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import type { Certificado } from './certificado.ts'
-import { ErroTransporte, URL_DISTRIBUICAO, URL_EVENTO, type Transporte } from './dfe.ts'
+import { ErroCertificado, type Certificado } from './certificado.ts'
+import { ErroSoap, ErroTransporte, URL_DISTRIBUICAO, URL_EVENTO, type Transporte } from './dfe.ts'
 import { MAX_LOTES, sincronizarRestaurante, sincronizarTodos } from './sincronizar.ts'
 import { FakeSyncStore } from './sync-store.ts'
 
@@ -233,6 +233,41 @@ describe('sincronizarRestaurante', () => {
     expect(t).not.toContain('Distribuidora')
     expect(t).not.toContain('PRIVATE KEY')
   })
+
+  it('ultNSU vazio no 138 não derruba o NSU (nunca volta a zero)', async () => {
+    await store.gravarSync(RID, { ultNsu: nsu(7) })
+    respostas.push((await dist('138', 0, 0)).replace(/<ultNSU>\d+<\/ultNSU>/, '<ultNSU></ultNSU>'))
+    await rodar()
+    expect(store.sync.get(RID)?.ultNsu).toBe(nsu(7))
+  })
+
+  it('ultNSU menor que o atual no 138 não é gravado', async () => {
+    await store.gravarSync(RID, { ultNsu: nsu(7) })
+    respostas.push(await dist('138', 3, 9))
+    await rodar()
+    expect(store.sync.get(RID)?.ultNsu).toBe(nsu(7))
+  })
+
+  it('SOAP Fault sobre certificado: "Certificado recusado"', async () => {
+    respostas.push(new ErroSoap('Certificado de transmissor inválido'))
+    expect((await rodar()).status).toBe('certificado_recusado')
+    expect(store.sync.get(RID)?.ultimoErro).toBe('Certificado recusado')
+  })
+
+  it('erro de transporte registra o status HTTP no log', async () => {
+    respostas.push(new ErroTransporte(503))
+    await rodar()
+    expect(log).toHaveBeenCalledWith('nfe_sync_erro', { restaurantId: RID, erro: 'ErroTransporte', status: 503 })
+  })
+
+  it('consulta e Ciência usam o CNPJ do restaurante, não o do certificado (filial com A1 da matriz)', async () => {
+    const filial = '12345678000270'
+    respostas.push(await dist('138', 1, 1, [{ nsu: 1, schema: 'resNFe_v1.01.xsd', xml: fx('resumo.xml') }]))
+    await rodar({ cnpj: filial })
+    expect(consultas()[0].envelope).toContain(`<CNPJ>${filial}</CNPJ>`)
+    expect(ciencias()[0].envelope).toContain(`<CNPJ>${filial}</CNPJ>`)
+    expect(ciencias()[0].envelope).not.toContain(`<CNPJ>${CNPJ}</CNPJ>`)
+  })
 })
 
 describe('sincronizarTodos', () => {
@@ -263,5 +298,39 @@ describe('sincronizarTodos', () => {
     respostas.push(await dist('138', 1, 1, [{ nsu: 1, schema: 'procNFe_v4.00.xsd', xml: fx('pix-avista.xml') }]))
     const r = await sincronizarTodos({ agora: AGORA, store, abrirCertificado: async () => cert, criarTransporte: () => transporte, log })
     expect(r).toEqual({ restaurantes: 1, novas: 1 })
+  })
+
+  it('exceção inesperada grava "Erro na busca" e tenta de novo em 1 hora, sem mexer no NSU', async () => {
+    store.restaurantes_cert = [{ ...restaurante('r1'), uf: 'XX' }]
+    await store.gravarSync('r1', { ultNsu: nsu(4) })
+    await sincronizarTodos({ agora: AGORA, store, abrirCertificado: async () => cert, criarTransporte: () => transporte, log })
+    expect(store.sync.get('r1')).toMatchObject({ ultNsu: nsu(4), ultimoErro: 'Erro na busca', proximaEm: new Date(AGORA.getTime() + HORA) })
+  })
+
+  it('falha ao abrir o certificado: "Certificado recusado"', async () => {
+    store.restaurantes_cert = [restaurante('r1')]
+    await sincronizarTodos({
+      agora: AGORA, store,
+      abrirCertificado: async () => { throw new ErroCertificado('senha') },
+      criarTransporte: () => transporte, log,
+    })
+    expect(store.sync.get('r1')).toMatchObject({ ultimoErro: 'Certificado recusado', proximaEm: new Date(AGORA.getTime() + HORA) })
+  })
+
+  it('se o próprio gravarSync falhar, o próximo restaurante continua', async () => {
+    store.restaurantes_cert = [restaurante('r1'), restaurante('r2')]
+    const orig = store.gravarSync.bind(store)
+    store.gravarSync = async (id, c) => {
+      if (id === 'r1') throw new Error('db fora')
+      return orig(id, c)
+    }
+    respostas.push(await dist('137', 0, 0))
+    const r = await sincronizarTodos({
+      agora: AGORA, store,
+      abrirCertificado: async (x) => { if (x.restaurantId === 'r1') throw new Error('x'); return cert },
+      criarTransporte: () => transporte, log,
+    })
+    expect(r.restaurantes).toBe(2)
+    expect(store.sync.has('r2')).toBe(true)
   })
 })
