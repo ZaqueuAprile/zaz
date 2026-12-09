@@ -17,6 +17,8 @@ async function membro(t: Db, rid: string, userId: string, role: string) {
 
 const finb1 = { code: 'FINB1' }
 const finb2 = { code: 'FINB2' }
+const priv = { code: '42501' }
+const naoDispensavel = { code: '22023' }
 
 describe('bot de comprovantes (banco)', () => {
   let t: Db
@@ -43,7 +45,13 @@ describe('bot de comprovantes (banco)', () => {
   })
 
   describe('lançamento sem conta até aprovar', () => {
-    it('service role insere a_conferir com account_id nulo; confirmado sem conta falha (check)', async () => {
+    it('service role insere a_conferir com account_id nulo', async () => {
+      await t.asService()
+      const r = await t.db.query<{ account_id: string | null }>(`select account_id from fin_entries where id = $1`, [sem])
+      expect(r.rows[0].account_id).toBeNull()
+    })
+
+    it('confirmado sem conta falha (check)', async () => {
       await t.asService()
       await expect(t.db.query(
         `insert into fin_entries (restaurant_id, kind, amount_cents, competence_on, status) values ($1, 'saida', 100, '2026-07-12', 'confirmado')`, [a]))
@@ -62,6 +70,14 @@ describe('bot de comprovantes (banco)', () => {
       await t.as(U.gerente)
       await expect(t.db.query(
         `update fin_entries set account_id = $2, status = 'confirmado', reviewed_by = $3, reviewed_at = now() where id = $1`, [sem, carnes, U.gerente]))
+        .rejects.toMatchObject(finb2)
+    })
+
+    it('gerente liberada não passa por descartado para confirmar (FINB2)', async () => {
+      await t.as(U.gerente)
+      await t.db.query(`update fin_entries set status = 'descartado' where id = $1`, [sem])
+      await expect(t.db.query(
+        `update fin_entries set account_id = $2, status = 'confirmado' where id = $1`, [sem, carnes]))
         .rejects.toMatchObject(finb2)
     })
 
@@ -95,7 +111,7 @@ describe('bot de comprovantes (banco)', () => {
       const antesT = (await t.db.query(`select * from fin_month_totals($1, '2026-01-01', '2026-12-31')`, [a])).rows
       await t.asService()
       await t.db.query(
-        `insert into fin_entries (restaurant_id, kind, amount_cents, competence_on, due_on, status) values ($1, 'saida', 777, '2026-07-13', '2026-07-20', 'a_conferir')`, [a])
+        `insert into fin_entries (restaurant_id, kind, amount_cents, account_id, competence_on, due_on, status) values ($1, 'saida', 777, $2, '2026-07-13', '2026-07-20', 'a_conferir')`, [a, carnes])
       await t.as(U.dona)
       expect((await t.db.query(`select * from fin_open_payables($1)`, [a])).rows).toEqual(antesP)
       expect((await t.db.query(`select * from fin_month_totals($1, '2026-01-01', '2026-12-31')`, [a])).rows).toEqual(antesT)
@@ -149,11 +165,26 @@ describe('bot de comprovantes (banco)', () => {
       await expect(t.db.query(`select fin_bot_unlink_group('g2@g.us')`)).rejects.toMatchObject({ code: '42501' })
     })
 
+    it('dona e gerente não desligam o grupo; religar no mesmo restaurante mantém linked_at', async () => {
+      await t.as(U.suporte)
+      await t.db.query(`select fin_bot_link_group('g1@g.us', $1)`, [a])
+      const q = `select linked_at::text as l from fin_bot_groups where group_jid = 'g1@g.us'`
+      const antes = (await t.db.query<{ l: string }>(q)).rows[0].l
+      await t.db.query(`select fin_bot_link_group('g1@g.us', $1)`, [a])
+      expect((await t.db.query<{ l: string }>(q)).rows[0].l).toBe(antes)
+      for (const u of [U.dona, U.gerente]) {
+        await t.as(u)
+        await expect(t.db.query(`select fin_bot_unlink_group('g1@g.us')`)).rejects.toMatchObject(priv)
+      }
+      await t.asService()
+      expect((await t.db.query<{ restaurant_id: string }>(`select restaurant_id from fin_bot_groups where group_jid = 'g1@g.us'`)).rows[0].restaurant_id).toBe(a)
+    })
+
     it('ninguém do app escreve direto', async () => {
       await t.as(U.suporte)
-      await expect(t.db.query(`insert into fin_bot_groups (group_jid) values ('g9@g.us')`)).rejects.toThrow()
-      await expect(t.db.query(`update fin_bot_groups set name = 'x'`)).rejects.toThrow()
-      await expect(t.db.query(`delete from fin_bot_groups`)).rejects.toThrow()
+      await expect(t.db.query(`insert into fin_bot_groups (group_jid) values ('g9@g.us')`)).rejects.toMatchObject(priv)
+      await expect(t.db.query(`update fin_bot_groups set name = 'x'`)).rejects.toMatchObject(priv)
+      await expect(t.db.query(`delete from fin_bot_groups`)).rejects.toMatchObject(priv)
     })
   })
 
@@ -190,17 +221,17 @@ describe('bot de comprovantes (banco)', () => {
     it('ninguém do app insere ou atualiza direto', async () => {
       await t.as(U.dona)
       await expect(t.db.query(
-        `insert into fin_bot_messages (external_id, group_jid, restaurant_id, kind) values ('x', 'g1@g.us', $1, 'texto')`, [a])).rejects.toThrow()
-      await expect(t.db.query(`update fin_bot_messages set status = 'ignorada' where id = $1`, [erro])).rejects.toThrow()
-      await expect(t.db.query(`delete from fin_bot_messages where id = $1`, [erro])).rejects.toThrow()
+        `insert into fin_bot_messages (external_id, group_jid, restaurant_id, kind) values ('x', 'g1@g.us', $1, 'texto')`, [a])).rejects.toMatchObject(priv)
+      await expect(t.db.query(`update fin_bot_messages set status = 'ignorada' where id = $1`, [erro])).rejects.toMatchObject(priv)
+      await expect(t.db.query(`delete from fin_bot_messages where id = $1`, [erro])).rejects.toMatchObject(priv)
     })
 
     it('fin_bot_dismiss passa erro e recebida antiga para ignorada e recusa lancada e recebida recente', async () => {
       await t.as(U.dona)
       await t.db.query(`select fin_bot_dismiss($1)`, [erro])
       await t.db.query(`select fin_bot_dismiss($1)`, [antiga])
-      await expect(t.db.query(`select fin_bot_dismiss($1)`, [lancada])).rejects.toThrow()
-      await expect(t.db.query(`select fin_bot_dismiss($1)`, [recente])).rejects.toThrow()
+      await expect(t.db.query(`select fin_bot_dismiss($1)`, [lancada])).rejects.toMatchObject(naoDispensavel)
+      await expect(t.db.query(`select fin_bot_dismiss($1)`, [recente])).rejects.toMatchObject(naoDispensavel)
       const r = await t.db.query<{ id: string; status: string }>(`select id, status from fin_bot_messages`)
       const st = Object.fromEntries(r.rows.map((x) => [x.id, x.status]))
       expect(st[erro]).toBe('ignorada')

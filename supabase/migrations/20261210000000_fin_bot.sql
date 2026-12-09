@@ -26,12 +26,12 @@ end
 $$;
 revoke execute on function public.fin_check_folha() from public, anon, authenticated, service_role;
 
--- Aprovar (a_conferir -> confirmado) só dona/suporte. Sem usuário (service role, importador) não se aplica.
+-- Aprovar (qualquer status -> confirmado, inclusive voltar de descartado) só dona/suporte. Sem usuário (service role, importador) não se aplica.
 -- Mês fechado continua barrado pelo FIN01 (fin_month_guard).
 create function public.fin_entries_approval() returns trigger
 language plpgsql security definer set search_path = '' as $$
 begin
-  if old.status = 'a_conferir' and new.status = 'confirmado'
+  if old.status <> 'confirmado' and new.status = 'confirmado'
      and auth.uid() is not null and not public.fin_can_admin(new.restaurant_id) then
     raise exception 'so_dona_aprova' using errcode = 'FINB2';
   end if;
@@ -118,7 +118,7 @@ begin
     raise exception 'grupo_de_outro_restaurante' using errcode = 'FINB1';
   end if;
   update public.fin_bot_groups
-  set restaurant_id = rid, linked_at = now(), active = true
+  set restaurant_id = rid, linked_at = coalesce(case when cur = rid then linked_at end, now()), active = true
   where group_jid = p_group_jid;
 end
 $$;
