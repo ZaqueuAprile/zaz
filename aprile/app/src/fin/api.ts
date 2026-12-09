@@ -5,10 +5,13 @@ export interface ErroApi { code?: string; message?: string }
 export interface Resposta<T = unknown> { data: T | null; error: ErroApi | null }
 
 export const MSG_MES_FECHADO = 'Esse mês está fechado. Peça à dona para reabrir.'
+export const MSG_SOCIO = 'Escolha o sócio desse lançamento.'
 export const MSG_ERRO = 'Não foi possível salvar. Tente de novo.'
 
 export function mensagemErro(error: ErroApi | null | undefined): string {
-  return error?.code === 'FIN01' ? MSG_MES_FECHADO : MSG_ERRO
+  if (error?.code === 'FIN01') return MSG_MES_FECHADO
+  if (error?.code === 'FIN02') return MSG_SOCIO
+  return MSG_ERRO
 }
 
 const SEM_CONFIG: Resposta<never> = { data: null, error: { message: 'config' } }
@@ -169,6 +172,9 @@ export const salvarConfig = (rid: string, patch: Record<string, unknown>) =>
 
 export const cardapio = (rid: string) =>
   com((sb) => sb.from('menu_items').select('*, menu_item_prices(*)').eq('restaurant_id', rid).order('name'))
+
+export const vendasCardapio = (rid: string) =>
+  com((sb) => sb.from('menu_sales').select('item_id, period_start, period_end, quantity, amount_cents').eq('restaurant_id', rid))
 
 export const salvarPreco = (itemId: string, since: string, priceCents: number, costCents: number | null) =>
   com((sb) =>

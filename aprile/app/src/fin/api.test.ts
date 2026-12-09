@@ -55,6 +55,7 @@ describe('salvarVendaDia', () => {
 describe('mensagemErro', () => {
   it('FIN01 e padrão', () => {
     expect(mensagemErro({ code: 'FIN01' })).toBe('Esse mês está fechado. Peça à dona para reabrir.')
+    expect(mensagemErro({ code: 'FIN02' })).toBe('Escolha o sócio desse lançamento.')
     expect(mensagemErro({ code: 'x' })).toBe('Não foi possível salvar. Tente de novo.')
     expect(mensagemErro(null)).toBe('Não foi possível salvar. Tente de novo.')
   })

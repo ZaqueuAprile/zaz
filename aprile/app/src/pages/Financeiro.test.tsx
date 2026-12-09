@@ -72,7 +72,8 @@ describe('Financeiro', () => {
   })
 
   it('aba não construída mostra Em construção', async () => {
-    render(<Com aba="socios" />)
+    h.acesso = { ver: true, admin: true, socios: true }
+    render(<Com aba="configurar" />)
     expect(await screen.findByText('Em construção')).toBeTruthy()
   })
 
