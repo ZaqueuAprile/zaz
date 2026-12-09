@@ -1,5 +1,5 @@
 // Cliente supabase-js falso, em memória, só para os testes do importador (não vai para produção).
-// Cobre: select/insert (um ou vários)/upsert/update/delete com eq/in/not/order/range, single e o
+// Cobre: select/insert (um ou vários)/upsert/update/delete com eq/in/not/is/order/range, single e o
 // bloqueio de mês fechado (FIN01) em fin_entries e fin_sales_daily.
 import type { SupabaseClient } from '@supabase/supabase-js'
 import type { Conta } from '../../aprile/app/src/fin/dre.ts'
@@ -86,6 +86,7 @@ class FakeQ implements PromiseLike<Res> {
   eq(c: string, v: unknown): this { this.filters.push((r) => r[c] === v); return this }
   in(c: string, vs: unknown[]): this { this.filters.push((r) => vs.includes(r[c])); return this }
   not(c: string, _op: string, _v: null): this { this.filters.push((r) => r[c] != null); return this }
+  is(c: string, _v: null): this { this.filters.push((r) => r[c] == null); return this }
   order(c: string): this { this.orderBy = c; return this }
   range(a: number, b: number): this { this.faixa = [a, b]; return this }
   single(): this { this.mode = 'single'; return this }

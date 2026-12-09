@@ -13,6 +13,9 @@ const ORIGENS = [
 ] as const
 
 const MSG_NAO_SALVOU = 'Não salvou. Tente de novo.'
+const MSG_APAGAR = 'Apagar as vendas deste dia?'
+// Linhas importadas sem a forma de pagamento: só leitura aqui, e salvar o dia não as apaga.
+const NAO_INFORMADO = 'nao_informado'
 
 interface VendaLinha { day: string; payment_method: string; channel: string; cents: number | string; orders: number | null }
 
@@ -60,6 +63,7 @@ export default function Vendas({ rid, timezone = PADRAO_FUSO }: { rid: string; t
   const [versao, setVersao] = useState(0)
   const [linhas, setLinhas] = useState<VendaLinha[]>([])
   const [falhouLista, setFalhouLista] = useState(false)
+  const [confirmaApagar, setConfirmaApagar] = useState(false)
   const mes = `${dia.slice(0, 7)}-01`
 
   useEffect(() => {
@@ -83,19 +87,23 @@ export default function Vendas({ rid, timezone = PADRAO_FUSO }: { rid: string; t
     return [...m].sort((a, b) => a[0].localeCompare(b[0]))
   }, [linhas])
 
+  const doDia = useMemo(() => linhas.filter((l) => l.day === dia), [linhas, dia])
+  const naoInformado = doDia.filter((l) => l.payment_method === NAO_INFORMADO).reduce((s, l) => s + Number(l.cents), 0)
+  const temDigitadas = doDia.some((l) => l.payment_method !== NAO_INFORMADO)
+
   const editar = useCallback((d: string) => {
     const f: Record<string, string> = {}
     const o: Record<string, string> = {}
     const porOrigem: Record<string, number> = {}
     let ped = 0
-    for (const l of linhas.filter((x) => x.day === d)) {
+    for (const l of linhas.filter((x) => x.day === d && x.payment_method !== NAO_INFORMADO)) {
       f[l.payment_method] = campo(Number(f[l.payment_method] ? parseBRL(f[l.payment_method]) ?? 0 : 0) + Number(l.cents))
       porOrigem[l.channel] = (porOrigem[l.channel] ?? 0) + Number(l.cents)
       ped += l.orders ?? 0
     }
     const dividido = Object.keys(porOrigem).some((c) => c !== 'salao')
     if (dividido) for (const [c, v] of Object.entries(porOrigem)) o[c] = campo(v)
-    setDia(d); setFormas(f); setOrigens(o); setPedidos(ped ? String(ped) : ''); setErro(''); setOk(false)
+    setDia(d); setFormas(f); setOrigens(o); setPedidos(ped ? String(ped) : ''); setErro(''); setOk(false); setConfirmaApagar(false)
   }, [linhas])
 
   function lerValores(lista: readonly (readonly [string, string])[], dados: Record<string, string>): [string, number][] | null {
@@ -110,8 +118,9 @@ export default function Vendas({ rid, timezone = PADRAO_FUSO }: { rid: string; t
     return out
   }
 
-  async function salvar() {
+  async function salvar(apagarConfirmado = false) {
     setOk(false)
+    setConfirmaApagar(false)
     if (!dia) return setErro('Escolha o dia.')
     const f = lerValores(FORMAS, formas)
     const o = lerValores(ORIGENS, origens)
@@ -125,8 +134,11 @@ export default function Vendas({ rid, timezone = PADRAO_FUSO }: { rid: string; t
       return setErro(`A soma por origem (${formatBRL(somaO)}) precisa ser igual à soma das formas (${formatBRL(somaF)}).`)
     }
     const base = dividiu ? repartir(f, o) : f.map(([m, c]) => ({ payment_method: m, channel: 'salao', amount_cents: c }))
-    const novas: LinhaVenda[] = base.map((l, i) => ({ ...l, orders: i === 0 ? ped : null }))
+    // Os pedidos vão numa linha só: a primeira do salão, ou a primeira se não houver salão.
+    const comPedidos = Math.max(0, base.findIndex((l) => l.channel === 'salao'))
+    const novas: LinhaVenda[] = base.map((l, i) => ({ ...l, orders: i === comPedidos ? ped : null }))
     setErro('')
+    if (!novas.length && temDigitadas && !apagarConfirmado) return setConfirmaApagar(true)
     setSalvando(true)
     try {
       const r = await salvarVendaDia(rid, dia, novas)
@@ -143,7 +155,7 @@ export default function Vendas({ rid, timezone = PADRAO_FUSO }: { rid: string; t
   return (
     <div className="vendas">
       <form className="vendas-form" onSubmit={(e) => { e.preventDefault(); void salvar() }}>
-        <label>Dia<input type="date" value={dia} onChange={(e) => { setDia(e.target.value); setOk(false) }} /></label>
+        <label>Dia<input type="date" value={dia} onChange={(e) => { setDia(e.target.value); setOk(false); setConfirmaApagar(false) }} /></label>
         <fieldset>
           <legend>Vendas por forma de pagamento</legend>
           <div className="vendas-grade">
@@ -153,6 +165,9 @@ export default function Vendas({ rid, timezone = PADRAO_FUSO }: { rid: string; t
               </label>
             ))}
           </div>
+          {naoInformado !== 0 && (
+            <p className="muted"><span>Não informado</span>: {formatBRL(naoInformado)} (veio da planilha, sem a forma; fica como está)</p>
+          )}
         </fieldset>
         <label>Pedidos/pessoas (opcional)
           <input inputMode="numeric" value={pedidos} onChange={(e) => setPedidos(e.target.value)} />
@@ -170,6 +185,15 @@ export default function Vendas({ rid, timezone = PADRAO_FUSO }: { rid: string; t
         </fieldset>
         {erro && <p className="erro" role="alert">{erro}</p>}
         {ok && <p className="ok" role="status">Vendas salvas.</p>}
+        {confirmaApagar && (
+          <div className="confirma" role="alertdialog" aria-label="Confirmar exclusão">
+            <p>{MSG_APAGAR}</p>
+            <div className="acoes">
+              <button type="button" className="btn perigo" disabled={salvando} onClick={() => void salvar(true)}>Sim, apagar</button>
+              <button type="button" className="btn-line" onClick={() => setConfirmaApagar(false)}>Cancelar</button>
+            </div>
+          </div>
+        )}
         <div className="acoes">
           <button type="submit" className="btn" disabled={salvando}>Salvar vendas</button>
           <button type="button" className="btn-line" disabled>Importar do Saipos: em breve</button>

@@ -138,12 +138,13 @@ export const vendasDias = (rid: string, from: string, to: string) =>
   com((sb) => sb.rpc('fin_sales_days', { rid, p_from: from, p_to: to }))
 
 /**
- * Substitui as vendas do dia: apaga as linhas do dia e grava as informadas.
+ * Substitui as vendas do dia digitadas por forma: apaga as linhas do dia e grava as informadas. As linhas
+ * importadas sem forma ('nao_informado') não aparecem no formulário e ficam como estão.
  * Não é atômico: se a gravação falhar depois de apagar, o dia fica sem linhas até salvar de novo.
  */
 export const salvarVendaDia = (rid: string, day: string, linhas: LinhaVenda[]) =>
   com(async (sb) => {
-    const apagou = await sb.from('fin_sales_daily').delete().eq('restaurant_id', rid).eq('day', day)
+    const apagou = await sb.from('fin_sales_daily').delete().eq('restaurant_id', rid).eq('day', day).neq('payment_method', 'nao_informado')
     if (apagou.error || !linhas.length) return apagou
     return sb.from('fin_sales_daily').insert(linhas.map((l) => ({ restaurant_id: rid, day, ...l })))
   })

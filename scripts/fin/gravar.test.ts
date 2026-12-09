@@ -289,4 +289,19 @@ describe('gravar: dados já preenchidos e falhas', () => {
     expect((erro as Error).message).toMatch(/Já apagado.*fin_sales_daily: 2/)
     expect((erro as Error).message).toMatch(/boom/)
   })
+
+  it('dia do mapa que já tem vendas digitadas no Hub não é importado e vira pendência', async () => {
+    const digitada = { restaurant_id: R, day: '2026-06-02', payment_method: 'pix', channel: 'salao', amount_cents: 1234, import_id: null }
+    const outroRest = { restaurant_id: 'rest-2', day: '2026-06-01', payment_method: 'pix', channel: 'salao', amount_cents: 1, import_id: null }
+    const db = baseDb({ fin_sales_daily: [digitada, outroRest] })
+    const p = planejar({ dados: dadosBase(), ligacao: ligacaoBase(), contas })
+    const r = await gravar(db.asClient(), R, p, { nomeArquivo: 'x.xlsx' })
+    const doR = db.tables.fin_sales_daily.filter((v) => v.restaurant_id === R)
+    expect(doR.map((v) => [v.day, v.payment_method]).sort()).toEqual([['2026-06-01', 'nao_informado'], ['2026-06-02', 'pix']])
+    expect(r.pendencias).toEqual([{ aba: 'Mapa', linha: 0, motivo: 'Dia já tem vendas digitadas', texto: '2026-06-02' }])
+    // Na segunda execução, o dia importado antes não conta como digitado.
+    const r2 = await gravar(db.asClient(), R, p, { nomeArquivo: 'x.xlsx' })
+    expect(r2.pendencias).toHaveLength(1)
+    expect(db.tables.fin_sales_daily.filter((v) => v.restaurant_id === R)).toHaveLength(2)
+  })
 })

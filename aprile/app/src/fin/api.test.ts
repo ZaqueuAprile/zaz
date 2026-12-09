@@ -16,6 +16,10 @@ function cadeia(nome: string) {
     h.log.push([nome, 'eq', c, v])
     return b
   }
+  b.neq = (c: string, v: unknown) => {
+    h.log.push([nome, 'neq', c, v])
+    return b
+  }
   b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
     Promise.resolve({ data: null, error: h.deleteError }).then(res, rej)
   return b
@@ -34,13 +38,14 @@ beforeEach(() => {
 const L = [{ payment_method: 'pix', channel: 'salao', amount_cents: 1000, orders: 2 }]
 
 describe('salvarVendaDia', () => {
-  it('apaga as linhas do dia e depois insere', async () => {
+  it('apaga as linhas do dia (menos as importadas sem forma) e depois insere', async () => {
     const r = await salvarVendaDia('r1', '2026-07-03', L)
     expect(r.error).toBeNull()
     expect(h.log).toEqual([
       ['fin_sales_daily', 'delete'],
       ['fin_sales_daily', 'eq', 'restaurant_id', 'r1'],
       ['fin_sales_daily', 'eq', 'day', '2026-07-03'],
+      ['fin_sales_daily', 'neq', 'payment_method', 'nao_informado'],
       ['fin_sales_daily', 'insert', [{ restaurant_id: 'r1', day: '2026-07-03', ...L[0] }]],
     ])
   })

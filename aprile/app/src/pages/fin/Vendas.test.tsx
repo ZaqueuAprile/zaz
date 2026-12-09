@@ -11,7 +11,7 @@ const h = vi.hoisted(() => ({
 function builder(t: string) {
   const b: Record<string, unknown> = {}
   let op = 'select'
-  for (const m of ['select', 'eq', 'order']) b[m] = (...a: unknown[]) => { h.log.push([t, m, ...a]); return b }
+  for (const m of ['select', 'eq', 'neq', 'order']) b[m] = (...a: unknown[]) => { h.log.push([t, m, ...a]); return b }
   b.delete = () => { op = 'delete'; h.log.push([t, 'delete']); return b }
   b.insert = (v: unknown) => { op = 'insert'; h.log.push([t, 'insert', v]); return b }
   b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
@@ -83,5 +83,60 @@ describe('Vendas', () => {
     render(<Vendas rid="r1" timezone="America/Bahia" />)
     expect(screen.getByText('Importar do Saipos: em breve')).toBeTruthy()
     await waitFor(() => expect(screen.getByText('02/12')).toBeTruthy())
+  })
+
+  it('dia importado: mostra Não informado só leitura e mantém essas linhas ao salvar', async () => {
+    h.days = [{ day: '2026-12-02', payment_method: 'nao_informado', channel: 'nao_informado', cents: 50000, orders: 40 }]
+    render(<Vendas rid="r1" timezone="America/Bahia" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar' }))
+    const ni = screen.getByText('Não informado').closest('p')!
+    expect(ni.textContent).toContain('R$ 500,00')
+    expect(screen.queryByLabelText('Não informado')).toBeNull()
+    preencher('Pix', '10,00')
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar vendas' }))
+    await waitFor(() => expect(h.log.some((x) => x[1] === 'insert')).toBe(true))
+    expect(h.log).toContainEqual(['fin_sales_daily', 'neq', 'payment_method', 'nao_informado'])
+    const ins = h.log.find((x) => x[1] === 'insert')![2] as Array<Record<string, unknown>>
+    expect(ins).toEqual([{ restaurant_id: 'r1', day: '2026-12-02', payment_method: 'pix', channel: 'salao', amount_cents: 1000, orders: null }])
+  })
+
+  it('dia importado sem nada digitado: salvar não apaga nem pede confirmação', async () => {
+    h.days = [{ day: '2026-12-02', payment_method: 'nao_informado', channel: 'nao_informado', cents: 50000, orders: 40 }]
+    render(<Vendas rid="r1" timezone="America/Bahia" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar vendas' }))
+    expect(screen.queryByText('Apagar as vendas deste dia?')).toBeNull()
+    await waitFor(() => expect(screen.getByRole('status').textContent).toBe('Vendas salvas.'))
+    expect(h.log.some((x) => x[1] === 'insert')).toBe(false)
+    expect(h.log).toContainEqual(['fin_sales_daily', 'neq', 'payment_method', 'nao_informado'])
+  })
+
+  it('apagar todos os campos de um dia com vendas pede confirmação', async () => {
+    h.days = [{ day: '2026-12-02', payment_method: 'pix', channel: 'salao', cents: 1000, orders: 0 }]
+    render(<Vendas rid="r1" timezone="America/Bahia" />)
+    fireEvent.click(await screen.findByRole('button', { name: 'Editar' }))
+    preencher('Pix', '')
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar vendas' }))
+    expect(screen.getByText('Apagar as vendas deste dia?')).toBeTruthy()
+    expect(h.log.some((x) => x[1] === 'delete')).toBe(false)
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    expect(screen.queryByText('Apagar as vendas deste dia?')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar vendas' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Sim, apagar' }))
+    await waitFor(() => expect(h.log.some((x) => x[1] === 'delete')).toBe(true))
+    expect(h.log.some((x) => x[1] === 'insert')).toBe(false)
+  })
+
+  it('com divisão por origem, os pedidos vão na primeira linha do salão', async () => {
+    render(<Vendas rid="r1" timezone="America/Bahia" />)
+    preencher('Pix', '100,00')
+    preencher('Delivery', '30,00')
+    preencher('Salão', '70,00')
+    preencher('Pedidos/pessoas (opcional)', '12')
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar vendas' }))
+    await waitFor(() => expect(h.log.some((x) => x[1] === 'insert')).toBe(true))
+    const ins = h.log.find((x) => x[1] === 'insert')![2] as Array<Record<string, unknown>>
+    expect(ins.filter((r) => r.orders === 12)).toEqual([expect.objectContaining({ channel: 'salao' })])
+    expect(ins.filter((r) => r.orders !== null)).toHaveLength(1)
   })
 })

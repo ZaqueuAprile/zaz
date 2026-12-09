@@ -13,7 +13,7 @@ import { fileURLToPath } from 'node:url'
 import { parseArgs } from 'node:util'
 import { conferir } from './conferir.ts'
 import { carregarPlano } from './plano-db.ts'
-import { ErroGravacao, gravar, planejar, totaisHub } from './gravar.ts'
+import { diasComVendasDigitadas, ErroGravacao, gravar, pendenciasVendasDigitadas, planejar, totaisHub } from './gravar.ts'
 import {
   csvPendencias, dentroDoRepositorio, detectarAbasPorConteudo, lerPlanilha, montarLigacao,
   pendenciasDeVendas, resumoPendencias, type Ligacao,
@@ -69,11 +69,14 @@ async function importar(db: SupabaseClient, v: Record<string, string | boolean |
   const dados = lerPlanilha(wb, ligacao.abas)
   const { contas } = await carregarPlano(db, String(v.restaurante))
   const plano = planejar({ dados, ligacao, contas })
-  const pendencias = [...dados.pendencias, ...pendenciasDeVendas(dados), ...plano.pendencias]
+  const digitados = await diasComVendasDigitadas(db, String(v.restaurante))
+  if (digitados.erro) throw new Error(`Não foi possível ler as vendas já digitadas: ${digitados.erro.message}`)
+  const pendencias = [...dados.pendencias, ...pendenciasDeVendas(dados), ...plano.pendencias, ...pendenciasVendasDigitadas(plano, digitados.dias)]
 
   console.log(`${v.confirmar ? 'Gravando' : 'Simulação (nada será gravado; use --confirmar)'}:`)
   console.log(`  lançamentos: ${plano.entries.length}`)
-  console.log(`  vendas diárias (do mapa): ${plano.vendas.length}`)
+  const vendasAGravar = plano.vendas.filter((x) => !digitados.dias.has(x.day)).length
+  console.log(`  vendas diárias (do mapa): ${vendasAGravar}${vendasAGravar < plano.vendas.length ? ' (dias já digitados no Hub ficam de fora)' : ''}`)
   console.log(`  meses resumidos: ${ligacao.mesesResumidos.length}`)
   console.log(`  recorrências: ${plano.recorrentes.length}; meses com pedidos/ticket: ${plano.meses.length}`)
   console.log(`  cardápio: ${plano.cardapio ? `${plano.cardapio.pratos.length} pratos` : 'nada'}; sócios usados: ${plano.socios.join(', ') || '—'}`)

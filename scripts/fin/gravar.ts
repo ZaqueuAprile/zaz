@@ -40,6 +40,8 @@ export interface PlanoGravacao {
   aliases: { text_norm: string; account_id: string }[]
   socios: string[]
   pendencias: Pendencia[]
+  /** Aba do mapa de vendas (para as pendências da gravação). */
+  abaMapa: string
   /** Meses ('2026-06-01') em que a importação grava alguma coisa. */
   mesesAlvo: string[]
   periodo: Periodo | null
@@ -260,7 +262,7 @@ export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; cont
   const mesesAlvo = new Set<string>([...entries.map((e) => mesDe(e.competence_on)), ...vendas.map((v) => mesDe(v.day)), ...meses.map((m) => m.month)])
   return {
     entries, vendas, recorrentes, meses, cardapio, aliases, socios: [...socios].sort((a, b) => a.localeCompare(b)), pendencias,
-    mesesAlvo: [...mesesAlvo].sort(), periodo,
+    abaMapa: ligacao.abas.mapa ?? 'mapa', mesesAlvo: [...mesesAlvo].sort(), periodo,
     lidas: dados.livro.length + lidasDre + lidasConsumo + porDia.size,
   }
 }
@@ -313,6 +315,28 @@ export interface ResultadoGravacao {
   importId: string
   escritos: Record<string, number>
   apagados: number
+  /** Dias do mapa que não foram gravados (ex.: o dia já tem vendas digitadas no Hub). */
+  pendencias: Pendencia[]
+}
+
+export const MOTIVO_VENDAS_DIGITADAS = 'Dia já tem vendas digitadas'
+
+/** Dias do mapa que já têm vendas digitadas no Hub (sem import_id): a importação não mexe neles. */
+export function pendenciasVendasDigitadas(plano: PlanoGravacao, digitados: Set<string>): Pendencia[] {
+  return plano.vendas.filter((v) => digitados.has(v.day))
+    .map((v) => ({ aba: plano.abaMapa, linha: 0, motivo: MOTIVO_VENDAS_DIGITADAS, texto: v.day }))
+}
+
+/** Dias com vendas que não vieram de importação (digitadas no Hub). */
+export async function diasComVendasDigitadas(db: SupabaseClient, restaurantId: string): Promise<{ dias: Set<string>; erro: Erro | null }> {
+  const dias = new Set<string>()
+  for (let a = 0; ; a += 1000) {
+    const r = await db.from('fin_sales_daily').select('day').eq('restaurant_id', restaurantId).is('import_id', null).order('id').range(a, a + 999) as Res
+    if (r.error) return { dias, erro: r.error }
+    const parte = (r.data as { day: string }[] | null) ?? []
+    for (const v of parte) dias.add(v.day)
+    if (parte.length < 1000) return { dias, erro: null }
+  }
 }
 
 interface Erro { message: string; code?: string }
@@ -392,6 +416,12 @@ export async function gravar(
     )
   }
 
+  // Dias com vendas digitadas no Hub ficam como estão: o dia do mapa não é gravado e vira pendência.
+  const digitados = await diasComVendasDigitadas(db, restaurantId)
+  if (digitados.erro) falha('vendas já digitadas', digitados.erro)
+  const pendencias = pendenciasVendasDigitadas(plano, digitados.dias)
+  const vendas = plano.vendas.filter((v) => !digitados.dias.has(v.day))
+
   // 2. Apaga só o que veio de importações anteriores deste restaurante.
   let apagados = 0
   if (idsAntigos.length) {
@@ -410,7 +440,7 @@ export async function gravar(
   const imp = await ok<{ id: string }>('registro da importação', db.from('fin_imports').insert({
     restaurant_id: restaurantId, kind: 'historico', file_name: opts.nomeArquivo,
     period_start: plano.periodo?.inicio ?? null, period_end: plano.periodo?.fim ?? null,
-    rows_read: plano.lidas, rows_written: 0, rows_pending: plano.pendencias.length,
+    rows_read: plano.lidas, rows_written: 0, rows_pending: plano.pendencias.length + pendencias.length,
   }).select('id').single())
   const importId = imp.id
 
@@ -431,7 +461,7 @@ export async function gravar(
     payment_method: e.payment_method, status: 'confirmado', origin: 'importacao', import_id: importId,
   })), (l) => db.from('fin_entries').insert(l))
 
-  await emLotes('fin_sales_daily', plano.vendas.map((v) => ({
+  await emLotes('fin_sales_daily', vendas.map((v) => ({
     restaurant_id: restaurantId, day: v.day, payment_method: 'nao_informado', channel: 'nao_informado', amount_cents: v.amount_cents, import_id: importId,
   })), (l) => db.from('fin_sales_daily').insert(l))
 
@@ -480,5 +510,5 @@ export async function gravar(
     (l) => db.from('fin_aliases').upsert(l, { onConflict: 'restaurant_id,text_norm' }))
   await ok('registro da importação', db.from('fin_imports').update({ rows_written: (escritos.fin_entries ?? 0) + (escritos.fin_sales_daily ?? 0) }).eq('id', importId))
 
-  return { importId, escritos, apagados }
+  return { importId, escritos, apagados, pendencias }
 }
