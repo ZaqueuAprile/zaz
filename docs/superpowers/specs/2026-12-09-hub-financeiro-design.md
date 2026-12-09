@@ -123,7 +123,7 @@ São três níveis, iguais à planilha: **grupo do DRE → conta → folha**. Os
 6. **Despesas fixas** = ocupação + utilidades + administrativas + marketing + manutenção + terceirizados + pessoal (CMO) + retirada dos sócios + despesas financeiras. Pessoal, pró-labore e financeiras ficam dentro das fixas, como na planilha.
 7. **Total de gastos operacionais** = custos variáveis + despesas fixas.
 8. **Resultado operacional** = margem de contribuição − despesas fixas. A meta "lucro líquido" (10–15%) é comparada com o % desta linha.
-9. **Abaixo do resultado, fora dele** ("Informações extra ao DRE" da planilha): gastos não operacionais, investimentos, empréstimos e parcelamentos, aportes, distribuição de lucro, e **saldo = resultado operacional − investimentos**.
+9. **Abaixo do resultado, fora dele** ("Informações extra ao DRE" da planilha): gastos não operacionais, investimentos, empréstimos e parcelamentos, aportes, distribuição de lucro, e **saldo = resultado operacional − todo o grupo não operacional** (gastos não operacionais e saídas fora do lucro, inclusive distribuição aos sócios e empréstimos), como na fórmula da planilha do Seu Beira Mar. Decisão do dono em 09/12/2026.
 
 ## Regras de cálculo
 
