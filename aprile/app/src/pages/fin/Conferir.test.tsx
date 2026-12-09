@@ -219,6 +219,16 @@ describe('Conferir', () => {
     expect(h.signed).not.toHaveBeenCalled()
   })
 
+  it('lançamento da SEFAZ parecido com outro mostra "Parece repetido de …"', async () => {
+    h.fila = [{ ...ENTRADA, origin: 'sefaz', receipt_path: 'r1/nfe/chave.xml', description: 'NF 1234 — Peixaria Mar' }]
+    h.mensagens = []
+    h.links = [{ entry_id: 'e1', nfe_id: 'n9', duplicate_of: 'e0', fin_nfe: { numero: '1234', emitente_nome: 'Peixaria Mar' } }]
+    h.originais = [{ ...ENTRADA, id: 'e0', description: 'Sabesp', amount_cents: 4590, competence_on: '2026-12-05', status: 'confirmado' }]
+    abrir()
+    expect(await screen.findByText('Nota 1234 de Peixaria Mar')).toBeTruthy()
+    expect(await screen.findByText('Parece repetido de Sabesp (R$ 45,90, 05/12)')).toBeTruthy()
+  })
+
   it('alerta de nota cancelada no topo, com Dispensar', async () => {
     h.alertas = [{ id: 'n4', numero: '88', emitente_nome: 'Frios Ltda', situacao: 'cancelada', alerta_dispensado: false }]
     abrir()

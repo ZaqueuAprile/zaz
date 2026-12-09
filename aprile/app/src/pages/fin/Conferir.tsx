@@ -72,11 +72,12 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
       const msgs = m.data ?? []
       const idsFila = (f.data ?? []).map((e) => e.id)
       const md = idsFila.length ? await mensagensDosLancamentos(rid, idsFila) : null
-      const ids = [...new Set((md?.data ?? []).filter((x) => x.duplicate_of).map((x) => x.duplicate_of as string))]
-      const o = ids.length ? await lancamentosPorId(ids) : null
-      // Notas da SEFAZ: falha aqui não derruba a fila (só some o link e o alerta).
+      // Notas da SEFAZ: falha aqui não derruba a fila (só some o link, o aviso de repetido e o alerta).
       const idsSefaz = (f.data ?? []).filter((e) => e.origin === 'sefaz').map((e) => e.id)
       const [lig, al] = await Promise.all([idsSefaz.length ? notasDosLancamentos(idsSefaz) : null, alertasCancelada(rid)])
+      const repetidos = [...(md?.data ?? []), ...(lig?.data ?? [])].map((x) => x.duplicate_of).filter((x): x is string => !!x)
+      const ids = [...new Set(repetidos)]
+      const o = ids.length ? await lancamentosPorId(ids) : null
       if (!vivo) return
       setLigacoes(new Map((lig?.data ?? []).map((l) => [l.entry_id, l])))
       setAlertas(al.data ?? [])
@@ -139,7 +140,9 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
       {!falhou && fila.length === 0 && <p className="muted">Nada para conferir.</p>}
       {fila.map((e) => {
         const msg = porEntrada.get(e.id)
-        const orig = msg?.duplicate_of ? originais.get(msg.duplicate_of) : undefined
+        // Repetido: do bot pela mensagem; da SEFAZ pela ligação com a nota.
+        const repetidoDe = msg?.duplicate_of ?? (e.origin === 'sefaz' ? ligacoes.get(e.id)?.duplicate_of : null) ?? null
+        const orig = repetidoDe ? originais.get(repetidoDe) : undefined
         return (
           <article key={e.id} className="conferir-item" aria-label={e.description || 'Lançamento'}>
             {e.origin === 'sefaz' ? (() => {
@@ -149,7 +152,7 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
                 : <p className="muted">Nota fiscal da SEFAZ</p>
             })() : e.receipt_path && <Miniatura path={e.receipt_path} />}
             {msg && <p className="muted">Enviado por {msg.sender_name || msg.sender_phone} em {quando(msg.created_at, timezone)}</p>}
-            {msg?.duplicate_of && !orig && originaisFalhou && <p className="muted">Não foi possível checar repetidos.</p>}
+            {repetidoDe && !orig && originaisFalhou && <p className="muted">Não foi possível checar repetidos.</p>}
             {orig && <p className="aviso" role="status">Parece repetido de {orig.description} ({formatBRL(orig.amount_cents)}, {diaMes(orig.competence_on)})</p>}
             <Lancar rid={rid} timezone={timezone} editar={e} onSalvo={recarregar}
               onAlterado={(sujo) => setSujos((x) => { const n = new Set(x); if (sujo) n.add(e.id); else n.delete(e.id); return n })} />

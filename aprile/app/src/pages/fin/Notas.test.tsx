@@ -11,6 +11,7 @@ const h = vi.hoisted(() => ({
   entradas: [] as Array<Record<string, unknown>>,
   filtros: [] as Array<[string, unknown, unknown?]>,
   ors: [] as string[],
+  selects: [] as Array<[string, string]>,
   cnpjErro: false,
   rpc: vi.fn(),
   invoke: vi.fn(),
@@ -20,7 +21,8 @@ function builder(t: string) {
   const b: Record<string, unknown> = {}
   let situacao = ''
   let unico = false
-  for (const m of ['select', 'order', 'in']) b[m] = () => b
+  for (const m of ['order', 'in']) b[m] = () => b
+  b.select = (cols: string) => { h.selects.push([t, cols]); return b }
   b.eq = (c: string, v: unknown) => { if (c === 'situacao') situacao = String(v); if (c === 'id') unico = true; return b }
   b.or = (v: string) => { h.ors.push(v); return b }
   b.gte = (c: string, v: unknown) => { h.filtros.push(['gte', c, v]); return b }
@@ -51,8 +53,9 @@ import Notas from './Notas'
 const NOTA = {
   id: 'n1', restaurant_id: 'r1', chave: '1'.repeat(44), numero: '1234', emitida_em: '2026-12-05', emitente_nome: 'Peixaria Mar',
   valor_cents: 150000, situacao: 'lancada', motivo: null, origem: 'xml', alerta_dispensado: false,
+  fin_nfe_lancamentos: [{ count: 3 }],
 }
-const AGUARDANDO = { ...NOTA, id: 'n2', numero: '55', emitente_nome: 'Gás Sul', valor_cents: 9000, situacao: 'resumo', emitida_em: '2026-12-03' }
+const AGUARDANDO = { ...NOTA, id: 'n2', numero: '55', emitente_nome: 'Gás Sul', valor_cents: 9000, situacao: 'resumo', emitida_em: '2026-12-03', fin_nfe_lancamentos: [{ count: 0 }] }
 const RECUSADA = { ...NOTA, id: 'n3', numero: '77', emitente_nome: 'Outro', situacao: 'recusada', motivo: 'Nota de outro CNPJ', emitida_em: '2026-12-02' }
 const CANCELADA = { ...NOTA, id: 'n4', numero: '88', emitente_nome: 'Frios Ltda', situacao: 'cancelada', emitida_em: '2026-12-01' }
 
@@ -68,6 +71,7 @@ beforeEach(() => {
   h.entradas = []
   h.filtros = []
   h.ors = []
+  h.selects = []
   h.cnpjErro = false
   window.location.hash = ''
   h.rpc.mockReset().mockResolvedValue({ data: null, error: null })
@@ -97,6 +101,15 @@ describe('Notas', () => {
     expect(h.ors[0]).toContain('and(emitida_em.gte.2026-12-01,emitida_em.lte.2026-12-31)')
     // Sem data de emissão, vale a data em que a nota chegou ao Hub.
     expect(h.ors[0]).toContain('and(emitida_em.is.null,created_at.gte.2026-12-01,created_at.lt.2027-01-01)')
+  })
+
+  it('lista mostra as parcelas de cada nota', async () => {
+    h.notas = [NOTA, AGUARDANDO, { ...RECUSADA, fin_nfe_lancamentos: [{ count: 1 }] }]
+    abrir()
+    expect((await screen.findByRole('button', { name: /Peixaria Mar/ })).textContent).toContain('3 parcelas')
+    expect(screen.getByRole('button', { name: /Outro/ }).textContent).toContain('1 parcela')
+    expect(screen.getByRole('button', { name: /Gás Sul/ }).textContent).not.toMatch(/parcela/)
+    expect(h.selects.find(([t]) => t === 'fin_nfe')?.[1]).toContain('fin_nfe_lancamentos(count)')
   })
 
   it('mês sem notas mostra mensagem vazia', async () => {

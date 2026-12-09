@@ -178,5 +178,6 @@ input,select{padding:10px 12px;border:1px solid var(--line);border-radius:8px;ba
 .cfg-check{display:flex;gap:8px;align-items:center;margin-bottom:8px}
 .notas-lista{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:6px}
 .nota-linha{width:100%;display:grid;grid-template-columns:48px 1fr auto;gap:2px 8px;text-align:left;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel)}
-.nota-linha span:nth-child(5){grid-column:1 / -1}
+.nota-linha span:nth-child(4){grid-column:1 / 3}
+.nota-linha span:nth-child(6){grid-column:1 / -1}
 .notas-alertas{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}

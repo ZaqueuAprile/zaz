@@ -15,6 +15,7 @@ const diaMes = (d: string | null) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` :
 const dataBr = (d: string | null) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : '—')
 const dinheiro = (c: number | null) => (c == null ? '—' : formatBRL(Number(c)))
 const ultimoDia = (mes: string) => new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).toISOString().slice(0, 10)
+const parcelas = (n: number | undefined) => (!n ? '' : n === 1 ? '1 parcela' : `${n} parcelas`)
 const quantidade = (q: number | string | null) => (q == null ? '' : Number(q).toLocaleString('pt-BR', { maximumFractionDigits: 4 }))
 
 function Detalhe({ id, onVoltar }: { id: string; onVoltar: () => void }) {
@@ -178,6 +179,7 @@ export default function Notas({ rid, timezone = PADRAO_FUSO, notaInicial, agora 
               <span>{n.emitente_nome ?? 'Fornecedor'}</span>
               <span>{`NF ${n.numero ?? 's/n'}`}</span>
               <span>{dinheiro(n.valor_cents)}</span>
+              <span className="muted">{parcelas(n.parcelas)}</span>
               <span className="muted">{SITUACAO[n.situacao]}{n.motivo ? ` — ${n.motivo}` : ''}</span>
             </button>
           </li>

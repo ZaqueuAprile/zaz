@@ -18,6 +18,8 @@ export interface Nota {
   origem: 'xml' | 'sefaz'
   alerta_dispensado: boolean
   created_at?: string
+  /** Quantos lançamentos (parcelas) a nota gerou; só na lista do mês. */
+  parcelas?: number
 }
 
 export interface ItemNota {
@@ -55,21 +57,32 @@ export interface StatusCertificado {
 
 export interface DadosCertificado { cnpj: string; titular: string; validoAte: string }
 
-export interface LigacaoNota { entry_id: string; nfe_id: string; numero: string | null; emitente_nome: string | null }
+export interface LigacaoNota {
+  entry_id: string; nfe_id: string; numero: string | null; emitente_nome: string | null
+  /** Lançamento parecido que já existia quando a nota foi lançada ("Parece repetido de …"). */
+  duplicate_of: string | null
+}
 
 const COLUNAS_NOTA = 'id, restaurant_id, chave, numero, emitida_em, emitente_nome, valor_cents, situacao, motivo, origem, alerta_dispensado, created_at'
 export const MAX_XMLS = 50
 export const MSG_MUITOS_ARQUIVOS = `No máximo ${MAX_XMLS} arquivos por vez.`
 export const MSG_ERRO_ENVIO = 'Não foi possível enviar. Tente de novo.'
 
-/** Notas do mês [from, to]: pela data de emissão; sem emissão, pela data em que chegaram ao Hub. */
-export const notas = (rid: string, from: string, to: string) => {
+type NotaComContagem = Nota & { fin_nfe_lancamentos?: Array<{ count: number }> | null }
+
+/** Notas do mês [from, to]: pela data de emissão; sem emissão, pela data em que chegaram ao Hub. Com as parcelas. */
+export async function notas(rid: string, from: string, to: string): Promise<Resposta<Nota[]>> {
   const depois = new Date(Date.parse(`${to}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
-  return com<Nota[]>((sb) =>
-    sb.from('fin_nfe').select(COLUNAS_NOTA).eq('restaurant_id', rid)
+  const r = await com<NotaComContagem[]>((sb) =>
+    sb.from('fin_nfe').select(`${COLUNAS_NOTA}, fin_nfe_lancamentos(count)`).eq('restaurant_id', rid)
       .or(`and(emitida_em.gte.${from},emitida_em.lte.${to}),and(emitida_em.is.null,created_at.gte.${from},created_at.lt.${depois})`)
       .order('emitida_em', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }),
   )
+  if (r.error) return { data: null, error: r.error }
+  return {
+    data: (r.data ?? []).map(({ fin_nfe_lancamentos: l, ...n }) => ({ ...n, parcelas: Number(l?.[0]?.count ?? 0) })),
+    error: null,
+  }
 }
 
 export async function nota(id: string): Promise<Resposta<NotaDetalhe>> {
@@ -102,14 +115,18 @@ export const dispensarAlerta = (id: string) => com((sb) => sb.rpc('fin_nfe_dismi
 
 /** Nota de origem de cada lançamento (para o "Ver nota" da Conferir). */
 export async function notasDosLancamentos(ids: string[]): Promise<Resposta<LigacaoNota[]>> {
-  const r = await com<Array<{ entry_id: string; nfe_id: string; fin_nfe: { numero: string | null; emitente_nome: string | null } | Array<{ numero: string | null; emitente_nome: string | null }> | null }>>((sb) =>
-    sb.from('fin_nfe_lancamentos').select('entry_id, nfe_id, fin_nfe(numero, emitente_nome)').in('entry_id', ids),
+  type Linha = { numero: string | null; emitente_nome: string | null }
+  const r = await com<Array<{ entry_id: string; nfe_id: string; duplicate_of: string | null; fin_nfe: Linha | Linha[] | null }>>((sb) =>
+    sb.from('fin_nfe_lancamentos').select('entry_id, nfe_id, duplicate_of, fin_nfe(numero, emitente_nome)').in('entry_id', ids),
   )
   if (r.error) return { data: null, error: r.error }
   return {
     data: (r.data ?? []).map((l) => {
       const n = Array.isArray(l.fin_nfe) ? l.fin_nfe[0] : l.fin_nfe
-      return { entry_id: l.entry_id, nfe_id: l.nfe_id, numero: n?.numero ?? null, emitente_nome: n?.emitente_nome ?? null }
+      return {
+        entry_id: l.entry_id, nfe_id: l.nfe_id, numero: n?.numero ?? null, emitente_nome: n?.emitente_nome ?? null,
+        duplicate_of: l.duplicate_of ?? null,
+      }
     }),
     error: null,
   }
