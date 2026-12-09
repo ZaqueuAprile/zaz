@@ -13,7 +13,7 @@ function tabela(t: string) {
 }
 vi.mock('../lib/supabase', () => ({ getSupabase: () => ({ from: tabela, rpc: (...a: unknown[]) => h.rpc(...a) }) }))
 
-import { custos, itensSemInsumo, ligarItem, mensagemFicha, salvarLinhas, salvarPrecoManual } from './apiFicha'
+import { custos, itensSemInsumo, ligarItem, mensagemFicha, preparos, salvarLinhas, salvarPrecoManual } from './apiFicha'
 
 beforeEach(() => { h.calls = []; h.resp = {}; h.falha = {}; h.rpc.mockReset(); h.rpc.mockResolvedValue({ data: [], error: null }) })
 
@@ -26,20 +26,24 @@ describe('apiFicha', () => {
     expect(c[3]).toEqual({ onConflict: 'insumo_id,desde,origem' })
   })
 
-  it('salvarLinhas apaga e insere as linhas do dono', async () => {
+  it('salvarLinhas chama a RPC atômica', async () => {
     await salvarLinhas('r1', { menuItemId: 'm1' }, [{ insumoId: 'i1', quantidade: 200, fatorCorrecao: 1.1, ordem: 0 }])
-    const ops = h.calls.map((x) => x[1])
-    expect(ops.indexOf('delete')).toBeLessThan(ops.indexOf('insert'))
-    expect(h.calls.find((x) => x[1] === 'eq' && x[2] === 'menu_item_id')![3]).toBe('m1')
-    expect(h.calls.find((x) => x[1] === 'insert')![2]).toEqual([
-      { restaurant_id: 'r1', menu_item_id: 'm1', preparo_id: null, insumo_id: 'i1', componente_preparo_id: null, quantidade: 200, fator_correcao: 1.1, ordem: 0 },
-    ])
+    expect(h.rpc).toHaveBeenCalledWith('fin_salvar_receita', {
+      rid: 'r1', p_menu_item: 'm1', p_preparo: null,
+      p_linhas: [{ insumo_id: 'i1', componente_preparo_id: null, quantidade: 200, fator_correcao: 1.1, ordem: 0 }],
+    })
   })
 
-  it('salvarLinhas devolve o erro do insert', async () => {
-    h.falha.fin_receita_linhas = { message: 'ciclo_preparo' }
+  it('salvarLinhas devolve o erro da RPC', async () => {
+    h.rpc.mockResolvedValue({ data: null, error: { message: 'ciclo_preparo' } })
     const r = await salvarLinhas('r1', { preparoId: 'p1' }, [{ preparoId: 'p1', quantidade: 1, fatorCorrecao: 1, ordem: 0 }])
     expect(r.error?.message).toBe('ciclo_preparo')
+  })
+
+  it('preparos usa a dica de FK no embed das linhas', async () => {
+    await preparos('r1')
+    const sel = h.calls.find((x) => x[0] === 'fin_preparos' && x[1] === 'select')![2] as string
+    expect(sel).toContain('fin_receita_linhas!fin_receita_linhas_preparo_fk(')
   })
 
   it('custos, itensSemInsumo e ligarItem chamam as RPCs', async () => {

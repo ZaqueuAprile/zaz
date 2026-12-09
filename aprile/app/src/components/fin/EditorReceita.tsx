@@ -27,10 +27,25 @@ export default function EditorReceita({ insumos, preparos, custos, linhas, onSal
     })))
   const [busca, setBusca] = useState('')
   const [erro, setErro] = useState<string | null>(null)
+  const [salvando, setSalvando] = useState(false)
 
   const insumoPorId = useMemo(() => new Map(insumos.map((i) => [i.id, i])), [insumos])
   const preparoPorId = useMemo(() => new Map(preparos.map((p) => [p.id, p])), [preparos])
-  const custoPreparo = useMemo(() => new Map(custos.filter((c) => c.tipo === 'preparo').map((c) => [c.id, c.custo])), [custos])
+  // Preparo incompleto (falta preço em algum insumo) conta como sem preço.
+  const custoCompleto = useMemo(() => new Map(custos.filter((c) => c.tipo === 'preparo' && c.completo).map((c) => [c.id, c.custo])), [custos])
+
+  /** Preparos que usam, direta ou indiretamente, o preparo em edição: não podem entrar nele. */
+  const proibidos = useMemo(() => {
+    const out = new Set<string>()
+    if (!excluirPreparoId) return out
+    out.add(excluirPreparoId)
+    for (let mudou = true; mudou;) {
+      mudou = false
+      for (const p of preparos)
+        if (!out.has(p.id) && p.linhas.some((l) => l.preparoId && out.has(l.preparoId))) { out.add(p.id); mudou = true }
+    }
+    return out
+  }, [excluirPreparoId, preparos])
 
   const opcoes = useMemo(() => {
     const q = normalizar(busca)
@@ -38,9 +53,9 @@ export default function EditorReceita({ insumos, preparos, custos, linhas, onSal
     const ok = (n: string) => normalizar(n).includes(q)
     return [
       ...insumos.filter((i) => i.ativo && ok(i.nome)).map((i) => ({ tipo: 'insumo' as const, id: i.id, nome: i.nome, rotulo: `insumo, ${i.unidade}` })),
-      ...preparos.filter((p) => p.ativo && p.id !== excluirPreparoId && ok(p.nome)).map((p) => ({ tipo: 'preparo' as const, id: p.id, nome: p.nome, rotulo: 'preparo' })),
+      ...preparos.filter((p) => p.ativo && !proibidos.has(p.id) && ok(p.nome)).map((p) => ({ tipo: 'preparo' as const, id: p.id, nome: p.nome, rotulo: 'preparo' })),
     ].slice(0, 8)
-  }, [busca, insumos, preparos, excluirPreparoId])
+  }, [busca, insumos, preparos, proibidos])
 
   function nomeUnidade(l: Linha): { nome: string; base: string } {
     if (l.tipo === 'insumo') {
@@ -62,7 +77,7 @@ export default function EditorReceita({ insumos, preparos, custos, linhas, onSal
       const p = i ? precoVigenteInsumo(i.precos) : null
       unit = i && p ? custoUnitarioBase(p.preco_cents, i.unidade) : null
     } else {
-      unit = custoPreparo.get(l.id) ?? null
+      unit = custoCompleto.get(l.id) ?? null
     }
     return unit === null ? null : q * f * unit
   }
@@ -85,10 +100,11 @@ export default function EditorReceita({ insumos, preparos, custos, linhas, onSal
       if (!(num(l.fator) >= 1)) return setErro(`O fator de correção de ${nome} deve ser 1 ou mais.`)
     }
     setErro(null)
-    await onSalvar(itens.map((l, ordem) => ({
+    setSalvando(true)
+    try { await onSalvar(itens.map((l, ordem) => ({
       ...(l.tipo === 'insumo' ? { insumoId: l.id } : { preparoId: l.id }),
       quantidade: num(l.quantidade), fatorCorrecao: num(l.fator), ordem,
-    })))
+    }))) } finally { setSalvando(false) }
   }
 
   return (
@@ -124,7 +140,7 @@ export default function EditorReceita({ insumos, preparos, custos, linhas, onSal
       </ul>
       <p><strong>Total: {formatBRL(Math.round(total))}</strong>{faltaPreco && <span className="muted"> (faltam preços)</span>}</p>
       {erro && <p className="erro" role="alert">{erro}</p>}
-      <button type="button" onClick={() => void salvar()}>Salvar receita</button>
+      <button type="button" disabled={salvando} onClick={() => void salvar()}>Salvar receita</button>
     </div>
   )
 }

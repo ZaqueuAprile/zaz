@@ -148,6 +148,7 @@ function SecaoInsumos({ rid, timezone, insumos, onAviso, onMudou }: Comum & { ti
 
 function SecaoItens({ rid, itens, insumos, onAviso, onMudou }: Comum & { itens: ItemSemInsumo[]; insumos: Insumo[] }) {
   const [aberto, setAberto] = useState<{ chave: string; insumo: string; nome: string; unidade: UnidadeInsumo | ''; fator: string } | null>(null)
+  const [ocupado, setOcupado] = useState(false)
   const ativos = useMemo(() => insumos.filter((i) => i.ativo), [insumos])
 
   function abrir(item: ItemSemInsumo) {
@@ -163,16 +164,26 @@ function SecaoItens({ rid, itens, insumos, onAviso, onMudou }: Comum & { itens: 
   }
 
   async function ligar(item: ItemSemInsumo) {
+    if (!aberto || ocupado) return
+    setOcupado(true)
+    try { await ligarEmSerie(item) } finally { setOcupado(false) }
+  }
+
+  async function ligarEmSerie(item: ItemSemInsumo) {
     if (!aberto) return
     const fator = num(aberto.fator)
     let insumoId = aberto.insumo
+    let criou = false
     if (insumoId === NOVO) {
       if (!aberto.nome.trim() || !aberto.unidade) return onAviso({ ok: false, texto: 'Informe o nome e a unidade do novo insumo.' })
       const c = await salvarInsumo(rid, { nome: aberto.nome, unidade: aberto.unidade, ativo: true })
       if (c.error || !c.data?.id) return onAviso({ ok: false, texto: mensagemFicha(c.error) })
       insumoId = c.data.id
+      criou = true
     }
     const r = await ligarItem(rid, item.emitente_cnpj, item.codigo, insumoId, fator)
+    // O insumo novo já existe: recarrega para a nova tentativa usá-lo em vez de criar o mesmo nome de novo.
+    if (r.error && criou) onMudou()
     if (r.error) return onAviso({ ok: false, texto: mensagemFicha(r.error) })
     onAviso({ ok: true, texto: 'Item ligado.' })
     setAberto(null)
@@ -222,7 +233,7 @@ function SecaoItens({ rid, itens, insumos, onAviso, onMudou }: Comum & { itens: 
                     <input inputMode="decimal" value={sel.fator} onChange={(e) => setAberto({ ...sel, fator: e.target.value })} aria-label={`Fator de ${nome}`} />
                   </label>
                   {fatorOk && un && <span className="muted">{textoConta(item.unidade ?? 'un', fator, un, item.valor_unit_cents)}</span>}
-                  <button type="button" disabled={!ok} onClick={() => void ligar(item)}>Confirmar ligação</button>
+                  <button type="button" disabled={!ok || ocupado} onClick={() => void ligar(item)}>Confirmar ligação</button>
                   <button type="button" onClick={() => setAberto(null)}>Cancelar</button>
                 </span>
               )}

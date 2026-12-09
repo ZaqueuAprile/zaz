@@ -38,9 +38,9 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-09T15:00:00Z'))
   h.calls = []
-  h.resp = { fin_insumos: INSUMOS, fin_preparos: PREPAROS }
+  h.resp = { fin_insumos: INSUMOS, fin_preparos: PREPAROS, itens: ITENS }
   h.rpc.mockImplementation(async (nome: string) =>
-    nome === 'fin_itens_sem_insumo' ? { data: ITENS, error: null }
+    nome === 'fin_itens_sem_insumo' ? { data: h.resp.itens, error: null }
       : nome === 'fin_custo_fichas' ? { data: [{ tipo: 'preparo', id: 'p1', nome: 'Massa', custo: 0.5, completo: true, faltando: null }], error: null }
         : { data: null, error: null })
 })
@@ -106,6 +106,48 @@ describe('Insumos', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Confirmar ligação' }))
     await waitFor(() => expect(h.rpc).toHaveBeenCalledWith('fin_ligar_item', { rid: 'r1', p_cnpj: '111', p_codigo: 'B2', p_insumo: 'novo', p_fator: 1 }))
     expect(h.calls.find((c) => c[0] === 'fin_insumos' && c[1] === 'insert')![2]).toEqual({ restaurant_id: 'r1', nome: 'Manteiga', unidade: 'kg', ativo: true })
+  })
+
+  it('fator vazio bloqueia o botão', async () => {
+    render(<Insumos rid="r1" timezone="America/Bahia" />)
+    const s = await secao('Itens de notas sem insumo')
+    fireEvent.click(await s.findByRole('button', { name: 'Ligar OVO BRANCO CX 12' }))
+    expect((screen.getByRole('button', { name: 'Confirmar ligação' }) as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('Criar insumo pré-preenche L e UN', async () => {
+    h.resp.itens = [
+      { emitente_cnpj: '111', emitente_nome: 'X', codigo: 'L1', descricao: 'Leite', unidade: 'l', valor_unit_cents: 500, emitida_em: '2026-12-03' },
+      { emitente_cnpj: '111', emitente_nome: 'X', codigo: 'U1', descricao: 'Pão', unidade: 'Un', valor_unit_cents: 100, emitida_em: '2026-12-03' },
+    ]
+    render(<Insumos rid="r1" timezone="America/Bahia" />)
+    const s = await secao('Itens de notas sem insumo')
+    fireEvent.click(await s.findByRole('button', { name: 'Ligar Leite' }))
+    fireEvent.change(screen.getByLabelText('Insumo de Leite'), { target: { value: '__novo' } })
+    expect((screen.getByLabelText('Unidade do novo insumo') as HTMLSelectElement).value).toBe('L')
+    fireEvent.click(screen.getByRole('button', { name: 'Cancelar' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Ligar Pão' }))
+    fireEvent.change(screen.getByLabelText('Insumo de Pão'), { target: { value: '__novo' } })
+    expect((screen.getByLabelText('Unidade do novo insumo') as HTMLSelectElement).value).toBe('un')
+  })
+
+  it('se a ligação falha depois de criar o insumo, recarrega e não cria de novo', async () => {
+    render(<Insumos rid="r1" timezone="America/Bahia" />)
+    const s = await secao('Itens de notas sem insumo')
+    fireEvent.click(await s.findByRole('button', { name: 'Ligar Manteiga' }))
+    fireEvent.change(screen.getByLabelText('Insumo de Manteiga'), { target: { value: '__novo' } })
+    fireEvent.change(screen.getByLabelText('Fator de Manteiga'), { target: { value: '1' } })
+    const antes = h.calls.filter((c) => c[0] === 'fin_insumos' && c[1] === 'select').length
+    h.rpc.mockImplementation(async (nome: string) =>
+      nome === 'fin_ligar_item' ? { data: null, error: { message: 'x' } }
+        : nome === 'fin_itens_sem_insumo' ? { data: ITENS, error: null } : { data: [], error: null })
+    h.resp.fin_insumos = [...INSUMOS, { id: 'novo', nome: 'Manteiga', unidade: 'kg', ativo: true, fin_insumo_precos: [] }]
+    fireEvent.click(screen.getByRole('button', { name: 'Confirmar ligação' }))
+    await waitFor(() => expect(h.calls.filter((c) => c[0] === 'fin_insumos' && c[1] === 'select').length).toBeGreaterThan(antes))
+    const s2 = await secao('Itens de notas sem insumo')
+    fireEvent.click(await s2.findByRole('button', { name: 'Ligar Manteiga' }))
+    expect((screen.getByLabelText('Insumo de Manteiga') as HTMLSelectElement).value).toBe('novo')
+    expect(h.calls.filter((c) => c[0] === 'fin_insumos' && c[1] === 'insert').length).toBe(1)
   })
 
   it('lista preparos com custo e o editor não oferece o próprio preparo', async () => {

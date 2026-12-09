@@ -19,7 +19,7 @@ export function precoPorFator(valorUnitCents: number, fator: number): number {
 }
 
 export function textoConta(unidadeNota: string, fator: number, unidadeInsumo: UnidadeInsumo, valorUnitCents: number): string {
-  return `1 ${unidadeNota} = ${fator} ${unidadeInsumo} → ${formatBRL(precoPorFator(valorUnitCents, fator))} por ${unidadeInsumo}`
+  return `1 ${unidadeNota} = ${String(fator).replace('.', ',')} ${unidadeInsumo} → ${formatBRL(precoPorFator(valorUnitCents, fator))} por ${unidadeInsumo}`
 }
 
 /** Minúsculas, sem acento, só letras e números separados por espaço. */

@@ -115,7 +115,7 @@ const COLUNAS_LINHA = 'insumo_id, componente_preparo_id, quantidade, fator_corre
 
 export async function preparos(rid: string): Promise<Resposta<Preparo[]>> {
   const r = await com<Array<Omit<Preparo, 'linhas'> & { fin_receita_linhas: LinhaBruta[] | null }>>((sb) =>
-    sb.from('fin_preparos').select(`id, nome, rendimento, unidade_rendimento, ativo, fin_receita_linhas(${COLUNAS_LINHA})`)
+    sb.from('fin_preparos').select(`id, nome, rendimento, unidade_rendimento, ativo, fin_receita_linhas!fin_receita_linhas_preparo_fk(${COLUNAS_LINHA})`)
       .eq('restaurant_id', rid).order('nome'),
   )
   if (r.error) return { data: null, error: r.error }
@@ -145,24 +145,19 @@ export async function linhas(rid: string, dono: DonoReceita): Promise<Resposta<L
   return { data: (r.data ?? []).map(deBruta), error: null }
 }
 
-/** Troca as linhas do dono (apaga e insere; sem atomicidade na v1: quem chama recarrega se der erro). */
-export async function salvarLinhas(rid: string, dono: DonoReceita, novas: LinhaReceita[]): Promise<Resposta> {
-  const [col, id] = colunaDono(dono)
-  const del = await com((sb) => sb.from('fin_receita_linhas').delete().eq('restaurant_id', rid).eq(col, id))
-  if (del.error || novas.length === 0) return del
-  return com((sb) =>
-    sb.from('fin_receita_linhas').insert(novas.map((l) => ({
-      restaurant_id: rid,
-      menu_item_id: 'menuItemId' in dono ? dono.menuItemId : null,
-      preparo_id: 'preparoId' in dono ? dono.preparoId : null,
-      insumo_id: l.insumoId ?? null,
-      componente_preparo_id: l.preparoId ?? null,
-      quantidade: l.quantidade,
-      fator_correcao: l.fatorCorrecao,
-      ordem: l.ordem,
-    }))),
+/** Troca as linhas do dono numa transação só (RPC): se falhar, a receita antiga continua. */
+export const salvarLinhas = (rid: string, dono: DonoReceita, novas: LinhaReceita[]): Promise<Resposta> =>
+  com((sb) =>
+    sb.rpc('fin_salvar_receita', {
+      rid,
+      p_menu_item: 'menuItemId' in dono ? dono.menuItemId : null,
+      p_preparo: 'preparoId' in dono ? dono.preparoId : null,
+      p_linhas: novas.map((l) => ({
+        insumo_id: l.insumoId ?? null, componente_preparo_id: l.preparoId ?? null,
+        quantidade: l.quantidade, fator_correcao: l.fatorCorrecao, ordem: l.ordem,
+      })),
+    }),
   )
-}
 
 export const custos = (rid: string) =>
   com<CustoFicha[]>((sb) => sb.rpc('fin_custo_fichas', { rid })).then((r) =>

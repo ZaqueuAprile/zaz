@@ -434,4 +434,52 @@ describe('ficha técnica (banco)', () => {
       await expect(t.db.query(`select fin_ligar_item($1, '111', 'Y', $2, 1)`, [a, ovo])).rejects.toMatchObject(priv)
     })
   })
+
+  describe('fin_salvar_receita', () => {
+    const salvar = (rid: string, prato: string | null, prep: string | null, linhas: unknown[]) =>
+      t.db.query(`select fin_salvar_receita($1, $2, $3, $4::jsonb)`, [rid, prato, prep, JSON.stringify(linhas)])
+    const ordens = async (col: string, id: string) =>
+      (await t.db.query<{ q: string }>(`select quantidade::text as q from fin_receita_linhas where ${col} = $1 order by ordem`, [id])).rows.map((r) => r.q)
+
+    it('troca as linhas do prato', async () => {
+      await t.as(U.dona)
+      await salvar(a, prato, null, [{ insumo_id: insumo, quantidade: 100, fator_correcao: 1.1, ordem: 0 }])
+      expect(await ordens('menu_item_id', prato)).toEqual(['100'])
+      await salvar(a, prato, null, [{ insumo_id: insumo, quantidade: 200, ordem: 0 }, { insumo_id: insumo, quantidade: 50, ordem: 1 }])
+      expect(await ordens('menu_item_id', prato)).toEqual(['200', '50'])
+      await salvar(a, prato, null, [])
+      expect(await ordens('menu_item_id', prato)).toEqual([])
+    })
+
+    it('com ciclo, mantém a receita antiga', async () => {
+      await t.as(U.dona)
+      const p1 = await preparo(a, 'P1')
+      const p2 = await preparo(a, 'P2')
+      await salvar(a, null, p2, [{ componente_preparo_id: p1, quantidade: 5, ordem: 0 }])
+      await salvar(a, null, p1, [{ insumo_id: insumo, quantidade: 7, ordem: 0 }])
+      await expect(salvar(a, null, p1, [{ insumo_id: insumo, quantidade: 9, ordem: 0 }, { componente_preparo_id: p2, quantidade: 1, ordem: 1 }]))
+        .rejects.toThrow(/ciclo_preparo/)
+      expect(await ordens('preparo_id', p1)).toEqual(['7'])
+    })
+
+    it('gerente recebe 42501 e nada muda', async () => {
+      await t.as(U.dona)
+      await salvar(a, prato, null, [{ insumo_id: insumo, quantidade: 100, ordem: 0 }])
+      await t.as(U.gerente)
+      await expect(salvar(a, prato, null, [])).rejects.toMatchObject(priv)
+      await t.as(U.dona)
+      expect(await ordens('menu_item_id', prato)).toEqual(['100'])
+    })
+
+    it('o dono precisa ser do restaurante e exatamente um dos dois', async () => {
+      await t.as(U.dona)
+      const pb = await preparo(b, 'PB').catch(() => null)
+      const pa = await preparo(a, 'PA')
+      await expect(salvar(a, null, pb ?? '00000000-0000-0000-0000-0000000000ff', [])).rejects.toMatchObject(priv)
+      await expect(salvar(a, prato, pa, [])).rejects.toMatchObject({ code: '22023' })
+      await expect(salvar(a, null, null, [])).rejects.toMatchObject({ code: '22023' })
+      await t.as(U.donaB)
+      await expect(salvar(b, prato, null, [])).rejects.toMatchObject(priv)
+    })
+  })
 })

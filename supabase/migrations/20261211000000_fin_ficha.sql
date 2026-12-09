@@ -47,9 +47,9 @@ create table public.fin_receita_linhas (
   check (num_nonnulls(menu_item_id, preparo_id) = 1),
   check (num_nonnulls(insumo_id, componente_preparo_id) = 1),
   foreign key (restaurant_id, menu_item_id) references public.menu_items (restaurant_id, id) on delete cascade,
-  foreign key (restaurant_id, preparo_id) references public.fin_preparos (restaurant_id, id) on delete cascade,
+  constraint fin_receita_linhas_preparo_fk foreign key (restaurant_id, preparo_id) references public.fin_preparos (restaurant_id, id) on delete cascade,
   foreign key (restaurant_id, insumo_id) references public.fin_insumos (restaurant_id, id) on delete restrict,
-  foreign key (restaurant_id, componente_preparo_id) references public.fin_preparos (restaurant_id, id) on delete restrict
+  constraint fin_receita_linhas_componente_fk foreign key (restaurant_id, componente_preparo_id) references public.fin_preparos (restaurant_id, id) on delete restrict
 );
 create index fin_receita_linhas_prato on public.fin_receita_linhas (restaurant_id, menu_item_id);
 create index fin_receita_linhas_preparo on public.fin_receita_linhas (restaurant_id, preparo_id);
@@ -305,3 +305,34 @@ end
 $$;
 revoke execute on function public.fin_ligar_item(uuid, text, text, uuid, numeric) from public, anon;
 grant execute on function public.fin_ligar_item(uuid, text, text, uuid, numeric) to authenticated;
+
+-- ---------------------------------------------------------------------------------------------
+-- Troca as linhas da receita de um prato (p_menu_item) ou de um preparo (p_preparo) numa transação só:
+-- se qualquer linha falhar (ex.: 'ciclo_preparo'), a receita antiga continua como estava.
+-- p_linhas: [{insumo_id, componente_preparo_id, quantidade, fator_correcao, ordem}, ...]
+create function public.fin_salvar_receita(rid uuid, p_menu_item uuid, p_preparo uuid, p_linhas jsonb)
+returns void
+language plpgsql security definer set search_path = '' as $$
+begin
+  if not public.fin_can_admin(rid) then
+    raise exception 'sem acesso' using errcode = '42501';
+  end if;
+  if num_nonnulls(p_menu_item, p_preparo) <> 1 then
+    raise exception 'informe o prato ou o preparo' using errcode = '22023';
+  end if;
+  if p_menu_item is not null and not exists (select 1 from public.menu_items where id = p_menu_item and restaurant_id = rid) then
+    raise exception 'prato de outro restaurante' using errcode = '42501';
+  end if;
+  if p_preparo is not null and not exists (select 1 from public.fin_preparos where id = p_preparo and restaurant_id = rid) then
+    raise exception 'preparo de outro restaurante' using errcode = '42501';
+  end if;
+  delete from public.fin_receita_linhas
+  where restaurant_id = rid and menu_item_id is not distinct from p_menu_item and preparo_id is not distinct from p_preparo;
+  insert into public.fin_receita_linhas (restaurant_id, menu_item_id, preparo_id, insumo_id, componente_preparo_id, quantidade, fator_correcao, ordem)
+  select rid, p_menu_item, p_preparo, l.insumo_id, l.componente_preparo_id, l.quantidade, coalesce(l.fator_correcao, 1), coalesce(l.ordem, 0)
+  from jsonb_to_recordset(coalesce(p_linhas, '[]'::jsonb))
+    as l(insumo_id uuid, componente_preparo_id uuid, quantidade numeric, fator_correcao numeric, ordem int);
+end
+$$;
+revoke execute on function public.fin_salvar_receita(uuid, uuid, uuid, jsonb) from public, anon;
+grant execute on function public.fin_salvar_receita(uuid, uuid, uuid, jsonb) to authenticated;
