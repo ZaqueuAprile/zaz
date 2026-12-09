@@ -43,7 +43,7 @@ describe('createSupabaseFinBotStore', () => {
     db.failNext = { table: 'fin_entries', error: { message: 'FIN01: mes_fechado' } }
     expect(await store.insertEntry(lanc)).toEqual({ erro: 'mes_fechado' })
     db.failNext = { table: 'fin_entries', error: { message: 'outra coisa', code: '23514' } }
-    expect(await store.insertEntry(lanc)).toEqual({ erro: 'outro', detalhe: 'outra coisa' })
+    expect(await store.insertEntry(lanc)).toEqual({ erro: 'outro', detalhe: '23514' })
   })
 
   it('insertEntry grava em snake_case e devolve o id', async () => {

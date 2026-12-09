@@ -33,7 +33,7 @@ beforeEach(() => {
   log = vi.fn()
   deps = {
     store, uazapi: { downloadMedia, react } as FinBotDeps['uazapi'], ler: ler as FinBotDeps['ler'],
-    now: () => new Date('2026-12-09T15:00:00Z'), waitUntil: (p) => { promessas.push(p) }, log,
+    now: () => new Date('2026-12-09T15:00:00Z'), waitUntil: (p) => { promessas.push(p) }, log: log as FinBotDeps['log'],
   }
 })
 

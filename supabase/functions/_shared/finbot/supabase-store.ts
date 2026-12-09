@@ -107,6 +107,7 @@ export function createSupabaseFinBotStore(db: SupabaseClient): FinBotStore {
       const base = () =>
         db.from('fin_entries').select('id').eq('restaurant_id', restaurantId).eq('kind', kind).eq('amount_cents', amountCents)
           .neq('status', 'descartado')
+          .order('created_at', { ascending: false })
       for (const col of ['competence_on', 'paid_on']) {
         const { data: rows, error } = await base().gte(col, de).lte(col, ate).limit(1)
         fail('findDuplicate', error)
@@ -123,7 +124,7 @@ export function createSupabaseFinBotStore(db: SupabaseClient): FinBotStore {
       }).select('id').single()
       if (error) {
         if (error.code === 'FIN01' || error.message.includes('FIN01') || error.message.includes('mes_fechado')) return { erro: 'mes_fechado' as const }
-        return { erro: 'outro' as const, detalhe: error.message }
+        return { erro: 'outro' as const, detalhe: error.code ?? 'desconhecido' }
       }
       return { id: data!.id as string }
     },
