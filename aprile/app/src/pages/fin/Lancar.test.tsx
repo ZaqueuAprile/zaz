@@ -6,6 +6,7 @@ const h = vi.hoisted(() => ({
   inserts: [] as Array<{ t: string; row: Record<string, unknown> }>,
   upserts: [] as Array<{ t: string; row: Record<string, unknown> }>,
   entryError: null as null | { code: string },
+  recError: null as null | { code: string },
   upload: vi.fn(),
 }))
 
@@ -15,6 +16,7 @@ const CONTAS = [
   { id: 'c-ag', parent_id: null, level: 'conta', name: 'Água', dre_group: 'utilidades', partner_kind: null, active: true, sort: 3 },
   { id: 'f-ag', parent_id: 'c-ag', level: 'folha', name: 'Conta de água', dre_group: 'utilidades', partner_kind: null, active: true, sort: 4 },
   { id: 'c-ret', parent_id: null, level: 'conta', name: 'Pró-labore', dre_group: 'retirada', partner_kind: null, active: true, sort: 5 },
+  { id: 'f-ret', parent_id: 'c-ret', level: 'folha', name: 'Retirada geral', dre_group: 'retirada', partner_kind: null, active: true, sort: 7 },
   { id: 'f-pl', parent_id: 'c-ret', level: 'folha', name: 'Pró-labore', dre_group: 'retirada', partner_kind: 'pro_labore', active: true, sort: 6 },
 ]
 
@@ -30,7 +32,8 @@ function builder(t: string) {
       if (t === 'fin_accounts') r = { data: CONTAS, error: null }
       else if (t === 'fin_partners') r = { data: [{ id: 'p1', name: 'Ana', active: true }], error: null }
       else if (t === 'fin_aliases') r = { data: [{ text_norm: 'compras rondelli', account_id: 'f-hf' }], error: null }
-    } else if (t === 'fin_entries') r = { data: h.entryError ? null : { id: 'e1' }, error: h.entryError }
+    } else if (t === 'fin_recurring') r = { data: null, error: h.recError }
+    else if (t === 'fin_entries') r = { data: h.entryError ? null : { id: 'e1' }, error: h.entryError }
     return Promise.resolve(r).then(res, rej)
   }
   return b
@@ -47,11 +50,17 @@ beforeEach(() => {
   h.inserts = []
   h.upserts = []
   h.entryError = null
+  h.recError = null
+  vi.useFakeTimers({ toFake: ['Date'] })
+  vi.setSystemTime(new Date('2026-12-09T15:00:00Z'))
   h.upload.mockResolvedValue({ error: null })
 })
-afterEach(() => cleanup())
+afterEach(() => {
+  cleanup()
+  vi.useRealTimers()
+})
 
-const hoje = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bahia' }).format(new Date())
+const hoje = () => '2026-12-09'
 const abrir = async (onSalvo?: () => void) => {
   render(<Lancar rid="r1" timezone="America/Bahia" onSalvo={onSalvo} />)
   await screen.findByRole('option', { name: /Conta de água/ })
@@ -175,5 +184,69 @@ describe('Lancar', () => {
     salvar()
     expect((await screen.findByRole('alert')).textContent).toBe('Não foi possível salvar. Tente de novo.')
     expect(h.inserts).toHaveLength(0)
+  })
+
+  it('conta-mãe de retirada pede o sócio mesmo sem partner_kind na folha', async () => {
+    await abrir()
+    set('Conta', 'f-ret')
+    expect(screen.getByLabelText('Sócio')).toBeTruthy()
+  })
+
+  it('salva uma entrada', async () => {
+    await abrir()
+    fireEvent.click(screen.getByRole('button', { name: 'Entrada' }))
+    set('Valor', '100')
+    set('Conta', 'f-ag')
+    salvar()
+    await screen.findByText('Lançado.')
+    expect(h.inserts[0].row).toMatchObject({ kind: 'entrada', amount_cents: 10000 })
+  })
+
+  it('recorrência de folha de sócio leva partner_id', async () => {
+    await abrir()
+    set('Valor', '3000')
+    set('Conta', 'f-pl')
+    set('Sócio', 'p1')
+    fireEvent.click(screen.getByLabelText('Repetir todo mês'))
+    salvar()
+    await screen.findByText('Lançado.')
+    expect(h.inserts.find((i) => i.t === 'fin_recurring')!.row).toMatchObject({ partner_id: 'p1' })
+  })
+
+  it('recorrência a pagar usa o dia do vencimento', async () => {
+    await abrir()
+    set('Valor', '90')
+    set('Conta', 'f-ag')
+    fireEvent.click(screen.getByLabelText('A pagar'))
+    set('Vencimento', '2026-12-15')
+    fireEvent.click(screen.getByLabelText('Repetir todo mês'))
+    salvar()
+    await screen.findByText('Lançado.')
+    expect(h.inserts.find((i) => i.t === 'fin_recurring')!.row).toMatchObject({ due_day: 15 })
+  })
+
+  it('falha só na recorrência: limpa o formulário e avisa, sem duplicar', async () => {
+    h.recError = { code: 'X' }
+    await abrir()
+    set('Valor', '800')
+    set(/Descrição/, 'Aluguel')
+    set('Conta', 'f-ag')
+    fireEvent.click(screen.getByLabelText('Repetir todo mês'))
+    salvar()
+    expect(await screen.findByText('Lançado, mas a repetição mensal não foi salva. Tente criá-la em Configurar.')).toBeTruthy()
+    expect(h.inserts.filter((i) => i.t === 'fin_entries')).toHaveLength(1)
+    expect((screen.getByLabelText('Valor') as HTMLInputElement).value).toBe('')
+    expect(h.upserts).toHaveLength(1)
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('o aviso Lançado. some ao mexer num campo', async () => {
+    await abrir()
+    set('Valor', '10')
+    set('Conta', 'f-ag')
+    salvar()
+    await screen.findByText('Lançado.')
+    set('Valor', '5')
+    expect(screen.queryByText('Lançado.')).toBeNull()
   })
 })

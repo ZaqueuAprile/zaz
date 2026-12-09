@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Role } from '../lib/can'
 
@@ -7,16 +7,18 @@ const h = vi.hoisted(() => ({
   role: 'dona' as Role,
   acesso: { ver: true, admin: false, socios: false },
   rpc: vi.fn(),
+  gate: null as Promise<void> | null,
+  tabelas: [] as string[],
 }))
 
 function builder(resultado: () => unknown) {
   const b: Record<string, unknown> = {}
   for (const m of ['select', 'eq']) b[m] = () => b
-  b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => Promise.resolve(resultado()).then(res, rej)
+  b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => (h.gate ?? Promise.resolve()).then(() => resultado()).then(res, rej)
   return b
 }
 const sbFalso = {
-  from: () => builder(() => ({ data: [{ timezone: 'America/Bahia' }], error: null })),
+  from: (t: string) => builder(() => (t === 'restaurants' ? { data: [{ timezone: 'America/Bahia' }], error: null } : { data: [], error: null })),
   rpc: (...a: unknown[]) => h.rpc(...a),
 }
 vi.mock('../lib/supabase', () => ({ getSupabase: () => sbFalso }))
@@ -83,5 +85,19 @@ describe('Financeiro', () => {
     expect(c).toHaveLength(1)
     expect(c[0][1]).toMatchObject({ rid: 'r1' })
     expect(c[0][1].p_month).toMatch(/^\d{4}-\d{2}-01$/)
+  })
+
+  it('Lançar só aparece depois do fuso carregar e não reinicia depois', async () => {
+    let abrirGate!: () => void
+    h.gate = new Promise<void>((r) => { abrirGate = r })
+    render(<Com aba="lancar" />)
+    expect(await screen.findByText('Carregando...')).toBeTruthy()
+    expect(screen.queryByLabelText('Valor')).toBeNull()
+    abrirGate()
+    const valor = (await screen.findByLabelText('Valor')) as HTMLInputElement
+    fireEvent.change(valor, { target: { value: '12' } })
+    await new Promise((r) => setTimeout(r, 30))
+    expect((screen.getByLabelText('Valor') as HTMLInputElement).value).toBe('12')
+    h.gate = null
   })
 })

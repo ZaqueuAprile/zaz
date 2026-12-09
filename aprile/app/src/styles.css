@@ -100,8 +100,9 @@ input,select{padding:10px 12px;border:1px solid var(--line);border-radius:8px;ba
 .lancar .campo>label{font-size:13px;font-weight:600;color:var(--muted)}
 .lancar .campo select,.lancar .campo input{align-self:stretch}
 .lancar .seg{display:flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}
-.lancar .seg button{flex:1;padding:10px;background:#fff;font-weight:600}
+.lancar .seg button{flex:1;padding:10px;background:var(--panel);font-weight:600}
 .lancar .seg button.on{background:var(--fg);color:#fff}
 .lancar label.inline{flex-direction:row;align-items:center;gap:8px;font-size:15px;color:var(--fg)}
 .lancar label.inline input{width:auto}
 .lancar .radios{display:flex;gap:20px;flex-wrap:wrap}
+.lancar label{min-width:0}

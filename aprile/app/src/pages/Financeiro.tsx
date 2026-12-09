@@ -32,14 +32,15 @@ export default function Financeiro({ aba, acesso }: { aba?: string; acesso: FinA
   const { current } = useSession()
   const rid = current?.restaurantId ?? null
   const feitos = useRef(new Set<string>())
-  const [fuso, setFuso] = useState(PADRAO_FUSO)
+  const [carregado, setCarregado] = useState<{ rid: string; tz: string } | null>(null)
+  const fuso = carregado && carregado.rid === rid ? carregado.tz : null
 
   useEffect(() => {
     if (!rid || !acesso.ver) return
     let vivo = true
     void (async () => {
       const tz = await fusoDoRestaurante(rid)
-      if (vivo) setFuso(tz)
+      if (vivo) setCarregado({ rid, tz })
       const mes = mesAtual(tz)
       const chave = `${rid}:${mes}`
       if (vivo && !feitos.current.has(chave)) {
@@ -72,7 +73,7 @@ export default function Financeiro({ aba, acesso }: { aba?: string; acesso: FinA
         ))}
       </nav>
       <section aria-label={ativa.label}>
-        {ativa.id === 'lancar' && rid ? <Lancar key={`${rid}:${fuso}`} rid={rid} timezone={fuso} /> : <p className="muted">Em construção</p>}
+        {ativa.id === 'lancar' && rid ? (fuso ? <Lancar key={rid} rid={rid} timezone={fuso} /> : <p className="muted">Carregando...</p>) : <p className="muted">Em construção</p>}
       </section>
     </>
   )

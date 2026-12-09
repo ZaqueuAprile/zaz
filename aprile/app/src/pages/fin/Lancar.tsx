@@ -46,7 +46,7 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo }: { rid: 
   const [arquivo, setArquivo] = useState<File | null>(null)
   const [repetir, setRepetir] = useState(false)
   const [erro, setErro] = useState('')
-  const [ok, setOk] = useState(false)
+  const [ok, setOk] = useState<null | 'ok' | 'parcial'>(null)
   const [ocupado, setOcupado] = useState(false)
   const arquivoRef = useRef<HTMLInputElement>(null)
 
@@ -94,7 +94,7 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo }: { rid: 
 
   async function enviar(e: React.FormEvent) {
     e.preventDefault()
-    setOk(false)
+    setOk(null)
     const cents = parseBRL(valor)
     if (cents === null || cents <= 0) return setErro('Informe um valor.')
     if (!folha) return setErro('Escolha a conta.')
@@ -116,6 +116,7 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo }: { rid: 
         due_on: pago ? data : venc, paid_on: pago ? data : null, payment_method: forma, receipt_path: recibo,
       })
       if (r.error) return setErro(mensagemErro(r.error))
+      let parcial = false
       if (kind === 'saida' && repetir) {
         const dia = Number((pago ? data : venc).slice(8, 10))
         const rec = await salvarRecorrencia({
@@ -123,12 +124,12 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo }: { rid: 
           partner_id: folha.socio ? socio : null, amount_cents: cents, due_day: Math.min(dia, 28),
           payment_method: forma, starts_on: proximoMes(data),
         })
-        if (rec.error) return setErro('O lançamento foi salvo, mas não foi possível repetir todo mês.')
+        parcial = !!rec.error
       }
       const norm = normalizar(texto)
       if (norm && folha.id !== sugerida) await upsertAlias(rid, norm, folha.id)
       limpar()
-      setOk(true)
+      setOk(parcial ? 'parcial' : 'ok')
       onSalvo?.()
     } finally {
       setOcupado(false)
@@ -136,12 +137,12 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo }: { rid: 
   }
 
   return (
-    <form className="lancar" onSubmit={(e) => void enviar(e)} noValidate>
+    <form className="lancar" onSubmit={(e) => void enviar(e)} onChange={() => setOk(null)} noValidate>
       {falhouCarga && <p className="erro" role="alert">Não foi possível carregar as contas.</p>}
       <div className="seg" role="group" aria-label="Tipo">
         {(['saida', 'entrada'] as const).map((k) => (
           <button key={k} type="button" className={kind === k ? 'on' : ''} aria-pressed={kind === k}
-            onClick={() => { setKind(k); if (k === 'entrada') setRepetir(false) }}>{k === 'saida' ? 'Saída' : 'Entrada'}</button>
+            onClick={() => { setOk(null); setKind(k); if (k === 'entrada') setRepetir(false) }}>{k === 'saida' ? 'Saída' : 'Entrada'}</button>
         ))}
       </div>
       <label>Valor<input inputMode="decimal" autoComplete="off" placeholder="0,00" value={valor} onChange={(e) => setValor(e.target.value)} /></label>
@@ -184,7 +185,8 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo }: { rid: 
         <label className="inline"><input type="checkbox" checked={repetir} onChange={(e) => setRepetir(e.target.checked)} />Repetir todo mês</label>
       )}
       {erro && <p className="erro" role="alert">{erro}</p>}
-      {ok && <p className="ok" role="status">Lançado.</p>}
+      {ok === 'ok' && <p className="ok" role="status">Lançado.</p>}
+      {ok === 'parcial' && <p className="ok" role="status">Lançado, mas a repetição mensal não foi salva. Tente criá-la em Configurar.</p>}
       <button type="submit" className="btn" disabled={ocupado}>{ocupado ? 'Salvando…' : 'Lançar'}</button>
     </form>
   )
