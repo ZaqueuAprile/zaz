@@ -47,8 +47,8 @@ export function previsao(p: {
   for (let i = 1; i <= n; i++) {
     const alvo = hoje + i * DIA_MS
     const day = deMs(alvo)
-    // As 4 ocorrências mais recentes do mesmo dia da semana, até hoje.
-    const k0 = Math.ceil((alvo - hoje) / (7 * DIA_MS))
+    // As 4 ocorrências mais recentes do mesmo dia da semana antes de hoje (hoje ainda não fechou).
+    const k0 = Math.floor(i / 7) + 1
     let soma = 0
     for (let k = k0; k < k0 + 4; k++) soma += vendaPorDia.get(deMs(alvo - k * 7 * DIA_MS)) ?? 0
     const vendaPrevista = Math.floor(soma / 4)

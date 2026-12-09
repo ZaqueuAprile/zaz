@@ -10,6 +10,7 @@ const h = vi.hoisted(() => ({
   pagar: [] as { id: string; due_on: string; cents: number; description: string; account_id: string }[],
   entradas: [] as Record<string, unknown>[],
   erroRpc: null as string | null,
+  chamadas: [] as { n: string; a: Record<string, string> }[],
 }))
 
 const CONTAS = [
@@ -32,6 +33,7 @@ function tabela(t: string) {
 const sbFalso = {
   from: (t: string) => tabela(t),
   rpc: async (n: string, a: Record<string, string>) => {
+    h.chamadas.push({ n, a })
     if (h.erroRpc === n) return { data: null, error: { message: 'x' } }
     if (n === 'fin_cash_days') return { data: h.caixa, error: null }
     if (n === 'fin_cash_balance') return { data: h.saldos[a.p_until] ?? 0, error: null }
@@ -66,6 +68,7 @@ beforeEach(() => {
     { id: 'e2', kind: 'entrada', amount_cents: 5000, account_id: 'f-out', paid_on: '2026-09-02', status: 'confirmado', description: 'Espaço', created_at: '' },
   ]
   h.erroRpc = null
+  h.chamadas = []
 })
 afterEach(() => {
   cleanup()
@@ -124,5 +127,21 @@ describe('Fluxo', () => {
     const resumo = await screen.findByRole('region', { name: 'Resumo do mês' })
     expect(within(resumo).getByText('Saldo sem as movimentações dos sócios')).toBeTruthy()
     expect(screen.getAllByText('Saldo sem as movimentações dos sócios')).toHaveLength(2)
+  })
+
+  it('previsão: janela de 28 dias antes de hoje, sem fiado, conta vencida no primeiro dia', async () => {
+    // hoje terça 15/09; amanhã quarta 16/09 usa as quartas 19/08, 26/08, 02/09 e 09/09.
+    h.vendas = ['2026-08-19', '2026-08-26', '2026-09-02', '2026-09-09'].map((day) => ({ day, payment_method: 'pix', channel: 'salao', cents: 4000 }))
+    h.vendas.push({ day: '2026-09-09', payment_method: 'fiado', channel: 'salao', cents: 99900 })
+    h.pagar = [{ id: 'p1', due_on: '2026-09-01', cents: 1000, description: 'Conta vencida', account_id: 'f-alu' }]
+    render(<Fluxo rid="r1" timezone="America/Bahia" />)
+    const prev = await screen.findByRole('region', { name: 'Previsão para 35 dias' })
+    const janelas = h.chamadas.filter((c) => c.n === 'fin_sales_days' && c.a.p_from !== '2026-09-01')
+    expect(janelas.map((c) => [c.a.p_from, c.a.p_to])).toEqual([['2026-08-18', '2026-09-14']])
+    const titulos = [...prev.querySelectorAll('title')].map((t) => (t.textContent ?? '').replace(/\s/g, ' '))
+    // 1.200,00 + 40,00 (média sem fiado) − 10,00 (conta vencida)
+    expect(titulos[0]).toBe('16/09: R$ 1.230,00')
+    const linha = within(prev).getByText('Conta vencida').closest('tr')!
+    expect(linha.textContent).toContain('16/09')
   })
 })

@@ -46,4 +46,13 @@ describe('previsao', () => {
     })
     expect(r.dias[0].vendaPrevista).toBe(Math.floor(1002 / 4))
   })
+
+  it('dias +7 e +35 usam só as 4 semanas antes de hoje (sem contar hoje)', () => {
+    // hoje 06/09 (domingo); domingos anteriores 09/08..30/08 com 1000; hoje fora da janela carregada.
+    const domingos = ['2026-08-09', '2026-08-16', '2026-08-23', '2026-08-30'].map((day) => ({ day, cents: 1000 }))
+    const r = previsao({ hoje: '2026-09-06', saldoHoje: 0, vendasUltimas4Semanas: domingos, contasAPagar: [] })
+    expect(r.dias[6]).toMatchObject({ day: '2026-09-13', vendaPrevista: 1000 })
+    expect(r.dias[13]).toMatchObject({ day: '2026-09-20', vendaPrevista: 1000 })
+    expect(r.dias[34]).toMatchObject({ day: '2026-10-11', vendaPrevista: 1000 })
+  })
 })
