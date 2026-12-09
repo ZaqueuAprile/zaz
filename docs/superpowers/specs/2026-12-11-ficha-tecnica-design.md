@@ -53,7 +53,7 @@ Hoje o custo de cada prato é um número só, digitado à mão a partir de uma f
 - `fin_insumo_precos`: `insumo_id`, `desde` (date), `preco_cents` (centavos por kg/L/un, inteiro ≥ 0), `origem` (`manual` ou `nota`), `nfe_item_id` (quando veio de nota), pk (`insumo_id`, `desde`, `origem`). Preço vigente = linha de maior `desde`; no mesmo dia, a `manual` ganha da `nota` **[decisão Aprile/Claude]** (quem digitou sabe o que fez).
 - `fin_preparos`: `id`, `restaurant_id`, `nome`, `rendimento` (numeric > 0), `unidade_rendimento` (`g`/`mL`/`un`), `ativo`.
 - `fin_receita_linhas`: `id`, `restaurant_id`, dono da receita = exatamente um de (`menu_item_id`, `preparo_id`), componente = exatamente um de (`insumo_id`, `componente_preparo_id`), `quantidade` (numeric > 0, na unidade base), `fator_correcao` (numeric ≥ 1, padrão 1; custo da linha = quantidade × fator × preço por unidade base), `ordem`.
-- `fin_insumo_ligacoes`: `restaurant_id`, `emitente_cnpj`, `codigo` (código do produto na nota), `insumo_id`, `fator` (numeric > 0: quantas unidades do insumo vêm em 1 unidade da nota; ex.: nota "CX" de 12 un → 12; nota "KG" e insumo kg → 1; nota "UN" de 500 g e insumo kg → 0,5), pk (`restaurant_id`, `emitente_cnpj`, `codigo`).
+- `fin_insumo_ligacoes`: `restaurant_id`, `emitente_cnpj`, `codigo` (código do produto na nota), `insumo_id`, `fator` (numeric > 0: quantas unidades do insumo vêm em 1 unidade da nota; ex.: nota "CX" de 12 un → 12; nota "KG" e insumo kg → 1; nota "UN" de 500 g e insumo kg → 0,5), `unidade_nota` (unidade da nota normalizada em maiúsculas, `''` quando a nota não traz unidade), pk (`restaurant_id`, `emitente_cnpj`, `codigo`, `unidade_nota`) — cada unidade da nota (ex.: CX e UN do mesmo código) tem seu próprio fator. *(Ajuste da revisão final.)* A unidade de um insumo não pode mudar depois que ele tem preço, receita ou ligação.
 - Ciclo de preparos barrado por trigger em `fin_receita_linhas` (busca recursiva a partir do componente; se chega ao dono, erro `ciclo_preparo`).
 
 ### Custo
@@ -66,7 +66,7 @@ Hoje o custo de cada prato é um número só, digitado à mão a partir de uma f
 
 ### Preço vindo da nota
 
-- Quando uma nota é importada (XML ou SEFAZ) e um item dela tem ligação (`emitente_cnpj` + `codigo`), grava em `fin_insumo_precos` (`origem = nota`, `desde` = data de emissão) o preço = `valor_unit_cents` ÷ `fator`, arredondado. Se já há preço de nota mais novo, não sobrescreve.
+- Quando uma nota é importada (XML ou SEFAZ) e um item dela tem ligação (`emitente_cnpj` + `codigo` + unidade da nota), grava em `fin_insumo_precos` (`origem = nota`, `desde` = data de emissão) o preço = (`valor_cents` ÷ `quantidade`, ou `valor_unit_cents` sem quantidade) ÷ `fator`, arredondado uma vez. Se já há preço de nota mais novo, não sobrescreve.
 - Ao criar uma ligação nova, aplica-se a nota mais recente daquele produto na hora (o insumo já sai com preço).
 - Feito na importação do projeto 3 (`importarDocumento`), por uma função SQL `fin_insumos_da_nota(nfe_id)` chamada pelo store depois de gravar os itens. **[decisão Aprile/Claude]** Nota cancelada não apaga preço (o preço de mercado continua válido).
 
