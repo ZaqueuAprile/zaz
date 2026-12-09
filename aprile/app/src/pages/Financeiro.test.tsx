@@ -72,7 +72,7 @@ describe('Financeiro', () => {
   })
 
   it('aba não construída mostra Em construção', async () => {
-    render(<Com aba="fluxo" />)
+    render(<Com aba="socios" />)
     expect(await screen.findByText('Em construção')).toBeTruthy()
   })
 
