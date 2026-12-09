@@ -54,7 +54,7 @@ O projeto 1 já deixa os campos que os projetos 2 e 3 vão usar: origem do lanç
   - DRE mensal com indicadores e comparativos;
   - metas contra o realizado.
 - **Vendas diárias importadas** da planilha exportada do Saipos. Enquanto a importação de um formato não existe, há uma tela simples de vendas do dia, que é o que a dona faz hoje.
-- **Histórico importado.** O Seu Beira Mar tem dados desde 2024 e o Bossa Cucina desde setembro de 2026. O DRE fica comparável com o ano anterior desde o primeiro dia.
+- **Histórico importado.** O Seu Beira Mar tem 2026 inteiro (janeiro a maio só em totais do mês, lançamento a lançamento desde 24/06/2026) e o Bossa Cucina desde setembro de 2026. O DRE já abre com o ano corrente e os comparativos de mês a mês.
 - **Classificações que aprendem.**
   - Cada nome usado nas planilhas ou no lançamento ("Bebodas alcoólicas", "Hortifruit e hortaliça bar") fica ligado a uma conta.
   - O Hub sugere a conta pelo nome do fornecedor ou pela descrição, com base nos lançamentos anteriores do mesmo restaurante.
@@ -79,7 +79,7 @@ O projeto 1 já deixa os campos que os projetos 2 e 3 vão usar: origem do lanç
 ## Quem vê
 
 - **Dona e Suporte Aprile:** tudo, incluindo lançar, editar, importar e configurar o plano de contas e as metas.
-- **Gerente:** nada do financeiro por padrão. A dona pode liberar por restaurante. Liberado, a gerente lança e vê os painéis, mas não altera o plano de contas, as metas nem a configuração, e não fecha mês. *Decisão minha:* mesmo liberada, a gerente não vê os lançamentos da retirada dos sócios (pró-labore). No DRE ela vê só o total dessa linha, sem abrir.
+- **Gerente:** nada do financeiro por padrão. A dona pode liberar por restaurante. Liberado, a gerente lança e vê os painéis, mas não altera o plano de contas, as metas nem a configuração, e não fecha mês. Mesmo liberada, a gerente não vê pró-labore (decidido pelo dono). *Decisão minha:* o DRE da gerente é calculado sem a retirada dos sócios. Fixas e resultado saem sem essa linha, e o resultado se chama "resultado antes da retirada dos sócios". Assim o pró-labore não aparece nem por subtração.
 - **Atendente e Cozinha:** nada.
 
 No app, a nova ação é `ver_financeiro`, e a aba "Financeiro" entra em `MODULOS_ATIVOS`. A regra vale também no banco, por RLS.
@@ -105,7 +105,8 @@ São três níveis, iguais à planilha: **grupo do DRE → conta → folha**. Os
 - **Grupos e o DRE.** Na tabela, pessoal, retirada dos sócios e despesas financeiras aparecem à parte para facilitar a leitura, mas no DRE somam dentro das despesas fixas (ver "Estrutura do DRE").
 - **Plano-padrão.** O plano é semeado a partir da união das duas planilhas. Cada restaurante recebe uma cópia, que pode ajustar.
 - **Juros de boleto.** Nas planilhas, os juros aparecem como linhas separadas ("Juros pagamento boleto X"). Eles ficam na folha "Juros" das despesas financeiras.
-- **Formas de pagamento** das saídas: Pix, dinheiro, boleto, cartão PJ, débito, transferência. Nas planilhas aparecem as letras P, D, B e C. *Decisão minha:* P = Pix, D = dinheiro, B = boleto, C = cartão PJ. O importador mostra a contagem de cada letra para a Aprile confirmar antes de gravar.
+- **Formas de pagamento** das saídas: Pix, dinheiro, boleto, cartão PJ, débito, transferência. Nas planilhas aparecem as letras P, D, B e C. P = Pix, D = dinheiro, B = boleto, C = cartão PJ (confirmado pelo dono).
+- **Lojinha.** O Seu Beira Mar tem vendas e compras da lojinha. *Decisão minha:* "lojinha" é mais uma origem das vendas, e as compras dela vão para uma folha "Lojinha" dentro do CMV.
 
 ## Estrutura do DRE
 
@@ -226,6 +227,19 @@ Tudo funciona a partir de 360 px. O lançamento é pensado para o celular, e os 
    - Linhas de valor ilegível ou fórmula quebrada vão para um relatório de pendências, nunca para o banco.
    - Rodar de novo para o mesmo restaurante substitui só o que veio da importação anterior.
 
+**O que a planilha do Seu Beira Mar tem de diferente** (13 abas, conferidas fórmula a fórmula em 09/12/2026):
+- **Dois tipos de mês.**
+  - De 24/06/2026 em diante há livro caixa (aba "Fluxo") e o importador grava lançamento por lançamento.
+  - De janeiro a maio de 2026 só existem os totais do mês, digitados no "DRE mensal" e no "Regime Caixa", e as vendas por dia no "Mapa Faturameto". *Decisão minha:* esses meses entram como **mês resumido**. Há um lançamento por folha com o total do DRE dela, datado no último dia do mês e com a descrição "Total do mês (planilha)". As vendas entram por dia, vindas do mapa, com forma "não informado". O DRE do Hub para esses meses fica igual ao dela por construção.
+- **As linhas VENDAS do livro caixa são fórmulas que puxam o mapa.** Os dois sempre batem, e a regra de precedência acima vale sem conflito.
+- **O DRE de junho em diante foi somado à mão** a partir do livro caixa (células como `=620.49+351.18`). É aqui que o relatório de diferenças importa: cada diferença sai com os lançamentos envolvidos.
+- **Indicadores quebrados.** Os indicadores do DRE dela apontam para linhas erradas, e a produtividade usa 13 funcionários fixo. O Hub usa as fórmulas certas (as do Bossa). O ticket médio digitado por ela entra como dado do mês.
+- **Datas com ano errado** (uma linha em 2023 e outra em 2027 no meio de 2026). Toda data fora do bloco do mês em que está vai para pendências.
+- **Sócios.** São cinco pessoas com aportes, "notinhas" de consumo (abas "Consumo Grasi" e "Consumo Elaine", e a aba "Consumo viko", que é citada mas não existe mais) e empréstimos lançados como entrada com a classificação "Pró-labore". Ver a pergunta em aberto abaixo.
+- **Fica de fora:** "Orçamento" e "Forecast" (quase vazios, com `#REF!`) e "Análise Comparativa" (um único mês, abril de 2024, num modelo antigo).
+- **Metas.** A aba "Metas" dela só tem os nomes das categorias, sem faixas. *Decisão minha:* as faixas do Bossa servem de padrão para os dois, e cada dona edita as suas.
+- **Cardápio.** São 128 pratos, 114 deles com custo de ficha técnica, quantidade vendida no ano e margem. Ver a pergunta em aberto abaixo.
+
 ## Dados (Supabase, mesmo projeto do Hub)
 
 - **`fin_accounts`**: restaurante, nível (grupo, conta, folha), pai, nome, grupo do DRE e sinal, ordem, ativa.
@@ -258,6 +272,14 @@ Os cálculos dos painéis ficam em funções SQL (`security definer`, com checag
 - O histórico vem junto, como serviço da Aprile.
 - O projeto 2 é um bot da Aprile (número próprio) que lê as fotos do grupo de financeiro e põe os lançamentos numa fila "a conferir". A fila é aprovada pela Aprile e pela dona.
 - O bot de atendimento e as reservas ficaram para o fim da fila.
+- Letras de forma de pagamento: P = Pix, D = dinheiro, B = boleto, C = cartão PJ.
+- A gerente, mesmo liberada, não vê pró-labore.
+- Desenho aprovado em 09/12/2026, antes da conferência das abas do Seu Beira Mar.
+
+## Em aberto (com o dono)
+
+1. **Conta dos sócios.** O Seu Beira Mar acompanha, por sócio, os aportes, as "notinhas" de consumo e os empréstimos. Proposta: cada lançamento desses leva o nome do sócio, e uma tela "Sócios" mostra o saldo de cada um por mês.
+2. **Engenharia de cardápio.** A aba "Cardápio" do Seu Beira Mar já tem o custo de 114 pratos. Proposta: trazer a engenharia de cardápio para este projeto, com o custo importado da planilha e as quantidades vindas da exportação do Saipos, em vez de deixá-la para o projeto 4.
 
 ## Deixado para quem constrói
 
