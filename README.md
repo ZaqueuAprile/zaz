@@ -248,6 +248,37 @@ select cron.schedule('reservation-reminders', '*/15 * * * *', $$
 $$);
 ```
 
+### Hub Aprile — importar histórico financeiro
+
+Traz as planilhas de um restaurante (livro caixa, mapa de faturamento, DRE, custo fixo, consumo dos sócios e
+cardápio) para o Hub, em dois passos. Precisa de `SUPABASE_URL` e `SUPABASE_SERVICE_ROLE_KEY` e roda do seu
+computador. **Use uma pasta fora do repositório** para a saída: são dados da cliente (o comando avisa se não for).
+
+1. Ler. Escreve `ligacao.json` (abas, classificação → folha, letras de pagamento, categorias do cardápio, meses
+   só com DRE, sócios) e `pendencias.csv` (aba, linha, motivo, texto), e imprime as pendências agrupadas por motivo:
+
+   ```
+   npx tsx scripts/fin/importar-historico.ts ler --restaurante <id> --arquivo planilha.xlsx --saida ../trabalho/
+   ```
+
+2. Revisar `ligacao.json` com a dona: preencha `folha` de cada classificação (copie de `sugestao` quando estiver
+   certa; `null` não grava a linha, vai para as pendências), as letras do cardápio (`letrasCardapio`) e o sócio
+   quando a folha for de sócio. Entrada de pró-labore vira "Empréstimo do sócio".
+3. Importar. Sem `--confirmar`, só mostra o que gravaria e a conferência com o DRE da planilha (só as diferenças):
+
+   ```
+   npx tsx scripts/fin/importar-historico.ts importar --restaurante <id> --arquivo planilha.xlsx --ligacao ../trabalho/ligacao.json
+   npx tsx scripts/fin/importar-historico.ts importar ... --confirmar
+   ```
+
+- Todas as vendas diárias vêm do mapa (forma e canal "não informado"). Dia que só existe no livro ou só no mapa
+  vai para as pendências.
+- Pode rodar de novo: a nova importação apaga só o que veio da importação anterior do restaurante e regrava;
+  lançamentos manuais e recorrências não são tocados. Se a gravação parar no meio, o erro diz o que já foi escrito;
+  é só rodar de novo.
+- Se algum mês que a importação toca estiver fechado, ela para antes de apagar ou gravar e lista os meses.
+- Depois de gravar, as escolhas de folha que diferem da sugestão viram apelidos (`fin_aliases`).
+
 ### Apostila de Cozinha
 
 Link publicado (GitHub Pages): https://zaqueuaprile.github.io/zaz/apostila-cozinha/

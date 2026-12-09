@@ -219,7 +219,7 @@ export function lerLivroCaixa(ws: Worksheet): Leitura<LinhaLivro[]> & { diasVend
     const saidaVazia = vazio(vs)
     const entradaVazia = vazio(ve)
     if (saidaVazia && entradaVazia) {
-      pendencias.push({ aba, linha: x.linha, motivo: 'Sem valor' })
+      pendencias.push({ aba, linha: x.linha, motivo: 'Sem valor', texto: colClass ? celulaTexto(ws, x.linha, colClass) ?? undefined : undefined })
       continue
     }
     const saida = saidaVazia ? 0 : parseValor(vs)
