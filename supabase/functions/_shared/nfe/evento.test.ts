@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
 import forge from 'node-forge'
 import { ErroSoap } from './dfe.ts'
-import { envelopeEvento, eventoCiencia, eventoRegistrado, lerRetornoEvento, rejeicaoDefinitiva } from './evento.ts'
+import { envelopeEvento, eventoCiencia, eventoRegistrado, lerRetornoEvento, loteCiencia, MAX_EVENTOS_LOTE, rejeicaoDefinitiva } from './evento.ts'
 
 const CNPJ = '12345678000199'
 const CHAVE = '29261212345678000199550010000001231000001234'
@@ -91,6 +91,31 @@ describe('eventoCiencia', () => {
   })
 })
 
+describe('loteCiencia', () => {
+  const CHAVE2 = '29261212345678000199550010000001241000001240'
+
+  it('um envEvento com um evento assinado por chave, cada um verificável', () => {
+    const xml = loteCiencia({ chaves: [CHAVE, CHAVE2], cnpj: CNPJ, agora: AGORA, certPem, keyPem })
+    expect(xml.match(/<envEvento /g)).toHaveLength(1)
+    expect(xml.match(/<evento /g)).toHaveLength(2)
+    expect(xml).toContain(`<Reference URI="#ID210210${CHAVE}01">`)
+    expect(xml).toContain(`<Reference URI="#ID210210${CHAVE2}01">`)
+    for (const ev of xml.match(/<evento [\s\S]*?<\/evento>/g) ?? []) {
+      const signedInfo = pegar(ev, /<SignedInfo>[\s\S]*<\/SignedInfo>/).replace('<SignedInfo>', '<SignedInfo xmlns="http://www.w3.org/2000/09/xmldsig#">')
+      const assinatura = pegar(ev, /<SignatureValue>[^<]+/).slice('<SignatureValue>'.length)
+      expect(createVerify('RSA-SHA1').update(signedInfo, 'utf8').verify(certPem, assinatura, 'base64')).toBe(true)
+    }
+    // o lote de uma chave é o mesmo de eventoCiencia
+    expect(loteCiencia({ chaves: [CHAVE], cnpj: CNPJ, agora: AGORA, certPem, keyPem })).toBe(eventoCiencia({ chave: CHAVE, cnpj: CNPJ, agora: AGORA, certPem, keyPem }))
+  })
+
+  it('recusa lote vazio ou com mais de 20 eventos', () => {
+    expect(MAX_EVENTOS_LOTE).toBe(20)
+    expect(() => loteCiencia({ chaves: [], cnpj: CNPJ, agora: AGORA, certPem, keyPem })).toThrow()
+    expect(() => loteCiencia({ chaves: Array(21).fill(CHAVE), cnpj: CNPJ, agora: AGORA, certPem, keyPem })).toThrow()
+  })
+})
+
 describe('envelopeEvento', () => {
   it('embrulha o lote no SOAP 1.2 do NFeRecepcaoEvento4', () => {
     const env = envelopeEvento('<envEvento/>')
@@ -111,12 +136,25 @@ describe('lerRetornoEvento', () => {
       '<retEvento versao="1.00"><infEvento><tpAmb>1</tpAmb><cOrgao>91</cOrgao><cStat>135</cStat>' +
         '<xMotivo>Evento registrado e vinculado a NF-e</xMotivo><chNFe>1</chNFe></infEvento></retEvento>',
     )
-    expect(lerRetornoEvento(xml)).toEqual({ cStat: '135', xMotivo: 'Evento registrado e vinculado a NF-e' })
+    expect(lerRetornoEvento(xml)).toEqual({
+      cStat: '128', xMotivo: 'Lote de Evento Processado',
+      eventos: [{ chave: '1', cStat: '135', xMotivo: 'Evento registrado e vinculado a NF-e' }],
+    })
+  })
+
+  it('lote com vários retEvento devolve um resultado por chave', () => {
+    const ev = (chave: string, cStat: string) => `<retEvento versao="1.00"><infEvento><cStat>${cStat}</cStat><xMotivo>m${cStat}</xMotivo><chNFe>${chave}</chNFe></infEvento></retEvento>`
+    const xml = ret('<cStat>128</cStat><xMotivo>ok</xMotivo>', ev('A', '135') + ev('B', '217') + ev('C', '650'))
+    expect(lerRetornoEvento(xml).eventos).toEqual([
+      { chave: 'A', cStat: '135', xMotivo: 'm135' },
+      { chave: 'B', cStat: '217', xMotivo: 'm217' },
+      { chave: 'C', cStat: '650', xMotivo: 'm650' },
+    ])
   })
 
   it('sem retEvento devolve o status do lote', () => {
     expect(lerRetornoEvento(ret('<cStat>215</cStat><xMotivo>Rejeicao: Falha no schema XML</xMotivo>', ''))).toEqual({
-      cStat: '215', xMotivo: 'Rejeicao: Falha no schema XML',
+      cStat: '215', xMotivo: 'Rejeicao: Falha no schema XML', eventos: [],
     })
   })
 

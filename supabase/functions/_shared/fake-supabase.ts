@@ -106,6 +106,12 @@ class FakeQuery implements PromiseLike<FakeResult> {
     this.filters.push((r) => r[c] != null && String(r[c]) <= v)
     return this
   }
+  is(c: string, v: null): this {
+    if (v !== null) throw new Error('fake: só is(col, null)')
+    this.filterDesc.push(`${c}=is.null`)
+    this.filters.push((r) => r[c] == null)
+    return this
+  }
   limit(n: number): this { this.limitTo = n; return this }
   gte(c: string, v: string): this {
     this.filterDesc.push(`${c}=gte.${v}`)

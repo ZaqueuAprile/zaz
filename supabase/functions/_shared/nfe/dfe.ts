@@ -46,43 +46,59 @@ export const envelopeSoap = (corpo: string) => ENVELOPE_INI + corpo + ENVELOPE_F
 /** TLS com certificado de cliente fica no adaptador. Devolve o corpo da resposta (também em SOAP Fault). */
 export interface Transporte {
   post(url: string, soapAction: string, envelope: string): Promise<string>
+  /** Solta a conexão (o cliente TLS) ao fim da rodada do restaurante. */
+  close?(): void
 }
 
+/** Falha de transporte: `status` HTTP, ou 0 quando não houve resposta (rede, tempo esgotado). */
 export class ErroTransporte extends Error {
   constructor(public readonly status: number) {
-    super(`SEFAZ respondeu HTTP ${status}`)
+    super(status ? `SEFAZ respondeu HTTP ${status}` : 'SEFAZ sem resposta')
     this.name = 'ErroTransporte'
   }
 }
+
+/** Tempo máximo de cada chamada à SEFAZ. */
+export const TEMPO_LIMITE_MS = 30_000
 
 interface DenoHttp {
   createHttpClient(o: { cert: string; key: string; caCerts?: string[] }): { close(): void }
 }
 
 /**
- * Transporte do Deno: `Deno.createHttpClient({ cert, key })` + `fetch(..., { client })`.
+ * Transporte do Deno: `Deno.createHttpClient({ cert, key })` + `fetch(..., { client })`. Um cliente só por
+ * transporte (uma rodada de um restaurante), criado na primeira chamada e fechado em `close()`.
  * `caCerts`: cadeia ICP-Brasil, se o runtime não confiar no certificado do servidor da SEFAZ.
  */
 export function criarTransporteDeno(cert: { certPem: string; keyPem: string }, opcoes: { caCerts?: string[] } = {}): Transporte {
+  let client: { close(): void } | null = null
   return {
     async post(url, soapAction, envelope) {
       const deno = (globalThis as { Deno?: Partial<DenoHttp> }).Deno
       if (typeof deno?.createHttpClient !== 'function') throw new Error('Transporte com certificado só roda no Deno')
-      const client = deno.createHttpClient({ cert: cert.certPem, key: cert.keyPem, ...(opcoes.caCerts ? { caCerts: opcoes.caCerts } : {}) })
+      client ??= deno.createHttpClient({ cert: cert.certPem, key: cert.keyPem, ...(opcoes.caCerts ? { caCerts: opcoes.caCerts } : {}) })
+      let r: Response
+      let texto: string
       try {
-        const r = await fetch(url, {
+        r = await fetch(url, {
           method: 'POST',
           headers: { 'Content-Type': `application/soap+xml; charset=utf-8; action="${soapAction}"` },
           body: envelope,
           client,
+          signal: AbortSignal.timeout(TEMPO_LIMITE_MS),
         } as RequestInit)
-        const texto = await r.text()
-        // SOAP Fault vem com 500 e corpo XML; o resto (403 do TLS, 503) não tem o que ler.
-        if (!r.ok && !(r.status === 500 && texto.includes('Envelope'))) throw new ErroTransporte(r.status)
-        return texto
-      } finally {
-        client.close()
+        texto = await r.text()
+      } catch {
+        // Rede, TLS ou tempo esgotado: sem resposta para ler.
+        throw new ErroTransporte(0)
       }
+      // SOAP Fault vem com 500 e corpo XML; o resto (403 do TLS, 503) não tem o que ler.
+      if (!r.ok && !(r.status === 500 && texto.includes('Envelope'))) throw new ErroTransporte(r.status)
+      return texto
+    },
+    close() {
+      client?.close()
+      client = null
     },
   }
 }

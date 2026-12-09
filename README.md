@@ -229,17 +229,23 @@ Hub, o certificado A1 e a busca automática na SEFAZ.
   ```
   `fin-nfe-certificado` exige login (dona/suporte enviam o `.pfx` pelo Hub). `fin-nfe-sync` é aberta e se
   protege com `x-cron-secret`.
-- Agendamento de hora em hora (SQL Editor; pg_cron e pg_net ligados; o segredo vai só aqui):
+- Agendamento a cada 15 minutos (SQL Editor; pg_cron e pg_net ligados; o segredo vai só aqui). Quem decide
+  se um restaurante consulta é a `proxima_em` dele: a SEFAZ é consultada no máximo 1 vez por hora por
+  restaurante (só volta antes disso para continuar um lote pendente). Se já existe o agendamento antigo de
+  hora em hora, troque com `select cron.unschedule('fin-nfe-sync');` antes:
   ```sql
-  select cron.schedule('fin-nfe-sync', '0 * * * *', $$
+  select cron.schedule('fin-nfe-sync', '*/15 * * * *', $$
     select net.http_post(
       url := 'https://<projeto>.functions.supabase.co/fin-nfe-sync',
       headers := '{"x-cron-secret": "<segredo>"}'::jsonb
     );
   $$);
   ```
-  Cada rodada consulta no máximo 5 lotes por restaurante e responde `{ restaurantes, novas }`. Erros por
-  restaurante aparecem em Configurar (e no log só como código/nome do erro, nunca conteúdo de nota).
+  Cada rodada consulta no máximo 5 lotes por restaurante, manda num lote só (até 20) a Ciência da operação
+  dos resumos que ainda não a têm (reenviada nas rodadas seguintes até ser registrada) e responde
+  `{ restaurantes, novas }`. Cada chamada à SEFAZ tem 30 s de limite. Erros por restaurante aparecem em
+  Configurar (e no log só como código/nome do erro, nunca conteúdo de nota). Trocar o CNPJ do restaurante
+  zera o NSU da busca; remover o certificado não.
 - **Plano B:** a consulta exige TLS com certificado de cliente (`Deno.createHttpClient`). Se o Edge Runtime
   não aceitar (a SEFAZ responde recusando o certificado, ou o runtime nem cria o cliente), a mesma lógica
   (`_shared/nfe/sincronizar.ts`) deve rodar num script Node agendado. Ainda não implementado: decidir depois

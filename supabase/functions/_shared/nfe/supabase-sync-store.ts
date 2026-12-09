@@ -63,5 +63,20 @@ export function createSupabaseSyncStore(db: SupabaseClient): SyncStore {
       const { error } = await db.from('fin_nfe_sync').upsert(row, { onConflict: 'restaurant_id' })
       falha('gravarSync', error)
     },
+
+    async resumosSemCiencia(restaurantId, limite) {
+      const { data: r, error } = await db.from('fin_nfe').select('chave')
+        .eq('restaurant_id', restaurantId).eq('situacao', 'resumo').eq('origem', 'sefaz').is('ciencia_em', null)
+        .order('created_at', { ascending: true }).limit(limite)
+      falha('resumosSemCiencia', error)
+      return ((r ?? []) as { chave: string }[]).map((x) => x.chave)
+    },
+
+    async marcarCiencia(restaurantId, chaves, em) {
+      if (chaves.length === 0) return
+      const { error } = await db.from('fin_nfe').update({ ciencia_em: em.toISOString() })
+        .eq('restaurant_id', restaurantId).in('chave', chaves)
+      falha('marcarCiencia', error)
+    },
   }
 }

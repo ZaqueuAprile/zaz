@@ -1,5 +1,6 @@
-// Entrada da Edge Function fin-nfe-sync: chamada de hora em hora pelo pg_cron (sem JWT) com x-cron-secret.
-// Para cada restaurante com certificado A1, consulta a SEFAZ e importa as notas novas.
+// Entrada da Edge Function fin-nfe-sync: chamada a cada 15 minutos pelo pg_cron (sem JWT) com x-cron-secret.
+// Para cada restaurante com certificado A1 e proxima_em vencida (no máximo 1 vez por hora), consulta a SEFAZ
+// e importa as notas novas.
 import { createClient } from '@supabase/supabase-js'
 import { abrirPfx, decifrar, lerChave } from '../_shared/nfe/certificado.ts'
 import { criarTransporteDeno } from '../_shared/nfe/dfe.ts'

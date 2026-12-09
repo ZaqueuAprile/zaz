@@ -11,7 +11,7 @@ Toda compra com nota (peixaria, distribuidora de bebidas, gás, embalagem) já e
 ## Metas
 
 - **Já, sem certificado:** a dona ou a Aprile sobe um ou vários arquivos XML de NF-e no Hub e cada nota vira lançamento(s) `a_conferir`.
-- **Com o certificado A1 do restaurante:** o Hub busca sozinho, de hora em hora, as notas emitidas contra o CNPJ do restaurante (Distribuição de DF-e do Ambiente Nacional) e faz o mesmo.
+- **Com o certificado A1 do restaurante:** o Hub busca sozinho, no máximo uma vez por hora, as notas emitidas contra o CNPJ do restaurante (Distribuição de DF-e do Ambiente Nacional) e faz o mesmo.
 - Cada nota vira um lançamento por parcela (duplicata), com vencimento; à vista vira um lançamento já pago.
 - A mesma nota nunca vira lançamento duas vezes, venha do XML, da SEFAZ ou das duas.
 - Nota cancelada pelo fornecedor some da fila; se já foi aprovada, o Hub avisa.
@@ -90,11 +90,11 @@ Evento de cancelamento (`procEventoNFe` com `tpEvento = 110111`, ou resumo de ev
 
 ### Busca automática na SEFAZ
 
-Edge Function `fin-nfe-sync`, chamada de hora em hora pelo `pg_cron` com o cabeçalho `x-cron-secret` (mesmo padrão do `reservation-reminders`). Para cada restaurante com certificado válido e cujo `proxima_em` já passou:
+Edge Function `fin-nfe-sync`, chamada a cada 15 minutos pelo `pg_cron` com o cabeçalho `x-cron-secret` (mesmo padrão do `reservation-reminders`); a SEFAZ é consultada no máximo 1 vez por hora por restaurante, porque só entra quem tem `proxima_em` já vencida. Para cada restaurante com certificado válido e cujo `proxima_em` já passou:
 
 1. Consulta `nfeDistDFeInteresse` (Ambiente Nacional, produção, `cUFAutor` = código IBGE da UF do restaurante, `fin_settings.uf`, padrão `BA`/29, editável em Configurar junto do CNPJ **[decisão Aprile/Claude]**) com `distNSU/ultNSU` = último NSU guardado. Até 5 lotes por rodada enquanto `ultNSU < maxNSU`.
 2. Cada documento (`docZip`, base64 + gzip):
-   - `resNFe` (resumo): guarda a nota como `resumo` e envia o evento **Ciência da operação** (`210210`), assinado com o certificado. O XML completo vem numa rodada seguinte.
+   - `resNFe` (resumo): guarda a nota como `resumo`. No fim da rodada, os resumos ainda sem Ciência (`fin_nfe.ciencia_em` nula, os novos e os que falharam antes) recebem o evento **Ciência da operação** (`210210`), assinado com o certificado, num lote de até 20; registrada ou recusada de vez, grava `ciencia_em`, senão vai de novo na próxima busca. O XML completo vem numa rodada seguinte.
    - `procNFe`: segue "Da nota para lançamentos".
    - `resEvento`/`procEventoNFe` de cancelamento: segue "Cancelamento".
    - Outros: ignora.

@@ -31,9 +31,23 @@ async function dist(cStat: string, ult: number, max: number, docs: { nsu: number
   )
 }
 
-const retEvento = (cStat: string) =>
-  '<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body><nfeResultMsg><retEnvEvento xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00">' +
-  `<cStat>128</cStat><retEvento><infEvento><cStat>${cStat}</cStat><xMotivo>x</xMotivo></infEvento></retEvento></retEnvEvento></nfeResultMsg></soap:Body></soap:Envelope>`
+/** Resposta do lote: um retEvento por chave do envelope enviado, com o cStat de cada chave (padrão `cStat`). */
+const retEvento = (cStat: string, porChave: Record<string, string> = {}) => (envelope: string) => {
+  const chaves = [...envelope.matchAll(/<chNFe>(\d{44})<\/chNFe>/g)].map((m) => m[1])
+  const evs = chaves.map((c) => `<retEvento><infEvento><cStat>${porChave[c] ?? cStat}</cStat><xMotivo>x</xMotivo><chNFe>${c}</chNFe></infEvento></retEvento>`)
+  return '<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body><nfeResultMsg><retEnvEvento xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00">' +
+    `<cStat>128</cStat>${evs.join('')}</retEnvEvento></nfeResultMsg></soap:Body></soap:Envelope>`
+}
+const RESUMO = '35261211222333000181550010000012391000012390'
+/** Chave sintética de 44 dígitos (só para o resumo guardado). */
+const chaveN = (n: number) => `352612112223330001815500100000${String(n).padStart(6, '0')}10000${String(n).padStart(3, '0')}`
+async function resumoGuardado(chave: string, origem: 'sefaz' | 'xml' = 'sefaz', situacao: 'resumo' | 'lancada' = 'resumo') {
+  await store.inserirNota({
+    restaurantId: RID, chave, numero: null, serie: null, emitidaEm: '2026-12-01', emitenteCnpj: '11222333000181', emitenteNome: 'X',
+    valorCents: 100, situacao, motivo: null, origem, xmlPath: null, alertaDispensado: false, canceladaEm: null,
+  })
+}
+const chavesEnviadas = () => ciencias().map((c) => [...c.envelope.matchAll(/<chNFe>(\d{44})<\/chNFe>/g)].map((m) => m[1]))
 
 let cert: Certificado
 beforeAll(() => {
@@ -57,14 +71,14 @@ let store: FakeSyncStore
 let log: ReturnType<typeof vi.fn<(e: string, d: Record<string, unknown>) => void>>
 let chamadas: { url: string; envelope: string }[]
 let respostas: (string | Error | ((envelope: string) => Promise<string>))[]
-let eventoResposta: string | Error
+let eventoResposta: Error | ((envelope: string) => string)
 
 const transporte: Transporte = {
   async post(url, _acao, envelope) {
     chamadas.push({ url, envelope })
     if (url === URL_EVENTO) {
       if (eventoResposta instanceof Error) throw eventoResposta
-      return eventoResposta
+      return eventoResposta(envelope)
     }
     const r = respostas.shift()
     if (r === undefined) throw new Error('sem resposta combinada')
@@ -207,14 +221,119 @@ describe('sincronizarRestaurante', () => {
     const r = await rodar()
     expect(r.novas).toBe(1)
     expect(store.sync.get(RID)).toMatchObject({ ultNsu: nsu(1), ultimoErro: null })
-    expect(log).toHaveBeenCalledWith('nfe_ciencia_falhou', { restaurantId: RID, chave: '35261211222333000181550010000012391000012390', erro: 'TypeError' })
+    expect(log).toHaveBeenCalledWith('nfe_ciencia_falhou', { restaurantId: RID, notas: 1, erro: 'TypeError' })
   })
 
   it('ciência rejeitada: registra cStat; definitiva ou não, não interrompe', async () => {
     eventoResposta = retEvento('650')
     respostas.push(await dist('138', 1, 1, [{ nsu: 1, schema: 'resNFe_v1.01.xsd', xml: fx('resumo.xml') }]))
     await rodar()
-    expect(log).toHaveBeenCalledWith('nfe_ciencia_rejeitada', { restaurantId: RID, chave: '35261211222333000181550010000012391000012390', cStat: '650' })
+    expect(log).toHaveBeenCalledWith('nfe_ciencia_rejeitada', { restaurantId: RID, chave: RESUMO, cStat: '650' })
+  })
+
+  it('cron a cada 15 min: a SEFAZ só é consultada de novo depois de 1 hora', async () => {
+    const em = (min: number) => new Date(AGORA.getTime() + min * 60_000)
+    respostas.push(await dist('137', 0, 0))
+    await rodar()
+    for (const min of [15, 30, 45]) expect((await rodar({ agora: em(min) })).status).toBe('adiada')
+    expect(consultas()).toHaveLength(1)
+    respostas.push(await dist('137', 0, 0))
+    expect((await rodar({ agora: em(60) })).status).toBe('137')
+    expect(consultas()).toHaveLength(2)
+  })
+
+  it('ciência sem resposta é reenviada na próxima busca até ser registrada', async () => {
+    eventoResposta = new TypeError('fetch failed')
+    respostas.push(await dist('138', 1, 1, [{ nsu: 1, schema: 'resNFe_v1.01.xsd', xml: fx('resumo.xml') }]))
+    await rodar()
+    expect(store.ciencias.size).toBe(0)
+    eventoResposta = retEvento('217') // NF-e ainda não consta: tenta de novo depois
+    respostas.push(await dist('137', 1, 1))
+    await rodar({ agora: new Date(AGORA.getTime() + HORA) })
+    expect(store.ciencias.size).toBe(0)
+    eventoResposta = retEvento('135')
+    respostas.push(await dist('137', 1, 1))
+    await rodar({ agora: new Date(AGORA.getTime() + 2 * HORA) })
+    expect(chavesEnviadas()).toEqual([[RESUMO], [RESUMO], [RESUMO]])
+    expect(store.ciencias.get(`${RID}|${RESUMO}`)).toEqual(new Date(AGORA.getTime() + 2 * HORA))
+    // registrada: não vai de novo
+    respostas.push(await dist('137', 1, 1))
+    await rodar({ agora: new Date(AGORA.getTime() + 3 * HORA) })
+    expect(ciencias()).toHaveLength(3)
+  })
+
+  it('ciência: até 20 resumos num lote só; rejeição definitiva também encerra; só resumo da sefaz', async () => {
+    for (let i = 1; i <= 22; i++) await resumoGuardado(chaveN(i))
+    await resumoGuardado(chaveN(90), 'xml')
+    await resumoGuardado(chaveN(91), 'sefaz', 'lancada')
+    eventoResposta = retEvento('135', { [chaveN(2)]: '650', [chaveN(3)]: '217' })
+    respostas.push(await dist('137', 0, 0))
+    await rodar()
+    expect(chavesEnviadas()).toEqual([Array.from({ length: 20 }, (_, i) => chaveN(i + 1))])
+    expect(store.ciencias.has(`${RID}|${chaveN(2)}`)).toBe(true)
+    expect(store.ciencias.has(`${RID}|${chaveN(3)}`)).toBe(false)
+    expect(store.ciencias.size).toBe(19)
+    expect(log).toHaveBeenCalledWith('nfe_ciencia_rejeitada', { restaurantId: RID, chave: chaveN(2), cStat: '650' })
+    expect(log).toHaveBeenCalledWith('nfe_ciencia_falhou', { restaurantId: RID, chave: chaveN(3), cStat: '217' })
+    respostas.push(await dist('137', 0, 0))
+    await rodar({ agora: new Date(AGORA.getTime() + HORA) })
+    expect(chavesEnviadas()[1]).toEqual([chaveN(3), chaveN(21), chaveN(22)])
+  })
+
+  it('erro na busca (656, fora do ar) não manda ciência', async () => {
+    await resumoGuardado(chaveN(1))
+    respostas.push(await dist('656', 0, 0))
+    await rodar()
+    expect(ciencias()).toHaveLength(0)
+  })
+
+  it('lote de ciência rejeitado inteiro: nada marcado, cStat do lote no log', async () => {
+    await resumoGuardado(chaveN(1))
+    eventoResposta = () =>
+      '<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body><r><retEnvEvento xmlns="http://www.portalfiscal.inf.br/nfe">' +
+      '<cStat>215</cStat><xMotivo>x</xMotivo></retEnvEvento></r></soap:Body></soap:Envelope>'
+    respostas.push(await dist('137', 0, 0))
+    await rodar()
+    expect(store.ciencias.size).toBe(0)
+    expect(log).toHaveBeenCalledWith('nfe_ciencia_falhou', { restaurantId: RID, notas: 1, cStat: '215' })
+  })
+
+  it('nota com duplicata zerada pela SEFAZ: lança as outras e o NSU avança', async () => {
+    const xml = fx('com-duplicatas.xml').replace('<vDup>115.00</vDup>', '<vDup>0.00</vDup>')
+    respostas.push(await dist('138', 1, 1, [{ nsu: 1, schema: 'procNFe_v4.00.xsd', xml }]))
+    expect((await rodar()).novas).toBe(1)
+    expect(store.lancamentos).toHaveLength(2)
+    expect(store.sync.get(RID)?.ultNsu).toBe(nsu(1))
+  })
+
+  it('documento que o banco recusa é registrado e pulado: os outros entram e o NSU avança', async () => {
+    const orig = store.insertEntry.bind(store)
+    store.insertEntry = async (e) => (e.description.startsWith('NF 1234') ? { erro: 'outro', detalhe: '23514' } : orig(e))
+    respostas.push(await dist('138', 2, 2, [
+      { nsu: 1, schema: 'procNFe_v4.00.xsd', xml: fx('com-duplicatas.xml') },
+      { nsu: 2, schema: 'procNFe_v4.00.xsd', xml: fx('pix-avista.xml') },
+    ]))
+    const r = await rodar()
+    expect(r.novas).toBe(1)
+    expect(store.sync.get(RID)).toMatchObject({ ultNsu: nsu(2), ultimoErro: null })
+    expect(log).toHaveBeenCalledWith('nfe_doc_erro', {
+      restaurantId: RID, chave: '35261211222333000181550010000012341000012345', nsu: nsu(1), erro: 'ErroDocumento',
+    })
+  })
+
+  it('queda do banco no meio de um documento não pula o documento: o NSU fica', async () => {
+    await store.gravarSync(RID, { ultNsu: nsu(5) })
+    store.insertEntry = async () => ({ erro: 'outro', detalhe: '' })
+    respostas.push(await dist('138', 6, 6, [{ nsu: 6, schema: 'procNFe_v4.00.xsd', xml: fx('pix-avista.xml') }]))
+    await expect(rodar()).rejects.toThrow()
+    expect(store.sync.get(RID)?.ultNsu).toBe(nsu(5))
+  })
+
+  it('137 com maxNSU menor que o NSU atual não grava maxNSU para trás', async () => {
+    await store.gravarSync(RID, { ultNsu: nsu(7), maxNsu: nsu(7) })
+    respostas.push(await dist('137', 7, 3))
+    await rodar()
+    expect(store.sync.get(RID)).toMatchObject({ ultNsu: nsu(7), maxNsu: nsu(7) })
   })
 
   it('docZip ilegível vai para o log com o NSU e o NSU avança', async () => {
@@ -291,6 +410,23 @@ describe('sincronizarTodos', () => {
     expect(store.sync.has('r3')).toBe(true)
     expect(log).toHaveBeenCalledWith('nfe_sync_falhou', { restaurantId: 'r2', erro: 'Error' })
     expect(JSON.stringify(log.mock.calls)).not.toContain('segredo')
+  })
+
+  it('um transporte por restaurante, fechado no fim (também quando dá erro)', async () => {
+    store.restaurantes_cert = [restaurante('r1'), { ...restaurante('r2'), uf: 'XX' }]
+    respostas.push(await dist('137', 0, 0))
+    const fechados: number[] = []
+    let n = 0
+    await sincronizarTodos({
+      agora: AGORA, store, abrirCertificado: async () => cert,
+      criarTransporte: () => {
+        const id = ++n
+        return { post: transporte.post, close: () => fechados.push(id) }
+      },
+      log,
+    })
+    expect(n).toBe(2)
+    expect(fechados).toEqual([1, 2])
   })
 
   it('soma as notas novas', async () => {

@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest'
-import { criarTransporteDeno, ErroSoap, envelopeDistNSU, lerRetornoDistribuicao, UF_IBGE, URL_DISTRIBUICAO, URL_EVENTO } from './dfe.ts'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { criarTransporteDeno, ErroSoap, ErroTransporte, envelopeDistNSU, lerRetornoDistribuicao, UF_IBGE, URL_DISTRIBUICAO, URL_EVENTO } from './dfe.ts'
 
 const CNPJ = '12345678000199'
 
@@ -129,5 +129,56 @@ describe('criarTransporteDeno', () => {
     const t = criarTransporteDeno({ certPem: 'x', keyPem: 'y' })
     expect(typeof t.post).toBe('function')
     await expect(t.post(URL_DISTRIBUICAO, 'acao', '<x/>')).rejects.toThrow(/Deno/)
+  })
+
+  describe('no Deno (createHttpClient e fetch de mentira)', () => {
+    const g = globalThis as Record<string, unknown>
+    const fetchOrig = globalThis.fetch
+    let fecha: ReturnType<typeof vi.fn>
+    let cria: ReturnType<typeof vi.fn>
+
+    const instalar = (fetch: (...a: unknown[]) => Promise<Response>) => {
+      fecha = vi.fn()
+      cria = vi.fn(() => ({ close: fecha }))
+      g.Deno = { createHttpClient: cria }
+      globalThis.fetch = vi.fn(fetch) as unknown as typeof fetch
+    }
+    afterEach(() => {
+      delete g.Deno
+      globalThis.fetch = fetchOrig
+    })
+
+    it('um cliente TLS só para todas as chamadas, fechado no close()', async () => {
+      instalar(async () => new Response('<ok/>'))
+      const t = criarTransporteDeno({ certPem: 'c', keyPem: 'k' })
+      expect(await t.post(URL_DISTRIBUICAO, 'a', '<x/>')).toBe('<ok/>')
+      await t.post(URL_EVENTO, 'b', '<y/>')
+      expect(cria).toHaveBeenCalledTimes(1)
+      expect(fecha).not.toHaveBeenCalled()
+      t.close?.()
+      expect(fecha).toHaveBeenCalledTimes(1)
+      t.close?.()
+      expect(fecha).toHaveBeenCalledTimes(1)
+    })
+
+    it('fetch leva um signal de tempo limite; estouro vira ErroTransporte', async () => {
+      instalar(async () => { throw new DOMException('signal timed out', 'TimeoutError') })
+      const t = criarTransporteDeno({ certPem: 'c', keyPem: 'k' })
+      const e = await t.post(URL_DISTRIBUICAO, 'a', '<x/>').catch((x) => x)
+      expect(e).toBeInstanceOf(ErroTransporte)
+      expect(e.status).toBe(0)
+      const init = (globalThis.fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1] as RequestInit
+      expect(init.signal).toBeInstanceOf(AbortSignal)
+      t.close?.()
+    })
+
+    it('HTTP 503 vira ErroTransporte(503); SOAP Fault com 500 volta o corpo', async () => {
+      instalar(async () => new Response('fora', { status: 503 }))
+      const t = criarTransporteDeno({ certPem: 'c', keyPem: 'k' })
+      await expect(t.post(URL_DISTRIBUICAO, 'a', '<x/>')).rejects.toMatchObject({ name: 'ErroTransporte', status: 503 })
+      globalThis.fetch = vi.fn(async () => new Response('<soap:Envelope>f</soap:Envelope>', { status: 500 })) as unknown as typeof fetch
+      expect(await t.post(URL_DISTRIBUICAO, 'a', '<x/>')).toContain('Envelope')
+      t.close?.()
+    })
   })
 })
