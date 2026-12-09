@@ -47,6 +47,8 @@ create table public.fin_nfe (
   origem text not null check (origem in ('xml', 'sefaz')),
   xml_path text,
   alerta_dispensado boolean not null default false,
+  -- Reserva curta da importação (evita duas importações da mesma nota ao mesmo tempo); nula = livre.
+  processando_ate timestamptz,
   created_at timestamptz not null default now(),
   cancelada_em timestamptz,
   unique (restaurant_id, chave)

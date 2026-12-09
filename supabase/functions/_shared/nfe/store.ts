@@ -46,12 +46,17 @@ export interface NovoLancamentoNfe {
 export interface NfeStore {
   restaurante(id: string): Promise<{ cnpj: string | null } | null>
   notaPorChave(restaurantId: string, chave: string): Promise<NotaGravada | null>
-  inserirNota(n: NovaNota): Promise<{ id: string }>
+  /** Insere a nota; devolve null se a chave já existe (importação concorrente): quem chama relê. */
+  inserirNota(n: NovaNota): Promise<{ id: string } | null>
+  /** Reserva a nota por 2 minutos, de forma atômica: só se `processando_ate` for nulo ou anterior a `agora`. */
+  reivindicar(nfeId: string, agora: Date): Promise<boolean>
+  /** Solta a reserva (`processando_ate` nulo). */
+  liberar(nfeId: string): Promise<void>
   atualizarNota(id: string, ajuste: AjusteNota): Promise<void>
   /** Grava os itens da nota (substitui os que já existirem). */
   gravarItens(nfeId: string, itens: Nota['itens']): Promise<void>
-  /** Parcelas (1..n) que já têm lançamento ligado à nota. */
-  parcelasLigadas(nfeId: string): Promise<number[]>
+  /** Parcelas (1..n) que já têm lançamento ligado à nota, com o id do lançamento. */
+  parcelasLigadas(nfeId: string): Promise<{ parcela: number; entryId: string }[]>
   ligarLancamento(nfeId: string, entryId: string, parcela: number, duplicateOf: string | null): Promise<void>
   salvarXml(path: string, xml: string): Promise<void>
   classificacao(restaurantId: string): Promise<{
@@ -61,6 +66,7 @@ export interface NfeStore {
   }>
   /** Lançamento parecido (mesmo tipo e valor, data a até 3 dias, não descartado), sem contar os ids de `ignorar`. */
   findDuplicate(p: { restaurantId: string; kind: 'saida'; amountCents: number; data: string; ignorar: string[] }): Promise<string | null>
+  /** `detalhe`, se vier, deve ser só um código de erro (nunca texto do banco com dados): o log não o filtra. */
   insertEntry(e: NovoLancamentoNfe): Promise<{ id: string } | { erro: 'mes_fechado' | 'outro'; detalhe?: string }>
   /** Status dos lançamentos ligados à nota. */
   statusDosLancamentos(nfeId: string): Promise<StatusLancamento[]>
@@ -86,6 +92,7 @@ export class FakeNfeStore implements NfeStore {
   aliases = new Map<string, string>()
   historico: { textoNorm: string; accountId: string }[] = []
   private fechados = new Set<string>()
+  private reservas = new Map<string, Date>()
   private seq = 0
 
   /** Marca o mês (AAAA-MM) do restaurante como fechado. */
@@ -106,10 +113,21 @@ export class FakeNfeStore implements NfeStore {
   }
 
   async inserirNota(n: NovaNota) {
-    if (this.notas.some((x) => x.restaurantId === n.restaurantId && x.chave === n.chave)) throw new Error('chave repetida')
+    if (this.notas.some((x) => x.restaurantId === n.restaurantId && x.chave === n.chave)) return null
     const id = `nfe-${++this.seq}`
     this.notas.push({ ...n, id })
     return { id }
+  }
+
+  async reivindicar(nfeId: string, agora: Date) {
+    const ate = this.reservas.get(nfeId)
+    if (ate && ate > agora) return false
+    this.reservas.set(nfeId, new Date(agora.getTime() + 2 * 60_000))
+    return true
+  }
+
+  async liberar(nfeId: string) {
+    this.reservas.delete(nfeId)
   }
 
   async atualizarNota(id: string, ajuste: AjusteNota) {
@@ -123,7 +141,7 @@ export class FakeNfeStore implements NfeStore {
   }
 
   async parcelasLigadas(nfeId: string) {
-    return this.ligacoes.filter((l) => l.nfeId === nfeId).map((l) => l.parcela)
+    return this.ligacoes.filter((l) => l.nfeId === nfeId).map((l) => ({ parcela: l.parcela, entryId: l.entryId }))
   }
 
   async ligarLancamento(nfeId: string, entryId: string, parcela: number, duplicateOf: string | null) {
@@ -149,8 +167,8 @@ export class FakeNfeStore implements NfeStore {
     return achado?.id ?? null
   }
 
-  async insertEntry(e: NovoLancamentoNfe) {
-    if (this.fechado(e.restaurantId, e.competenceOn)) return { erro: 'mes_fechado' as const }
+  async insertEntry(e: NovoLancamentoNfe): ReturnType<NfeStore['insertEntry']> {
+    if (this.fechado(e.restaurantId, e.competenceOn)) return { erro: 'mes_fechado' }
     const id = `ent-${++this.seq}`
     this.lancamentos.push({ ...e, id })
     return { id }

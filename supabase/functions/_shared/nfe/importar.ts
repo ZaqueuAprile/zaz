@@ -11,6 +11,7 @@ export type ResultadoImportacao =
   | { status: 'nao_nfe' }
   | { status: 'cancelamento' }
   | { status: 'resumo'; chave: string }
+  | { status: 'mes_fechado' }
 
 const MOTIVO_CNPJ = 'Nota de outro CNPJ'
 const MOTIVO_MES_FECHADO = 'Mês fechado.'
@@ -21,6 +22,8 @@ export interface ParamsImportacao {
   origem: 'xml' | 'sefaz'
   store: NfeStore
   log: (e: string, d: Record<string, unknown>) => void
+  /** Relógio (para a reserva da nota); padrão: agora. */
+  agora?: () => Date
 }
 
 export async function importarDocumento(p: ParamsImportacao): Promise<ResultadoImportacao> {
@@ -31,11 +34,12 @@ export async function importarDocumento(p: ParamsImportacao): Promise<ResultadoI
     case 'resumo': {
       const existente = await p.store.notaPorChave(p.restaurantId, doc.chave)
       if (existente) return { status: 'ja_existia' }
-      await p.store.inserirNota({
+      const nova = await p.store.inserirNota({
         restaurantId: p.restaurantId, chave: doc.chave, numero: null, serie: null, emitidaEm: doc.emitidaEm,
         emitenteCnpj: doc.emitenteCnpj, emitenteNome: doc.emitenteNome, valorCents: doc.valorCents,
         situacao: 'resumo', motivo: null, origem: p.origem, xmlPath: null, alertaDispensado: false, canceladaEm: null,
       })
+      if (!nova) return { status: 'ja_existia' } // outra importação gravou a chave antes
       p.log('nfe_resumo', { restaurantId: p.restaurantId, chave: doc.chave })
       return { status: 'resumo', chave: doc.chave }
     }
@@ -51,11 +55,12 @@ async function cancelar(p: ParamsImportacao, chave: string, em: string): Promise
   const nota = await store.notaPorChave(restaurantId, chave)
   if (!nota) {
     // Chave desconhecida: guarda como cancelada para que o XML que chegar depois não seja lançado.
-    await store.inserirNota({
+    const nova = await store.inserirNota({
       restaurantId, chave, numero: null, serie: null, emitidaEm: null, emitenteCnpj: null, emitenteNome: null,
       valorCents: null, situacao: 'cancelada', motivo: null, origem: p.origem, xmlPath: null,
       alertaDispensado: true, canceladaEm: em,
     })
+    if (!nova) return cancelar(p, chave, em) // outra importação criou a nota antes: trata como conhecida
     p.log('nfe_cancelada', { restaurantId, chave, conhecida: false })
     return { status: 'cancelamento' }
   }
@@ -78,7 +83,6 @@ async function lancarNota(p: ParamsImportacao, nota: Nota): Promise<ResultadoImp
   const { store, restaurantId } = p
   const existente = await store.notaPorChave(restaurantId, nota.chave)
   if (existente?.situacao === 'lancada' || existente?.situacao === 'cancelada') return { status: 'ja_existia' }
-  if (existente?.situacao === 'recusada') return { status: 'recusada_cnpj' }
 
   const restaurante = await store.restaurante(restaurantId)
   if (!restaurante) throw new Error('restaurante não existe')
@@ -86,8 +90,11 @@ async function lancarNota(p: ParamsImportacao, nota: Nota): Promise<ResultadoImp
     numero: nota.numero, serie: nota.serie, emitidaEm: nota.emitidaEm, emitenteCnpj: nota.emitenteCnpj,
     emitenteNome: nota.emitenteNome, valorCents: nota.valorCents, origem: p.origem,
   }
+  const xmlPath = `${restaurantId}/nfe/${nota.chave}.xml`
 
+  // Recusada é reavaliada: o CNPJ do restaurante pode ter sido cadastrado depois.
   if (!restaurante.cnpj || nota.destCnpj !== restaurante.cnpj) {
+    if (existente?.situacao === 'recusada') return { status: 'recusada_cnpj' }
     if (existente) await store.atualizarNota(existente.id, { ...campos, situacao: 'recusada', motivo: MOTIVO_CNPJ })
     else {
       await store.inserirNota({
@@ -99,51 +106,69 @@ async function lancarNota(p: ParamsImportacao, nota: Nota): Promise<ResultadoImp
     return { status: 'recusada_cnpj' }
   }
 
-  const xmlPath = `${restaurantId}/nfe/${nota.chave}.xml`
-  await store.salvarXml(xmlPath, p.xml)
   // A nota fica 'resumo' até todas as parcelas terem sido tentadas: se algo cair no meio, reenviar completa o que faltou.
-  const nfeId = existente
-    ? existente.id
-    : (await store.inserirNota({
-        restaurantId, chave: nota.chave, ...campos, situacao: 'resumo', motivo: null,
-        xmlPath, alertaDispensado: false, canceladaEm: null,
-      })).id
-  if (existente) await store.atualizarNota(nfeId, { ...campos, xmlPath })
-  await store.gravarItens(nfeId, nota.itens)
-
-  const { contas, aliases, historico } = await store.classificacao(restaurantId)
-  const accountId = sugerirContaBot({
-    fornecedor: nota.emitenteNome, descricao: `NF ${nota.numero} — ${nota.emitenteNome}`, kind: 'saida', aliases, historico, contas,
-  })
-  const jaLigadas = new Set(await store.parcelasLigadas(nfeId))
-  const criados: string[] = []
-  let mesFechado = false
-  for (const parcela of parcelasDaNota(nota)) {
-    if (jaLigadas.has(parcela.parcela)) continue
-    const duplicateOf = await store.findDuplicate({
-      restaurantId, kind: 'saida', amountCents: parcela.amountCents, data: parcela.competenceOn, ignorar: criados,
+  let linha = existente
+  if (!linha) {
+    await store.inserirNota({
+      restaurantId, chave: nota.chave, ...campos, situacao: 'resumo', motivo: null,
+      xmlPath: null, alertaDispensado: false, canceladaEm: null,
     })
-    const r = await store.insertEntry({
-      restaurantId, kind: 'saida', amountCents: parcela.amountCents, description: parcela.description,
-      supplier: nota.emitenteNome, accountId, competenceOn: parcela.competenceOn, dueOn: parcela.dueOn,
-      paidOn: parcela.paidOn, paymentMethod: parcela.paymentMethod, receiptPath: xmlPath,
-      status: 'a_conferir', origin: 'sefaz',
-    })
-    if ('erro' in r) {
-      if (r.erro === 'mes_fechado') {
-        mesFechado = true
-        continue
-      }
-      p.log('nfe_insert_falhou', { restaurantId, chave: nota.chave, parcela: parcela.parcela, detalhe: r.detalhe ?? null })
-      throw new Error('insert falhou')
-    }
-    criados.push(r.id)
-    await store.ligarLancamento(nfeId, r.id, parcela.parcela, duplicateOf)
+    // Importação concorrente criou a linha antes: segue como nota existente.
+    linha = await store.notaPorChave(restaurantId, nota.chave)
+    if (!linha) throw new Error('nota não encontrada')
   }
+  const nfeId = linha.id
 
-  await store.atualizarNota(nfeId, { situacao: 'lancada', motivo: mesFechado ? MOTIVO_MES_FECHADO : null })
-  p.log('nfe_lancada', { restaurantId, chave: nota.chave, nfeId, parcelas: criados.length })
-  return { status: 'lancada', parcelas: criados.length, nfeId }
+  if (!(await store.reivindicar(nfeId, (p.agora ?? (() => new Date()))()))) return { status: 'ja_existia' }
+  try {
+    // Quem reivindicou relê: a outra importação pode ter terminado entre a leitura e a reserva.
+    const atual = await store.notaPorChave(restaurantId, nota.chave)
+    if (!atual || atual.situacao === 'lancada' || atual.situacao === 'cancelada') return { status: 'ja_existia' }
+
+    await store.salvarXml(xmlPath, p.xml)
+    await store.atualizarNota(nfeId, { ...campos, situacao: 'resumo', motivo: null, xmlPath })
+    await store.gravarItens(nfeId, nota.itens)
+
+    const { contas, aliases, historico } = await store.classificacao(restaurantId)
+    const accountId = sugerirContaBot({
+      fornecedor: nota.emitenteNome, descricao: `NF ${nota.numero} — ${nota.emitenteNome}`, kind: 'saida', aliases, historico, contas,
+    })
+    const ligadas = await store.parcelasLigadas(nfeId)
+    const jaLigadas = new Set(ligadas.map((l) => l.parcela))
+    const ignorar = ligadas.map((l) => l.entryId)
+    const criados: string[] = []
+    let mesFechado = false
+    for (const parcela of parcelasDaNota(nota)) {
+      if (jaLigadas.has(parcela.parcela)) continue
+      const duplicateOf = await store.findDuplicate({
+        restaurantId, kind: 'saida', amountCents: parcela.amountCents, data: parcela.competenceOn, ignorar,
+      })
+      const r = await store.insertEntry({
+        restaurantId, kind: 'saida', amountCents: parcela.amountCents, description: parcela.description,
+        supplier: nota.emitenteNome, accountId, competenceOn: parcela.competenceOn, dueOn: parcela.dueOn,
+        paidOn: parcela.paidOn, paymentMethod: parcela.paymentMethod, receiptPath: xmlPath,
+        status: 'a_conferir', origin: 'sefaz',
+      })
+      if ('erro' in r) {
+        if (r.erro === 'mes_fechado') {
+          mesFechado = true
+          continue
+        }
+        p.log('nfe_insert_falhou', { restaurantId, chave: nota.chave, parcela: parcela.parcela, codigo: 'insert_falhou' })
+        throw new Error('insert falhou')
+      }
+      criados.push(r.id)
+      ignorar.push(r.id)
+      await store.ligarLancamento(nfeId, r.id, parcela.parcela, duplicateOf)
+    }
+
+    await store.atualizarNota(nfeId, { situacao: 'lancada', motivo: mesFechado ? MOTIVO_MES_FECHADO : null })
+    p.log('nfe_lancada', { restaurantId, chave: nota.chave, nfeId, parcelas: criados.length })
+    if (mesFechado && criados.length + ligadas.length === 0) return { status: 'mes_fechado' }
+    return { status: 'lancada', parcelas: criados.length, nfeId }
+  } finally {
+    await store.liberar(nfeId)
+  }
 }
 
 export function textoResultado(r: ResultadoImportacao): string {
@@ -160,5 +185,7 @@ export function textoResultado(r: ResultadoImportacao): string {
       return 'Cancelamento registrado'
     case 'resumo':
       return 'Resumo registrado'
+    case 'mes_fechado':
+      return 'Mês fechado'
   }
 }

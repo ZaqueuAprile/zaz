@@ -133,9 +133,16 @@ describe('importarDocumento', () => {
     expect(textoResultado(r)).toBe('Recusada: nota de outro CNPJ')
   })
 
-  it('restaurante sem CNPJ: recusada', async () => {
+  it('restaurante sem CNPJ: recusada; com CNPJ cadastrado, reenviar lança na mesma linha', async () => {
     store.restaurantes.set(RID, { cnpj: null })
     expect(await importar(fx('pix-avista.xml'))).toEqual({ status: 'recusada_cnpj' })
+    expect(nota(CHAVE_PIX)?.situacao).toBe('recusada')
+    store.restaurantes.set(RID, { cnpj: CNPJ })
+    const r = await importar(fx('pix-avista.xml'))
+    expect(r.status).toBe('lancada')
+    expect(store.notas).toHaveLength(1)
+    expect(nota(CHAVE_PIX)).toMatchObject({ situacao: 'lancada', motivo: null, xmlPath: `${RID}/nfe/${CHAVE_PIX}.xml` })
+    expect(store.lancamentos).toHaveLength(1)
   })
 
   it('destinatário CPF: recusada', async () => {
@@ -162,12 +169,13 @@ describe('importarDocumento', () => {
   it('mês fechado: nota lançada com motivo e sem lançamentos', async () => {
     store.fecharMes(RID, '2026-11')
     const r = await importar(fx('pix-avista.xml'))
-    expect(r).toMatchObject({ status: 'lancada', parcelas: 0 })
+    expect(r).toEqual({ status: 'mes_fechado' })
+    expect(textoResultado(r)).toBe('Mês fechado')
     expect(nota(CHAVE_PIX)).toMatchObject({ situacao: 'lancada', motivo: 'Mês fechado.' })
     expect(store.lancamentos).toHaveLength(0)
   })
 
-  it('resumo e não-NF-e', async () => {
+  it('não-NF-e: texto e NFC-e', async () => {
     expect(await importar(fx('nao-xml.txt'))).toEqual({ status: 'nao_nfe' })
     expect(await importar(fx('nfce.xml'))).toEqual({ status: 'nao_nfe' })
     expect(store.notas).toHaveLength(0)
@@ -176,5 +184,79 @@ describe('importarDocumento', () => {
 
   it('textos de uma parcela só', () => {
     expect(textoResultado({ status: 'lancada', parcelas: 1, nfeId: 'x' })).toBe('Lançada')
+  })
+
+  it('duas importações ao mesmo tempo da mesma chave: um só conjunto de lançamentos', async () => {
+    let liberar!: () => void
+    const portao = new Promise<void>((r) => { liberar = r })
+    let entrou!: () => void
+    const noInsert = new Promise<void>((r) => { entrou = r })
+    const original = store.insertEntry.bind(store)
+    store.insertEntry = async (e) => {
+      entrou()
+      await portao
+      return original(e)
+    }
+    const primeira = importar(fx('com-duplicatas.xml'))
+    await noInsert
+    const segunda = await importar(fx('com-duplicatas.xml'))
+    expect(segunda).toEqual({ status: 'ja_existia' })
+    liberar()
+    const r = await primeira
+    expect(r).toMatchObject({ status: 'lancada', parcelas: 3 })
+    expect(store.lancamentos).toHaveLength(3)
+    expect(store.ligacoes).toHaveLength(3)
+    // reserva solta: depois de lançada, continua ja_existia (e a reserva não trava nada)
+    expect(await importar(fx('com-duplicatas.xml'))).toEqual({ status: 'ja_existia' })
+  })
+
+  it('chave nova inserida por outra importação no meio: não lança erro', async () => {
+    const original = store.inserirNota.bind(store)
+    store.inserirNota = async (n) => {
+      await original(n) // a outra importação chega primeiro
+      return original(n) // e a nossa bate na chave repetida
+    }
+    const r = await importar(fx('pix-avista.xml'))
+    expect(r.status).toBe('lancada')
+    expect(store.notas).toHaveLength(1)
+    expect(store.lancamentos).toHaveLength(1)
+  })
+
+  it('queda no meio das parcelas: a nota fica em resumo e reenviar completa só o que faltou', async () => {
+    const original = store.insertEntry.bind(store)
+    let n = 0
+    store.insertEntry = async (e) => (++n === 2 ? { erro: 'outro', detalhe: 'codigo_x' } : original(e))
+    await expect(importar(fx('com-duplicatas.xml'))).rejects.toThrow()
+    expect(nota(CHAVE_DUP)?.situacao).toBe('resumo')
+    expect(store.lancamentos).toHaveLength(1)
+    expect(JSON.stringify(log.mock.calls)).not.toContain('codigo_x')
+
+    store.insertEntry = original
+    const r = await importar(fx('com-duplicatas.xml'))
+    expect(r).toMatchObject({ status: 'lancada', parcelas: 2 })
+    expect(store.lancamentos.map((l) => l.amountCents)).toEqual([12000, 11500, 11000])
+    expect(store.ligacoes.map((l) => l.parcela)).toEqual([1, 2, 3])
+    expect(nota(CHAVE_DUP)?.situacao).toBe('lancada')
+  })
+
+  it('retomada ignora, no duplicado, os lançamentos já ligados da própria nota', async () => {
+    const xml = fx('com-duplicatas.xml').replace(/<vDup>[^<]*<\/vDup>/g, '<vDup>100.00</vDup>')
+    const original = store.insertEntry.bind(store)
+    let n = 0
+    store.insertEntry = async (e) => (++n === 2 ? { erro: 'outro' } : original(e))
+    await expect(importar(xml)).rejects.toThrow()
+    store.insertEntry = original
+    await importar(xml)
+    expect(store.ligacoes.map((l) => l.duplicateOf)).toEqual([null, null, null])
+  })
+
+  it('cancelamento de nota ainda em resumo: vira cancelada e o XML depois não lança', async () => {
+    await importar(fx('resumo.xml'), 'sefaz')
+    const chave = store.notas[0].chave
+    const cancel = fx('cancelamento.xml').replaceAll(CHAVE_DUP, chave)
+    expect(await importar(cancel)).toEqual({ status: 'cancelamento' })
+    expect(store.notas[0]).toMatchObject({ situacao: 'cancelada', alertaDispensado: true })
+    expect(await importar(fx('pix-avista.xml').replaceAll(CHAVE_PIX, chave))).toEqual({ status: 'ja_existia' })
+    expect(store.lancamentos).toHaveLength(0)
   })
 })
