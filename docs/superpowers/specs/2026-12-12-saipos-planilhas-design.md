@@ -126,7 +126,7 @@ Esta tabela alimenta três coisas: a taxa de serviço, o número de pedidos e a 
   - **Arredondamento:** maior resto. O total de cada forma em cada dia fica exato.
   - Sem pedidos gravados no período, tudo vai para `salao`, com aviso na prévia *(decisão minha)*.
 - **`orders`:** fica nulo nas linhas importadas. O número de pedidos vem de `fin_saipos_pedidos`.
-  - Na conta mensal de pedidos (`fin/dados.ts`), o total do mês passa a ser a soma de `fin_sales_daily.orders` mais `fin_saipos_pedidos.pedidos` dos dias do mês. O mesmo vale por origem.
+  - A consulta `fin_sales_days`, que alimenta o DRE e o painel, passa a somar `fin_saipos_pedidos.pedidos` no dia e na origem, numa linha de 0 centavos. Assim a contagem mensal (`fin/dados.ts`) inclui os pedidos do Saipos sem mudar o app.
   - *(Decisão minha:* pedido é contado pelo dia da venda, que é o que interessa ao ticket médio.)
 - **Pagamentos importado sozinho de novo:** refaz as vendas dos dias, e a origem é recalculada a partir de `fin_saipos_pedidos`, que continua gravada. Nada se perde.
 
