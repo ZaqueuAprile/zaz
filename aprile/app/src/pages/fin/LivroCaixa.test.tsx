@@ -16,6 +16,7 @@ const h = vi.hoisted(() => ({
 const CONTAS = [
   { id: 'f-hf', parent_id: null, level: 'folha', name: 'Hortifruti', dre_group: 'cmv_comida', partner_kind: null, active: true, sort: 1 },
   { id: 'f-ag', parent_id: null, level: 'folha', name: 'Conta de água', dre_group: 'utilidades', partner_kind: null, active: true, sort: 2 },
+  { id: 'f-cs', parent_id: null, level: 'folha', name: 'Consumo dos sócios', dre_group: 'retirada', partner_kind: 'consumo', affects_cash: false, active: true, sort: 3 },
 ]
 
 function builder(t: string) {
@@ -54,6 +55,8 @@ const R1 = { ...base, id: 'e1', kind: 'saida', amount_cents: 2000, description: 
 const R2 = { ...base, id: 'e2', kind: 'entrada', amount_cents: 5000, description: 'Venda evento', account_id: 'f-hf', competence_on: '2026-12-02', paid_on: '2026-12-02', created_at: '2026-12-02T10:00:00Z' }
 const R3 = { ...base, id: 'e3', kind: 'saida', amount_cents: 1500, description: 'Luz e água', account_id: 'f-ag', competence_on: '2026-12-03', paid_on: '2026-12-03', created_at: '2026-12-03T10:00:00Z' }
 const APAGAR = { ...base, id: 'e4', kind: 'saida', amount_cents: 700, description: 'Gás', account_id: 'f-ag', competence_on: '2026-12-05', due_on: '2026-12-20', paid_on: null, created_at: '2026-12-05T10:00:00Z' }
+const CONSUMO = { ...base, id: 'e6', kind: 'saida', amount_cents: 3000, description: 'Almoço sócia', account_id: 'f-cs', competence_on: '2026-12-02', paid_on: '2026-12-02', partner_id: 'p1', payment_method: null, created_at: '2026-12-02T12:00:00Z' }
+const CONSUMO_ABERTO = { ...CONSUMO, id: 'e7', description: 'Jantar sócia', paid_on: null, created_at: '2026-12-02T13:00:00Z' }
 const CONFERIR = { ...base, id: 'e5', kind: 'saida', amount_cents: 900, description: 'Nota do bot', account_id: 'f-ag', competence_on: '2026-12-06', paid_on: '2026-12-06', status: 'a_conferir', created_at: '2026-12-06T10:00:00Z' }
 
 beforeEach(() => {
@@ -197,5 +200,37 @@ describe('LivroCaixa', () => {
     h.log = []
     fireEvent.change(screen.getByLabelText('Conta'), { target: { value: 'f-ag' } })
     await waitFor(() => expect(ops('eq')).toContainEqual(['fin_entries', 'eq', 'account_id', 'f-ag']))
+  })
+
+  it('folha sem caixa (consumo dos sócios) fica fora do saldo corrido e aparece como Sem caixa', async () => {
+    h.rows = [R1, CONSUMO, R3]
+    await abrir()
+    expect(screen.getByText('R$ 100,00 → R$ 80,00')).toBeTruthy()
+    expect(screen.getByText('R$ 80,00 → R$ 65,00')).toBeTruthy()
+    const linha = screen.getByText('Almoço sócia').closest('tr')!
+    expect(linha.textContent).toContain('Sem caixa')
+    expect(linha.textContent).not.toContain('→')
+    expect(linha.textContent).not.toContain('Pago')
+  })
+
+  it('folha sem caixa em aberto não tem Marcar como pago nem entra em A pagar', async () => {
+    h.rows = [CONSUMO_ABERTO]
+    render(<LivroCaixa rid="r1" timezone="America/Bahia" />)
+    const nome = await screen.findByText('Jantar sócia')
+    const linha = nome.closest('tr')!
+    expect(linha.textContent).toContain('Sem caixa')
+    expect(within(linha).queryByRole('button', { name: 'Marcar como pago' })).toBeNull()
+    fireEvent.change(screen.getByLabelText('Situação'), { target: { value: 'a_pagar' } })
+    await screen.findByText('Nenhum lançamento neste período.')
+    expect(screen.queryByText('Jantar sócia')).toBeNull()
+  })
+
+  it('sem o saldo do caixa, a coluna Saldo some', async () => {
+    h.rpc.mockImplementation(async (nome: string) =>
+      nome === 'fin_cash_balance' ? { data: null, error: { message: 'x' } } : { data: h.vendas, error: null })
+    await abrir()
+    expect(screen.queryByText(/→/)).toBeNull()
+    expect(screen.queryByRole('columnheader', { name: 'Saldo' })).toBeNull()
+    expect(screen.queryByText(/Saldo no início do mês/)).toBeNull()
   })
 })

@@ -11,7 +11,7 @@ import Lancar from './Lancar'
 
 type Linha = Entrada & { venda?: boolean }
 interface VendaDia { day: string; payment_method: string; cents: number }
-interface Conta { id: string; parent_id: string | null; level: string; name: string }
+interface Conta { id: string; parent_id: string | null; level: string; name: string; affects_cash?: boolean }
 
 const SITUACOES: Array<[Situacao, string]> = [['todos', 'Todos'], ['pagos', 'Pagos'], ['a_pagar', 'A pagar'], ['a_conferir', 'A conferir']]
 const FORMAS: Record<string, string> = {
@@ -44,6 +44,7 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO, mesInicial, co
   const [linhas, setLinhas] = useState<Linha[]>([])
   const [vendas, setVendas] = useState<VendaDia[]>([])
   const [saldoInicial, setSaldoInicial] = useState(0)
+  const [saldoFalhou, setSaldoFalhou] = useState(false)
   const [versao, setVersao] = useState(0)
   const [carregadoDe, setCarregadoDe] = useState('')
   const chave = `${rid}|${mes}|${contaId}|${situacao}|${versao}`
@@ -75,6 +76,7 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO, mesInicial, co
       setVendas((v.data as VendaDia[] | null) ?? [])
       setLinhas((l.data as Entrada[] | null) ?? [])
       setSaldoInicial(Number(s.data ?? 0))
+      setSaldoFalhou(!!s.error)
       setCarregadoDe(chave)
     })()
     return () => { vivo = false }
@@ -82,8 +84,10 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO, mesInicial, co
 
   const recarregar = useCallback(() => setVersao((v) => v + 1), [])
   const nomeConta = useMemo(() => new Map(listaContas.map((c) => [c.id, c.name])), [listaContas])
+  // Folhas que não mexem no caixa (ex.: consumo dos sócios) ficam fora do saldo e não têm "a pagar".
+  const semCaixa = useMemo(() => new Set(listaContas.filter((c) => c.affects_cash === false).map((c) => c.id)), [listaContas])
   // O saldo corrido só vale para a lista inteira do caixa: sem filtro de conta e só com os pagos à vista.
-  const mostraSaldo = (situacao === 'todos' || situacao === 'pagos') && !contaId
+  const mostraSaldo = (situacao === 'todos' || situacao === 'pagos') && !contaId && !saldoFalhou
   // Vendas entram no caixa no dia da venda (menos fiado): uma linha por dia, só leitura.
   const linhasVenda = useMemo<Linha[]>(() => {
     if (!mostraSaldo) return []
@@ -96,12 +100,12 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO, mesInicial, co
     }))
   }, [vendas, mostraSaldo, rid])
   const ordenadas = useMemo(
-    () => [...linhas, ...linhasVenda].sort((a, b) => dataDe(a).localeCompare(dataDe(b)) || a.created_at.localeCompare(b.created_at)),
-    [linhas, linhasVenda],
+    () => [...linhas.filter((e) => situacao !== 'a_pagar' || !semCaixa.has(e.account_id)), ...linhasVenda].sort((a, b) => dataDe(a).localeCompare(dataDe(b)) || a.created_at.localeCompare(b.created_at)),
+    [linhas, linhasVenda, situacao, semCaixa],
   )
 
   const saldos = useMemo(() => {
-    const pagos = ordenadas.filter((e) => e.paid_on !== null && e.status === 'confirmado')
+    const pagos = ordenadas.filter((e) => e.paid_on !== null && e.status === 'confirmado' && !semCaixa.has(e.account_id))
     const corrido = saldoCorrido(
       saldoInicial,
       pagos.map((e) => ({ day: dataDe(e), in: e.kind === 'entrada' ? e.amount_cents : 0, out: e.kind === 'saida' ? e.amount_cents : 0 })),
@@ -109,7 +113,7 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO, mesInicial, co
     const m = new Map<string, { antes: number; depois: number }>()
     pagos.forEach((e, i) => m.set(e.id, { antes: i === 0 ? saldoInicial : corrido[i - 1].saldo, depois: corrido[i].saldo }))
     return m
-  }, [ordenadas, saldoInicial])
+  }, [ordenadas, saldoInicial, semCaixa])
 
   async function executar(id: string, f: () => Promise<{ error: { code?: string; message?: string } | null }>) {
     setOcupado(id)
@@ -172,6 +176,7 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO, mesInicial, co
               {ordenadas.map((e) => {
                 const s = saldos.get(e.id)
                 const aConferir = !e.venda && e.status === 'a_conferir'
+                const foraDoCaixa = !e.venda && semCaixa.has(e.account_id)
                 const nome = e.description || nomeConta.get(e.account_id) || 'Lançamento'
                 return (
                   <tr key={e.id} className={aConferir ? 'a-conferir' : undefined}>
@@ -189,7 +194,7 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO, mesInicial, co
                     <td>{nomeConta.get(e.account_id) ?? ''}</td>
                     <td className={`num ${e.kind === 'entrada' ? 'entrada' : 'saida'}`}>{formatBRL(e.kind === 'entrada' ? e.amount_cents : -e.amount_cents)}</td>
                     <td>{e.payment_method ? FORMAS[e.payment_method] ?? e.payment_method : ''}</td>
-                    <td>{aConferir ? <span className="pill">A conferir</span> : e.paid_on ? 'Pago' : 'A pagar'}</td>
+                    <td>{aConferir ? <span className="pill">A conferir</span> : foraDoCaixa ? 'Sem caixa' : e.paid_on ? 'Pago' : 'A pagar'}</td>
                     {mostraSaldo && <td className="num">{s ? `${formatBRL(s.antes)} → ${formatBRL(s.depois)}` : ''}</td>}
                     <td>
                       {e.venda ? null : confirmando === e.id ? (
@@ -205,7 +210,7 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO, mesInicial, co
                           {aConferir && user && (
                             <button type="button" className="btn-line" disabled={ocupado === e.id} onClick={() => void executar(e.id, () => aprovarLancamento(e.id, user.id))}>Aprovar</button>
                           )}
-                          {!aConferir && e.paid_on === null && (
+                          {!aConferir && !foraDoCaixa && e.paid_on === null && (
                             <button type="button" className="btn-line" disabled={ocupado === e.id} onClick={() => void executar(e.id, () => marcarPago(e.id, hojeNoFuso(timezone)))}>Marcar como pago</button>
                           )}
                           {e.receipt_path && <button type="button" className="btn-line" onClick={() => void abrirComprovante(e)}>Comprovante</button>}
