@@ -1,0 +1,7 @@
+{
+  "imports": {
+    "@supabase/supabase-js": "npm:@supabase/supabase-js@2.119.2",
+    "node-forge": "npm:node-forge@1.4.4",
+    "fast-xml-parser": "npm:fast-xml-parser@5.12.1"
+  }
+}

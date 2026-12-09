@@ -1,0 +1,267 @@
+import { readFileSync } from 'node:fs'
+import forge from 'node-forge'
+import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { Certificado } from './certificado.ts'
+import { ErroTransporte, URL_DISTRIBUICAO, URL_EVENTO, type Transporte } from './dfe.ts'
+import { MAX_LOTES, sincronizarRestaurante, sincronizarTodos } from './sincronizar.ts'
+import { FakeSyncStore } from './sync-store.ts'
+
+const fx = (nome: string) => readFileSync(new URL(`./fixtures/${nome}`, import.meta.url), 'utf8')
+const RID = 'rest-1'
+const CNPJ = '12345678000199'
+const AGORA = new Date('2026-12-09T15:00:00Z')
+const HORA = 3_600_000
+const nsu = (n: number) => String(n).padStart(15, '0')
+
+async function gzipB64(texto: string): Promise<string> {
+  const stream = new Blob([new TextEncoder().encode(texto)]).stream().pipeThrough(new CompressionStream('gzip'))
+  const bytes = new Uint8Array(await new Response(stream).arrayBuffer())
+  let s = ''
+  for (const b of bytes) s += String.fromCharCode(b)
+  return btoa(s)
+}
+
+async function dist(cStat: string, ult: number, max: number, docs: { nsu: number; schema: string; xml: string }[] = []): Promise<string> {
+  const zips = await Promise.all(docs.map(async (d) => `<docZip NSU="${nsu(d.nsu)}" schema="${d.schema}">${await gzipB64(d.xml)}</docZip>`))
+  return (
+    '<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body><nfeDistDFeInteresseResponse><nfeDistDFeInteresseResult>' +
+    `<retDistDFeInt xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.01"><cStat>${cStat}</cStat><xMotivo>x</xMotivo>` +
+    `<ultNSU>${nsu(ult)}</ultNSU><maxNSU>${nsu(max)}</maxNSU>${zips.length ? `<loteDistDFeInt>${zips.join('')}</loteDistDFeInt>` : ''}` +
+    '</retDistDFeInt></nfeDistDFeInteresseResult></nfeDistDFeInteresseResponse></soap:Body></soap:Envelope>'
+  )
+}
+
+const retEvento = (cStat: string) =>
+  '<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body><nfeResultMsg><retEnvEvento xmlns="http://www.portalfiscal.inf.br/nfe" versao="1.00">' +
+  `<cStat>128</cStat><retEvento><infEvento><cStat>${cStat}</cStat><xMotivo>x</xMotivo></infEvento></retEvento></retEnvEvento></nfeResultMsg></soap:Body></soap:Envelope>`
+
+let cert: Certificado
+beforeAll(() => {
+  const keys = forge.pki.rsa.generateKeyPair({ bits: 1024 })
+  const c = forge.pki.createCertificate()
+  c.publicKey = keys.publicKey
+  c.serialNumber = '01'
+  c.validity.notBefore = new Date('2025-01-01T00:00:00Z')
+  c.validity.notAfter = new Date('2027-06-30T00:00:00Z')
+  const attrs = [{ name: 'commonName', value: `EMPRESA TESTE:${CNPJ}` }]
+  c.setSubject(attrs)
+  c.setIssuer(attrs)
+  c.sign(keys.privateKey, forge.md.sha256.create())
+  cert = {
+    cnpj: CNPJ, titular: 'EMPRESA TESTE', validoDe: '2025-01-01', validoAte: '2027-06-30',
+    certPem: forge.pki.certificateToPem(c), keyPem: forge.pki.privateKeyToPem(keys.privateKey),
+  }
+}, 60_000)
+
+let store: FakeSyncStore
+let log: ReturnType<typeof vi.fn<(e: string, d: Record<string, unknown>) => void>>
+let chamadas: { url: string; envelope: string }[]
+let respostas: (string | Error | ((envelope: string) => Promise<string>))[]
+let eventoResposta: string | Error
+
+const transporte: Transporte = {
+  async post(url, _acao, envelope) {
+    chamadas.push({ url, envelope })
+    if (url === URL_EVENTO) {
+      if (eventoResposta instanceof Error) throw eventoResposta
+      return eventoResposta
+    }
+    const r = respostas.shift()
+    if (r === undefined) throw new Error('sem resposta combinada')
+    if (r instanceof Error) throw r
+    return typeof r === 'function' ? r(envelope) : r
+  },
+}
+
+const rodar = (extra: Partial<Parameters<typeof sincronizarRestaurante>[0]> = {}) =>
+  sincronizarRestaurante({
+    restaurantId: RID, cnpj: CNPJ, uf: 'BA', timezone: 'America/Bahia', agora: AGORA,
+    deps: { store, transporte, cert, log }, ...extra,
+  })
+const consultas = () => chamadas.filter((c) => c.url === URL_DISTRIBUICAO)
+const ciencias = () => chamadas.filter((c) => c.url === URL_EVENTO)
+
+beforeEach(() => {
+  store = new FakeSyncStore()
+  store.restaurantes.set(RID, { cnpj: CNPJ })
+  log = vi.fn<(e: string, d: Record<string, unknown>) => void>()
+  chamadas = []
+  respostas = []
+  eventoResposta = retEvento('135')
+})
+
+describe('sincronizarRestaurante', () => {
+  it('proxima_em no futuro: não consulta', async () => {
+    await store.gravarSync(RID, { proximaEm: new Date(AGORA.getTime() + 60_000) })
+    expect(await rodar()).toEqual({ novas: 0, status: 'adiada' })
+    expect(chamadas).toHaveLength(0)
+  })
+
+  it('certificado vencido: não consulta e registra o erro', async () => {
+    const r = await rodar({ deps: { store, transporte, cert: { ...cert, validoAte: '2026-12-08' }, log } })
+    expect(r.status).toBe('certificado_vencido')
+    expect(chamadas).toHaveLength(0)
+    expect(store.sync.get(RID)).toMatchObject({ ultimoErro: 'Certificado vencido', proximaEm: new Date(AGORA.getTime() + HORA) })
+  })
+
+  it('vence hoje ainda consulta (dia no fuso do restaurante)', async () => {
+    respostas.push(await dist('137', 0, 0))
+    // 2026-12-09T02:00Z ainda é dia 08 na Bahia
+    await rodar({ agora: new Date('2026-12-09T02:00:00Z'), deps: { store, transporte, cert: { ...cert, validoAte: '2026-12-08' }, log } })
+    expect(consultas()).toHaveLength(1)
+  })
+
+  it('137: nada novo, volta em 1 hora e zera o erro', async () => {
+    await store.gravarSync(RID, { ultimoErro: 'SEFAZ fora do ar' })
+    respostas.push(await dist('137', 0, 0))
+    expect(await rodar()).toEqual({ novas: 0, status: '137' })
+    expect(store.sync.get(RID)).toMatchObject({
+      ultimoErro: null, ultimoStatus: '137', notasUltima: 0, ultimaEm: AGORA, proximaEm: new Date(AGORA.getTime() + HORA),
+    })
+  })
+
+  it('138 com 2 documentos: importa, grava o NSU e envia uma ciência por resumo', async () => {
+    respostas.push(await dist('138', 2, 2, [
+      { nsu: 1, schema: 'resNFe_v1.01.xsd', xml: fx('resumo.xml') },
+      { nsu: 2, schema: 'procNFe_v4.00.xsd', xml: fx('pix-avista.xml') },
+    ]))
+    const r = await rodar()
+    expect(r).toEqual({ novas: 2, status: '138' })
+    expect(store.notas.map((n) => n.situacao).sort()).toEqual(['lancada', 'resumo'])
+    expect(ciencias()).toHaveLength(1)
+    expect(ciencias()[0].envelope).toContain('<tpEvento>210210</tpEvento>')
+    expect(ciencias()[0].envelope).toContain('<chNFe>35261211222333000181550010000012391000012390</chNFe>')
+    expect(store.sync.get(RID)).toMatchObject({ ultNsu: nsu(2), maxNsu: nsu(2), notasUltima: 2, proximaEm: new Date(AGORA.getTime() + HORA) })
+  })
+
+  it('segue até 5 lotes enquanto ultNSU < maxNSU e a próxima rodada continua já', async () => {
+    for (let i = 1; i <= 7; i++) respostas.push(await dist('138', i * 10, 100))
+    const r = await rodar()
+    expect(consultas()).toHaveLength(MAX_LOTES)
+    expect(r.status).toBe('138')
+    expect(store.sync.get(RID)).toMatchObject({ ultNsu: nsu(50), maxNsu: nsu(100), proximaEm: AGORA, ultimoErro: null })
+    // cada lote parte do NSU do anterior
+    expect(consultas()[1].envelope).toContain(`<ultNSU>${nsu(10)}</ultNSU>`)
+    expect(consultas()[4].envelope).toContain(`<ultNSU>${nsu(40)}</ultNSU>`)
+  })
+
+  it('para antes de 5 lotes quando alcança o máximo', async () => {
+    respostas.push(await dist('138', 10, 20), await dist('138', 20, 20))
+    await rodar()
+    expect(consultas()).toHaveLength(2)
+    expect(store.sync.get(RID)?.proximaEm).toEqual(new Date(AGORA.getTime() + HORA))
+  })
+
+  it('lote que não avança o NSU não entra em laço', async () => {
+    for (let i = 0; i < 6; i++) respostas.push(await dist('138', 0, 100))
+    await rodar()
+    expect(consultas()).toHaveLength(1)
+  })
+
+  it('656: espera 1 hora com a mensagem, sem mexer no NSU', async () => {
+    await store.gravarSync(RID, { ultNsu: nsu(5) })
+    respostas.push(await dist('656', 9, 9))
+    expect((await rodar()).status).toBe('656')
+    expect(store.sync.get(RID)).toMatchObject({
+      ultNsu: nsu(5), ultimoErro: 'Consultas demais, tentando de novo em 1 hora', proximaEm: new Date(AGORA.getTime() + HORA),
+    })
+  })
+
+  it('outro cStat vira "SEFAZ: <código>"', async () => {
+    respostas.push(await dist('108', 0, 0))
+    await rodar()
+    expect(store.sync.get(RID)).toMatchObject({ ultimoErro: 'SEFAZ: 108', proximaEm: new Date(AGORA.getTime() + HORA) })
+  })
+
+  it('procNFe lança; cancelamento depois marca a nota', async () => {
+    respostas.push(await dist('138', 2, 2, [
+      { nsu: 1, schema: 'procNFe_v4.00.xsd', xml: fx('com-duplicatas.xml') },
+      { nsu: 2, schema: 'procEventoNFe_v1.00.xsd', xml: fx('cancelamento.xml') },
+    ]))
+    const r = await rodar()
+    expect(r.novas).toBe(1)
+    expect(store.notas[0].situacao).toBe('cancelada')
+    expect(ciencias()).toHaveLength(0)
+  })
+
+  it('exceção de rede: "SEFAZ fora do ar", NSU parado, tenta em 1 hora', async () => {
+    await store.gravarSync(RID, { ultNsu: nsu(5) })
+    respostas.push(new TypeError('fetch failed'))
+    expect(await rodar()).toEqual({ novas: 0, status: 'sefaz_fora' })
+    expect(store.sync.get(RID)).toMatchObject({ ultNsu: nsu(5), ultimoErro: 'SEFAZ fora do ar', proximaEm: new Date(AGORA.getTime() + HORA) })
+  })
+
+  it('HTTP 503 também é "SEFAZ fora do ar"; HTTP 403 é "Certificado recusado"', async () => {
+    respostas.push(new ErroTransporte(503))
+    await rodar()
+    expect(store.sync.get(RID)?.ultimoErro).toBe('SEFAZ fora do ar')
+    await store.gravarSync(RID, { proximaEm: null })
+    respostas.push(new ErroTransporte(403))
+    expect((await rodar()).status).toBe('certificado_recusado')
+    expect(store.sync.get(RID)?.ultimoErro).toBe('Certificado recusado')
+  })
+
+  it('falha na ciência só é registrada: a busca segue e o NSU avança', async () => {
+    eventoResposta = new TypeError('fetch failed')
+    respostas.push(await dist('138', 1, 1, [{ nsu: 1, schema: 'resNFe_v1.01.xsd', xml: fx('resumo.xml') }]))
+    const r = await rodar()
+    expect(r.novas).toBe(1)
+    expect(store.sync.get(RID)).toMatchObject({ ultNsu: nsu(1), ultimoErro: null })
+    expect(log).toHaveBeenCalledWith('nfe_ciencia_falhou', { restaurantId: RID, chave: '35261211222333000181550010000012391000012390', erro: 'TypeError' })
+  })
+
+  it('ciência rejeitada: registra cStat; definitiva ou não, não interrompe', async () => {
+    eventoResposta = retEvento('650')
+    respostas.push(await dist('138', 1, 1, [{ nsu: 1, schema: 'resNFe_v1.01.xsd', xml: fx('resumo.xml') }]))
+    await rodar()
+    expect(log).toHaveBeenCalledWith('nfe_ciencia_rejeitada', { restaurantId: RID, chave: '35261211222333000181550010000012391000012390', cStat: '650' })
+  })
+
+  it('docZip ilegível vai para o log com o NSU e o NSU avança', async () => {
+    const ruim = '<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body><r><retDistDFeInt xmlns="http://www.portalfiscal.inf.br/nfe"><cStat>138</cStat><xMotivo>x</xMotivo>' +
+      `<ultNSU>${nsu(3)}</ultNSU><maxNSU>${nsu(3)}</maxNSU><loteDistDFeInt><docZip NSU="${nsu(3)}" schema="resNFe_v1.01.xsd">@@@</docZip></loteDistDFeInt></retDistDFeInt></r></soap:Body></soap:Envelope>`
+    respostas.push(ruim)
+    await rodar()
+    expect(log).toHaveBeenCalledWith('nfe_doc_ilegivel', { restaurantId: RID, nsu: nsu(3) })
+    expect(store.sync.get(RID)?.ultNsu).toBe(nsu(3))
+  })
+
+  it('o log não leva conteúdo da nota nem dados do certificado', async () => {
+    respostas.push(await dist('138', 1, 1, [{ nsu: 1, schema: 'procNFe_v4.00.xsd', xml: fx('com-duplicatas.xml') }]))
+    await rodar()
+    const t = JSON.stringify(log.mock.calls)
+    expect(t).not.toContain('Distribuidora')
+    expect(t).not.toContain('PRIVATE KEY')
+  })
+})
+
+describe('sincronizarTodos', () => {
+  const restaurante = (id: string) => ({ restaurantId: id, cnpj: CNPJ, uf: 'BA', timezone: 'America/Bahia', pfxCifrado: 'p', senhaCifrada: 's' })
+
+  it('uma exceção não para os outros restaurantes', async () => {
+    store.restaurantes_cert = [restaurante('r1'), restaurante('r2'), restaurante('r3')]
+    respostas.push(await dist('137', 0, 0), await dist('137', 0, 0))
+    const r = await sincronizarTodos({
+      agora: AGORA, store,
+      abrirCertificado: async (x) => {
+        if (x.restaurantId === 'r2') throw new Error('senha: segredo')
+        return cert
+      },
+      criarTransporte: () => transporte,
+      log,
+    })
+    expect(r).toEqual({ restaurantes: 3, novas: 0 })
+    expect(consultas()).toHaveLength(2)
+    expect(store.sync.has('r1')).toBe(true)
+    expect(store.sync.has('r3')).toBe(true)
+    expect(log).toHaveBeenCalledWith('nfe_sync_falhou', { restaurantId: 'r2', erro: 'Error' })
+    expect(JSON.stringify(log.mock.calls)).not.toContain('segredo')
+  })
+
+  it('soma as notas novas', async () => {
+    store.restaurantes_cert = [restaurante(RID)]
+    respostas.push(await dist('138', 1, 1, [{ nsu: 1, schema: 'procNFe_v4.00.xsd', xml: fx('pix-avista.xml') }]))
+    const r = await sincronizarTodos({ agora: AGORA, store, abrirCertificado: async () => cert, criarTransporte: () => transporte, log })
+    expect(r).toEqual({ restaurantes: 1, novas: 1 })
+  })
+})

@@ -36,7 +36,7 @@ const soDigitos = (s: string) => s.replace(/\D/g, '')
 const erro = (status: number, error: string): HttpResult => ({ status, body: { error } })
 const recusa = (motivo: string): HttpResult => ({ status: 422, body: { erro: motivo } })
 
-function diaNoFuso(data: Date, timeZone: string): string {
+export function diaNoFuso(data: Date, timeZone: string): string {
   const fmt = (tz: string) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(data)
   try {
     return fmt(timeZone)
