@@ -159,4 +159,259 @@ describe('ficha técnica (banco)', () => {
       `insert into fin_receita_linhas (restaurant_id, menu_item_id, insumo_id, quantidade) values ($1, $2, $3, 1)`,
       [a, prato, insumoB])).rejects.toMatchObject({ code: '23503' })
   })
+
+  describe('custo e preços das notas', () => {
+    type Linha = { tipo: string; id: string; nome: string; custo: string | null; completo: boolean; faltando: string[] }
+    let chaves = 0
+
+    const novoInsumo = async (nome: string, unidade: string) => (await t.db.query<{ id: string }>(
+      `insert into fin_insumos (restaurant_id, nome, unidade) values ($1, $2, $3) returning id`, [a, nome, unidade])).rows[0].id
+    const preco = (ins: string, cents: number, desde = '2026-10-01', origem = 'manual') => t.db.query(
+      `insert into fin_insumo_precos (insumo_id, restaurant_id, desde, preco_cents, origem) values ($1, $2, $3, $4, $5)`,
+      [ins, a, desde, cents, origem])
+    const novoPrato = async (nome: string) => (await t.db.query<{ id: string }>(
+      `insert into menu_items (restaurant_id, name, category) values ($1, $2, 'X') returning id`, [a, nome])).rows[0].id
+    const novoPreparo = async (nome: string, rendimento: number, unidade: string) => (await t.db.query<{ id: string }>(
+      `insert into fin_preparos (restaurant_id, nome, rendimento, unidade_rendimento) values ($1, $2, $3, $4) returning id`,
+      [a, nome, rendimento, unidade])).rows[0].id
+    const linha = (dono: { prato?: string; preparo?: string }, comp: { insumo?: string; preparo?: string }, qtd: number, fc = 1) =>
+      t.db.query(
+        `insert into fin_receita_linhas (restaurant_id, menu_item_id, preparo_id, insumo_id, componente_preparo_id, quantidade, fator_correcao)
+         values ($1, $2, $3, $4, $5, $6, $7)`,
+        [a, dono.prato ?? null, dono.preparo ?? null, comp.insumo ?? null, comp.preparo ?? null, qtd, fc])
+    const custos = async () => {
+      await t.as(U.dona)
+      return (await t.db.query<Linha>(`select * from fin_custo_fichas($1)`, [a])).rows
+    }
+    const de = (rows: Linha[], id: string) => rows.find((r) => r.id === id)
+
+    // Nota com itens; emitida há `dias` dias. Itens: [n, codigo, valor_unit_cents].
+    const nota = async (cnpj: string, dias: number, itens: [number, string | null, number][], situacao = 'lancada', rid = a) => {
+      chaves += 1
+      const id = (await t.db.query<{ id: string }>(
+        `insert into fin_nfe (restaurant_id, chave, emitida_em, emitente_cnpj, emitente_nome, valor_cents, situacao, origem)
+         values ($1, $2, current_date - $3::int, $4, 'Fornecedor ' || $4, 1, $5, 'xml') returning id`,
+        [rid, String(chaves).padStart(44, '0'), dias, cnpj, situacao])).rows[0].id
+      for (const [n, codigo, v] of itens) {
+        await t.db.query(
+          `insert into fin_nfe_itens (nfe_id, n, codigo, descricao, unidade, quantidade, valor_unit_cents) values ($1, $2, $3, $4, 'CX', 1, $5)`,
+          [id, n, codigo, `Produto ${codigo}`, v])
+      }
+      return id
+    }
+    const ligar = (cnpj: string, codigo: string, ins: string | null, fator: number | null) => t.db.query(
+      `insert into fin_insumo_ligacoes (restaurant_id, emitente_cnpj, codigo, insumo_id, fator) values ($1, $2, $3, $4, $5)`,
+      [a, cnpj, codigo, ins, fator])
+    const precosDe = async (ins: string) => (await t.db.query<{ desde: string; preco_cents: string; origem: string; nfe_item_id: string | null }>(
+      `select desde::text, preco_cents::text, origem, nfe_item_id from fin_insumo_precos where insumo_id = $1 order by desde`, [ins])).rows
+
+    it('custo de prato com insumo kg em g', async () => {
+      const tomate = await novoInsumo('Tomate', 'kg')
+      await preco(tomate, 800)
+      const p = await novoPrato('Salada')
+      await linha({ prato: p }, { insumo: tomate }, 250, 1.2)
+      const r = de(await custos(), p)!
+      expect(r).toMatchObject({ tipo: 'prato', nome: 'Salada', completo: true, faltando: [] })
+      expect(Number(r.custo)).toBe(240)
+    })
+
+    it('L em mL e un', async () => {
+      const azeite = await novoInsumo('Azeite', 'L')
+      const ovo = await novoInsumo('Ovo', 'un')
+      await preco(azeite, 4000)
+      await preco(ovo, 90)
+      const p1 = await novoPrato('Bruschetta')
+      const p2 = await novoPrato('Omelete')
+      await linha({ prato: p1 }, { insumo: azeite }, 15)
+      await linha({ prato: p2 }, { insumo: ovo }, 2)
+      const rows = await custos()
+      expect(Number(de(rows, p1)!.custo)).toBe(60)
+      expect(Number(de(rows, p2)!.custo)).toBe(180)
+    })
+
+    it('preparo dentro de preparo', async () => {
+      const tomate = await novoInsumo('Tomate', 'kg')
+      await preco(tomate, 800)
+      const molho = await novoPreparo('Molho', 2000, 'g')
+      await linha({ preparo: molho }, { insumo: tomate }, 1000)
+      const recheio = await novoPreparo('Recheio', 1000, 'g')
+      await linha({ preparo: recheio }, { preparo: molho }, 500)
+      const lasanha = await novoPrato('Lasanha')
+      await linha({ prato: lasanha }, { preparo: molho }, 300)
+      const nhoque = await novoPrato('Nhoque')
+      await linha({ prato: nhoque }, { preparo: recheio }, 100)
+      const rows = await custos()
+      expect(de(rows, molho)).toMatchObject({ tipo: 'preparo', completo: true, faltando: [] })
+      expect(Number(de(rows, molho)!.custo)).toBeCloseTo(0.4, 10)
+      expect(Number(de(rows, recheio)!.custo)).toBeCloseTo(0.2, 10)
+      expect(Number(de(rows, lasanha)!.custo)).toBe(120)
+      expect(Number(de(rows, nhoque)!.custo)).toBe(20)
+    })
+
+    it('preparo em un', async () => {
+      const farinha = await novoInsumo('Farinha de trigo', 'kg')
+      await preco(farinha, 500)
+      const massa = await novoPreparo('Massa', 10, 'un')
+      await linha({ preparo: massa }, { insumo: farinha }, 1000)
+      const pizza = await novoPrato('Margherita')
+      await linha({ prato: pizza }, { preparo: massa }, 1)
+      const rows = await custos()
+      expect(Number(de(rows, massa)!.custo)).toBe(50)
+      expect(Number(de(rows, pizza)!.custo)).toBe(50)
+    })
+
+    it('incompleto lista o que falta sem repetir, inclusive via preparo; prato sem linhas não aparece; preparo sem linhas aparece sem custo', async () => {
+      const queijo = await novoInsumo('Queijo', 'kg')
+      const alho = await novoInsumo('Alho', 'kg')
+      const tomate = await novoInsumo('Tomate', 'kg')
+      await preco(tomate, 800)
+      const molho = await novoPreparo('Molho', 1000, 'g')
+      await linha({ preparo: molho }, { insumo: queijo }, 100)
+      await linha({ preparo: molho }, { insumo: tomate }, 1000)
+      const p = await novoPrato('Lasanha')
+      await linha({ prato: p }, { insumo: queijo }, 50)
+      await linha({ prato: p }, { insumo: alho }, 10)
+      await linha({ prato: p }, { preparo: molho }, 100)
+      const vazio = await novoPrato('Sem ficha')
+      const vazioPrep = await novoPreparo('Vazio', 1, 'un')
+      const rows = await custos()
+      const r = de(rows, p)!
+      expect(r.completo).toBe(false)
+      expect(r.faltando).toEqual(['Alho', 'Queijo'])
+      expect(Number(r.custo)).toBe(80) // parcial: só o tomate via molho
+      expect(de(rows, molho)).toMatchObject({ completo: false, faltando: ['Queijo'] })
+      expect(de(rows, vazio)).toBeUndefined()
+      expect(rows.filter((x) => x.id === prato)).toEqual([])
+      expect(de(rows, vazioPrep)).toMatchObject({ tipo: 'preparo', custo: null, completo: false, faltando: [] })
+    })
+
+    it('prato que usa preparo sem linhas fica incompleto e cita o preparo', async () => {
+      const vazio = await novoPreparo('Base', 1, 'un')
+      const p = await novoPrato('Focaccia')
+      await linha({ prato: p }, { preparo: vazio }, 1)
+      expect(de(await custos(), p)).toMatchObject({ completo: false, faltando: ['Base'] })
+    })
+
+    it('insumo desativado ainda custa', async () => {
+      const sal = await novoInsumo('Sal', 'kg')
+      await preco(sal, 200)
+      await t.db.query(`update fin_insumos set ativo = false where id = $1`, [sal])
+      const pr = await novoPreparo('Salmoura', 1000, 'mL')
+      await linha({ preparo: pr }, { insumo: sal }, 100)
+      const rows = await custos()
+      expect(de(rows, pr)).toMatchObject({ completo: true })
+      expect(Number(de(rows, pr)!.custo)).toBeCloseTo(0.02, 10)
+    })
+
+    it('preço vigente: mais recente; no mesmo dia manual ganha de nota', async () => {
+      const tomate = await novoInsumo('Tomate', 'kg')
+      const p = await novoPrato('Salada')
+      await linha({ prato: p }, { insumo: tomate }, 1000)
+      await preco(tomate, 500, '2026-09-01', 'manual')
+      await preco(tomate, 700, '2026-10-01', 'nota')
+      expect(Number(de(await custos(), p)!.custo)).toBe(700)
+      await t.db.exec('reset role')
+      await preco(tomate, 650, '2026-10-01', 'manual')
+      expect(Number(de(await custos(), p)!.custo)).toBe(650)
+      await t.db.exec('reset role')
+      await preco(tomate, 900, '2026-10-02', 'nota')
+      expect(Number(de(await custos(), p)!.custo)).toBe(900)
+    })
+
+    it('gerente e dona de outro restaurante recebem zero linhas de fin_custo_fichas', async () => {
+      await preco(insumo, 500)
+      await linha({ prato }, { insumo }, 100)
+      expect((await custos()).length).toBeGreaterThan(0)
+      await t.as(U.gerente)
+      expect((await t.db.query(`select * from fin_custo_fichas($1)`, [a])).rows).toEqual([])
+      await t.as(U.donaB)
+      expect((await t.db.query(`select * from fin_custo_fichas($1)`, [a])).rows).toEqual([])
+    })
+
+    it('fin_insumos_da_nota grava preço convertido; sem ligação e ignorado não gravam; repetido vale a última linha', async () => {
+      const ovo = await novoInsumo('Ovo', 'un')
+      const leite = await novoInsumo('Leite', 'L')
+      await ligar('111', 'OVO12', ovo, 12)
+      await ligar('111', 'LEITE', leite, 1)
+      await ligar('111', 'GAS', null, null)
+      const nf = await nota('111', 3, [[1, 'OVO12', 5400], [2, 'GAS', 9000], [3, 'NADA', 100], [4, 'LEITE', 500], [5, 'LEITE', 520], [6, null, 1]])
+      await t.asService()
+      expect((await t.db.query<{ n: number }>(`select fin_insumos_da_nota($1) as n`, [nf])).rows[0].n).toBe(2)
+      await t.db.exec('reset role')
+      const po = await precosDe(ovo)
+      expect(po).toHaveLength(1)
+      expect(po[0]).toMatchObject({ preco_cents: '450', origem: 'nota' })
+      const item5 = (await t.db.query<{ id: string }>(`select id from fin_nfe_itens where nfe_id = $1 and n = 5`, [nf])).rows[0].id
+      expect(await precosDe(leite)).toMatchObject([{ preco_cents: '520', nfe_item_id: item5 }])
+      expect(await contar('fin_insumo_precos')).toBe(2)
+
+      // Reprocessar a mesma nota (mesmo dia) atualiza em vez de duplicar.
+      await t.db.query(`update fin_nfe_itens set valor_unit_cents = 6000 where nfe_id = $1 and n = 1`, [nf])
+      await t.asService()
+      await t.db.query(`select fin_insumos_da_nota($1)`, [nf])
+      await t.db.exec('reset role')
+      expect(await precosDe(ovo)).toMatchObject([{ preco_cents: '500' }])
+    })
+
+    it('fin_insumos_da_nota: dois produtos da nota ligados ao mesmo insumo gravam um só preço', async () => {
+      const ovo = await novoInsumo('Ovo', 'un')
+      await ligar('111', 'OVO12', ovo, 12)
+      await ligar('111', 'OVO30', ovo, 30)
+      const nf = await nota('111', 1, [[1, 'OVO12', 5400], [2, 'OVO30', 15000]])
+      await t.asService()
+      expect((await t.db.query<{ n: number }>(`select fin_insumos_da_nota($1) as n`, [nf])).rows[0].n).toBe(1)
+      await t.db.exec('reset role')
+      expect(await precosDe(ovo)).toMatchObject([{ preco_cents: '500' }])
+    })
+
+    it('fin_insumos_da_nota: authenticated não pode executar (42501)', async () => {
+      const nf = await nota('111', 1, [[1, 'X', 100]])
+      await t.as(U.dona)
+      await expect(t.db.query(`select fin_insumos_da_nota($1)`, [nf])).rejects.toMatchObject(priv)
+    })
+
+    it('fin_itens_sem_insumo lista produto sem ligação; esconde ligado, ignorado, nota antiga, cancelada e sem código', async () => {
+      const ovo = await novoInsumo('Ovo', 'un')
+      await ligar('111', 'LIGADO', ovo, 1)
+      await ligar('111', 'IGN', null, null)
+      await nota('111', 20, [[1, 'NOVO', 300], [2, 'LIGADO', 1], [3, 'IGN', 1], [4, null, 1]])
+      await nota('111', 5, [[1, 'NOVO', 350]])
+      await nota('222', 100, [[1, 'VELHO', 1]])
+      await nota('222', 2, [[1, 'CANC', 1]], 'cancelada')
+      await nota('222', 2, [[1, 'ABACAXI', 1], [2, 'ZEBU', 1]])
+      await nota('333', 2, [[1, 'DE_B', 1]], 'lancada', b)
+      await t.as(U.dona)
+      const rows = (await t.db.query<Record<string, unknown>>(`select * from fin_itens_sem_insumo($1)`, [a])).rows
+      expect(rows.map((r) => [r.emitente_cnpj, r.codigo])).toEqual([['111', 'NOVO'], ['222', 'ABACAXI'], ['222', 'ZEBU']])
+      expect(rows[0]).toMatchObject({ emitente_nome: 'Fornecedor 111', descricao: 'Produto NOVO', unidade: 'CX' })
+      expect(Number(rows[0].valor_unit_cents)).toBe(350)
+      await t.as(U.gerente)
+      expect((await t.db.query(`select * from fin_itens_sem_insumo($1)`, [a])).rows).toEqual([])
+    })
+
+    it('fin_ligar_item com insumo já grava o preço da nota mais recente; ignorar grava ligação nula; fator 0 é recusado', async () => {
+      const ovo = await novoInsumo('Ovo', 'un')
+      await nota('111', 30, [[1, 'OVO12', 4800]])
+      await nota('111', 3, [[1, 'OVO12', 5400], [2, 'OUTRO', 10]])
+      await nota('111', 1, [[1, 'OVO12', 9999]], 'cancelada')
+      await t.as(U.dona)
+      await t.db.query(`select fin_ligar_item($1, '111', 'OVO12', $2, 12)`, [a, ovo])
+      const pr = (await t.db.query<{ preco_cents: string; origem: string; desde: string; hoje: string }>(
+        `select preco_cents::text, origem, desde::text, (current_date - 3)::text as hoje from fin_insumo_precos where insumo_id = $1`, [ovo])).rows
+      expect(pr).toHaveLength(1)
+      expect(pr[0]).toMatchObject({ preco_cents: '450', origem: 'nota' })
+      expect(pr[0].desde).toBe(pr[0].hoje)
+
+      await t.db.query(`select fin_ligar_item($1, '111', 'OUTRO', null, null)`, [a])
+      const lg = (await t.db.query(`select insumo_id, fator from fin_insumo_ligacoes where codigo = 'OUTRO'`)).rows
+      expect(lg).toEqual([{ insumo_id: null, fator: null }])
+      // Religar troca a ligação (upsert).
+      await t.db.query(`select fin_ligar_item($1, '111', 'OUTRO', $2, 1)`, [a, ovo])
+      expect(await contar('fin_insumo_ligacoes')).toBe(2)
+
+      await expect(t.db.query(`select fin_ligar_item($1, '111', 'X', $2, 0)`, [a, ovo])).rejects.toMatchObject({ code: '23514' })
+      await t.as(U.gerente)
+      await expect(t.db.query(`select fin_ligar_item($1, '111', 'Y', $2, 1)`, [a, ovo])).rejects.toMatchObject(priv)
+    })
+  })
 })
