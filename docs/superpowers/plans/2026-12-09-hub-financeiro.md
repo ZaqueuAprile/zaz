@@ -52,7 +52,7 @@
 
 1. **Lançamento em mês fechado** pelo app, por um import ou por uma edição que move a data para dentro de um mês fechado. A pessoa espera ver "Mês fechado" e nada gravado. (Task 2)
 2. **Gerente liberada tentando ver pró-labore por outro caminho**: `select` direto em `fin_entries`, as somas de `fin_month_totals` ou o total das fixas. Nada de folha de sócio pode aparecer. (Tasks 1 e 3)
-3. **Planilha com linha sem data, data de outro ano no meio do mês, valor com texto ou `#REF!`.** O importador não grava nada disso e lista em pendências com aba e linha. (Task 15)
+3. **Planilha com linha sem data, data de outro ano no meio do mês, valor com texto ou `#REF!`.** O importador não grava nada disso e lista em pendências com aba e linha. (Task 14)
 4. **Reimportar o histórico do mesmo restaurante.** Não duplica, apaga só o que veio de importação, e mantém o que foi lançado à mão. (Task 15)
 5. **Mês sem receita (receita líquida 0).** O DRE mostra "—" nos %, sem `NaN` ou `Infinity`, e os indicadores ficam vazios. (Task 4)
 
