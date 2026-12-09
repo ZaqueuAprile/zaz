@@ -47,4 +47,16 @@ describe('dados do DRE', () => {
     expect(r.get('2026-09-01')?.staffCount).toBe(4)
     expect(r.get('2026-10-01')?.staffCount).toBeNull()
   })
+
+  it('pedidos e tickets digitados no mês (fin_months) valem mais que os calculados das vendas', () => {
+    const mesDb = { month: '2026-09-01', staff_count: 4, orders: 50, ticket_salao_cents: 7000, ticket_delivery_cents: null }
+    const m = montarMes('2026-09-01', VENDAS, TOTAIS, mesDb)
+    expect(m.staffCount).toBe(4)
+    expect(m.orders).toBe(50)
+    expect(m.ticketSalao).toBe(7000)
+    expect(m.ticketDelivery).toBe(1000)
+    const r = montarMeses(VENDAS, TOTAIS, [mesDb])
+    expect(r.get('2026-09-01')).toMatchObject({ orders: 50, ticketSalao: 7000, ticketDelivery: 1000, staffCount: 4 })
+    expect(r.get('2026-10-01')).toMatchObject({ orders: 1, ticketSalao: 500 })
+  })
 })

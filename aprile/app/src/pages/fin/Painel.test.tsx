@@ -11,12 +11,13 @@ const VENDAS = [
   { day: '2026-09-02', payment_method: 'pix', channel: 'salao', cents: 2000, orders: 0 },
 ]
 const TOTAIS = [{ month: '2026-09-01', account_id: 'f-cmv', cents: 900 }]
+let MESES: Record<string, unknown>[] = []
 
 function tabela(t: string) {
   const b: Record<string, unknown> = {}
-  for (const m of ['select', 'eq', 'order', 'maybeSingle']) b[m] = () => b
+  for (const m of ['select', 'eq', 'gte', 'lte', 'order', 'maybeSingle']) b[m] = () => b
   b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
-    Promise.resolve({ data: t === 'fin_accounts' ? CONTAS : null, error: null }).then(res, rej)
+    Promise.resolve({ data: t === 'fin_accounts' ? CONTAS : t === 'fin_months' ? MESES : null, error: null }).then(res, rej)
   return b
 }
 const sbFalso = {
@@ -27,7 +28,10 @@ vi.mock('../../lib/supabase', () => ({ getSupabase: () => sbFalso }))
 
 import Painel from './Painel'
 
-afterEach(cleanup)
+afterEach(() => {
+  cleanup()
+  MESES = []
+})
 
 describe('Painel', () => {
   it('mapa de faturamento: dia fora do mês é —, dia 1 de setembro (terça) é R$ 10,00', async () => {
@@ -45,5 +49,12 @@ describe('Painel', () => {
     await waitFor(() => expect(within(card).getByText('30,0%')).toBeTruthy())
     expect(card.classList.contains('verde')).toBe(true)
     expect(within(card).getByText('Meta 28–32%')).toBeTruthy()
+  })
+
+  it('ticket médio usa os pedidos digitados no mês', async () => {
+    MESES = [{ month: '2026-09-01', orders: 10, ticket_salao_cents: null, ticket_delivery_cents: null, staff_count: null }]
+    render(<Painel rid="r1" timezone="America/Bahia" mesInicial="2026-09-01" />)
+    const card = (await screen.findByText('Ticket médio')).closest('.ind') as HTMLElement
+    await waitFor(() => expect(within(card).getByText('R$ 3,00')).toBeTruthy())
   })
 })

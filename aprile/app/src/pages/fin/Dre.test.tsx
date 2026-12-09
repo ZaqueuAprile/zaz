@@ -168,4 +168,12 @@ describe('Dre', () => {
     expect(within(screen.getByText('Saldo').closest('tr') as HTMLElement).getAllByText('R$ 120,00').length).toBeGreaterThan(0)
     expect(screen.getByText('Prime cost')).toBeTruthy()
   })
+
+  it('ticket médio digitado no mês aparece no lugar do calculado', async () => {
+    h.meses = [{ month: '2026-08-01', staff_count: null, orders: 40, ticket_salao_cents: 6500, ticket_delivery_cents: null, closed_at: null }]
+    ver()
+    const rot = await screen.findByText('Ticket médio salão')
+    expect(rot.parentElement!.textContent).toContain('R$ 65,00')
+    expect(screen.getByText('Ticket médio delivery').parentElement!.textContent).toContain('—')
+  })
 })

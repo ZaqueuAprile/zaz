@@ -5,7 +5,13 @@ import type { DreGroup } from './grupos.ts'
 export interface VendaLinha { day: string; payment_method: string; channel: string; cents: number | string; orders: number | null }
 export interface ContaDb { id: string; parent_id: string | null; level: 'conta' | 'folha'; name: string; dre_group: string; partner_kind: string | null; sort: number }
 export interface Total { month?: string; account_id: string; cents: number | string }
-export interface MesDb { month: string; staff_count?: number | null }
+export interface MesDb {
+  month: string
+  staff_count?: number | null
+  orders?: number | null
+  ticket_salao_cents?: number | null
+  ticket_delivery_cents?: number | null
+}
 
 /** Último dia do mês ('2026-02-01' → '2026-02-28'). */
 export const ultimoDia = (mes: string): string =>
@@ -17,8 +23,11 @@ export function contasDeDb(rows: ContaDb[]): Conta[] {
   }))
 }
 
-/** Dados de um mês. Totais sem `month` valem para o mês pedido. */
-export function montarMes(mes: string, vendas: VendaLinha[], totais: Total[], staffCount: number | null = null): MesDados {
+/**
+ * Dados de um mês. Totais sem `month` valem para o mês pedido. Pedidos e tickets digitados (ou importados)
+ * em fin_months valem mais que os calculados das vendas do dia.
+ */
+export function montarMes(mes: string, vendas: VendaLinha[], totais: Total[], mesDb: MesDb | null = null): MesDados {
   const prefixo = mes.slice(0, 7)
   const totals = new Map<string, number>()
   for (const t of totais) {
@@ -38,7 +47,13 @@ export function montarMes(mes: string, vendas: VendaLinha[], totais: Total[], st
     pedidos += l.orders ?? 0
   }
   const ticket = (c: string) => (pedCanal[c] > 0 ? Math.round(salesByChannel[c] / pedCanal[c]) : null)
-  return { month: mes, totals, salesByMethod, salesByChannel, staffCount, orders: pedidos || null, ticketSalao: ticket('salao'), ticketDelivery: ticket('delivery') }
+  const num = (v: number | string | null | undefined) => (v === null || v === undefined ? null : Number(v))
+  return {
+    month: mes, totals, salesByMethod, salesByChannel, staffCount: num(mesDb?.staff_count),
+    orders: num(mesDb?.orders) ?? (pedidos || null),
+    ticketSalao: num(mesDb?.ticket_salao_cents) ?? ticket('salao'),
+    ticketDelivery: num(mesDb?.ticket_delivery_cents) ?? ticket('delivery'),
+  }
 }
 
 /** Todos os meses que têm lançamento ou venda, do mais antigo ao mais novo. */
@@ -46,8 +61,8 @@ export function montarMeses(vendas: VendaLinha[], totais: Total[], meses: MesDb[
   const achados = new Set<string>()
   for (const v of vendas) achados.add(`${v.day.slice(0, 7)}-01`)
   for (const t of totais) if (t.month) achados.add(`${t.month.slice(0, 7)}-01`)
-  const equipe = new Map(meses.map((m) => [m.month.slice(0, 7), m.staff_count ?? null]))
+  const doMes = new Map(meses.map((m) => [m.month.slice(0, 7), m]))
   const r = new Map<string, MesDados>()
-  for (const m of [...achados].sort()) r.set(m, montarMes(m, vendas, totais, equipe.get(m.slice(0, 7)) ?? null))
+  for (const m of [...achados].sort()) r.set(m, montarMes(m, vendas, totais, doMes.get(m.slice(0, 7)) ?? null))
   return r
 }

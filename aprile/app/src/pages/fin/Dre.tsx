@@ -108,7 +108,7 @@ export default function Dre({ rid, timezone = PADRAO_FUSO, semRetirada = false, 
   const calc = useMemo(() => {
     if (!pronto) return null
     const dados = montarMeses(pronto.vendas, pronto.totais, pronto.meses)
-    if (!dados.has(mes)) dados.set(mes, montarMes(mes, pronto.vendas, pronto.totais, pronto.meses.find((m) => m.month.slice(0, 7) === mes.slice(0, 7))?.staff_count ?? null))
+    if (!dados.has(mes)) dados.set(mes, montarMes(mes, pronto.vendas, pronto.totais, pronto.meses.find((m) => m.month.slice(0, 7) === mes.slice(0, 7)) ?? null))
     const resultados = [...dados.values()].map((d) => buildDre(pronto.contas, d, { semRetirada }).resultado)
     const { linhas, resultado } = buildDre(pronto.contas, dados.get(mes)!, { semRetirada })
     const comp = comparativos(resultados, mes)

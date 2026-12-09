@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import Barras from '../../components/Barras'
-import { config as carregarConfig, contas as carregarContas, totaisMes, vendasDias } from '../../fin/api'
-import { contasDeDb, montarMes, ultimoDia, type ContaDb, type Total, type VendaLinha } from '../../fin/dados'
+import { config as carregarConfig, contas as carregarContas, meses as carregarMeses, totaisMes, vendasDias } from '../../fin/api'
+import { contasDeDb, montarMes, ultimoDia, type ContaDb, type MesDb, type Total, type VendaLinha } from '../../fin/dados'
 import { buildDre, type Conta } from '../../fin/dre'
 import { mapaDoMes } from '../../fin/mapa'
 import { METAS_PADRAO, statusMeta, type Meta } from '../../fin/metas'
@@ -25,7 +25,7 @@ function metasDe(cfg: unknown): Record<string, Meta> {
   return { ...METAS_PADRAO, ...(m && typeof m === 'object' ? m : {}) }
 }
 
-interface Carga { chave: string; vendas: VendaLinha[]; contas: Conta[]; totais: Total[]; metas: Record<string, Meta>; falhou: boolean }
+interface Carga { chave: string; vendas: VendaLinha[]; contas: Conta[]; totais: Total[]; mesDb: MesDb | null; metas: Record<string, Meta>; falhou: boolean }
 
 export default function Painel({ rid, timezone = PADRAO_FUSO, semRetirada = false, mesInicial }: {
   rid: string; timezone?: string; semRetirada?: boolean; mesInicial?: string
@@ -37,14 +37,16 @@ export default function Painel({ rid, timezone = PADRAO_FUSO, semRetirada = fals
   useEffect(() => {
     let vivo = true
     void (async () => {
-      const [v, c, t, cfg] = await Promise.all([
+      const [v, c, t, cfg, ms] = await Promise.all([
         vendasDias(rid, mes, ultimoDia(mes)), carregarContas(rid), totaisMes(rid, mes, ultimoDia(mes)), carregarConfig(rid),
+        carregarMeses(rid, mes, mes),
       ])
       if (!vivo) return
       const contas = contasDeDb((c.data as ContaDb[] | null) ?? [])
       setCarga({
         chave, contas, vendas: (v.data as VendaLinha[] | null) ?? [], totais: (t.data as Total[] | null) ?? [],
-        metas: metasDe(cfg.data), falhou: !!(v.error || c.error || t.error),
+        mesDb: ((ms.data as MesDb[] | null) ?? [])[0] ?? null,
+        metas: metasDe(cfg.data), falhou: !!(v.error || c.error || t.error || ms.error),
       })
     })()
     return () => { vivo = false }
@@ -56,7 +58,7 @@ export default function Painel({ rid, timezone = PADRAO_FUSO, semRetirada = fals
     if (!pronto) return null
     const porDia = new Map<string, number>()
     for (const l of pronto.vendas) porDia.set(l.day, (porDia.get(l.day) ?? 0) + Number(l.cents))
-    const dados = montarMes(mes, pronto.vendas, pronto.totais)
+    const dados = montarMes(mes, pronto.vendas, pronto.totais, pronto.mesDb)
     const pedidos = dados.orders ?? 0
     const { resultado } = buildDre(pronto.contas, dados, { semRetirada })
     const vendas = [...porDia].map(([day, cents]) => ({ day, cents }))
