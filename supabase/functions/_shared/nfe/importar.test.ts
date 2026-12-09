@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { ContaBot } from '../finbot/conta.ts'
 import { importarDocumento, textoResultado } from './importar.ts'
-import { FakeNfeStore } from './store.ts'
+import { ErroDocumento, FakeNfeStore } from './store.ts'
 
 const fx = (nome: string) => readFileSync(new URL(`./fixtures/${nome}`, import.meta.url), 'utf8')
 const RID = 'rest-1'
@@ -15,6 +15,8 @@ let log: ReturnType<typeof vi.fn<(e: string, d: Record<string, unknown>) => void
 
 const importar = (xml: string, origem: 'xml' | 'sefaz' = 'xml') => importarDocumento({ restaurantId: RID, xml, origem, store, log })
 const nota = (chave: string) => store.notas.find((n) => n.chave === chave)
+/** com-duplicatas.xml com a 2ª duplicata zerada (desconto que zerou a parcela). */
+const dupZerada = () => fx('com-duplicatas.xml').replace('<vDup>115.00</vDup>', '<vDup>0.00</vDup>')
 
 beforeEach(() => {
   store = new FakeNfeStore()
@@ -258,5 +260,50 @@ describe('importarDocumento', () => {
     expect(store.notas[0]).toMatchObject({ situacao: 'cancelada', alertaDispensado: true })
     expect(await importar(fx('pix-avista.xml').replaceAll(CHAVE_PIX, chave))).toEqual({ status: 'ja_existia' })
     expect(store.lancamentos).toHaveLength(0)
+  })
+
+  it('duplicata de valor zero não vira lançamento: as outras entram e o motivo fica na nota', async () => {
+    const r = await importar(dupZerada())
+    expect(r).toMatchObject({ status: 'lancada', parcelas: 2 })
+    expect(store.lancamentos.map((l) => l.amountCents)).toEqual([12000, 11000])
+    expect(store.ligacoes.map((l) => l.parcela)).toEqual([1, 3])
+    expect(nota(CHAVE_DUP)).toMatchObject({ situacao: 'lancada', motivo: 'Parcela sem valor não lançada.' })
+  })
+
+  it('nota inteira de valor zero (bonificação): lançada sem lançamento, com o motivo', async () => {
+    const xml = fx('pix-avista.xml').replace(/<vNF>[^<]+<\/vNF>/, '<vNF>0.00</vNF>')
+    const r = await importar(xml)
+    expect(r).toMatchObject({ status: 'lancada', parcelas: 0 })
+    expect(store.lancamentos).toHaveLength(0)
+    expect(nota(CHAVE_PIX)).toMatchObject({ situacao: 'lancada', motivo: 'Parcela sem valor não lançada.' })
+  })
+
+  it('insert recusado pelo banco por dado inválido vira ErroDocumento; queda de conexão não', async () => {
+    store.insertEntry = async () => ({ erro: 'outro', detalhe: '23514' })
+    await expect(importar(fx('pix-avista.xml'))).rejects.toBeInstanceOf(ErroDocumento)
+    store = new FakeNfeStore()
+    store.restaurantes.set(RID, { cnpj: CNPJ })
+    store.insertEntry = async () => ({ erro: 'outro', detalhe: '' })
+    const e = await importar(fx('pix-avista.xml')).catch((x) => x)
+    expect(e).toBeInstanceOf(Error)
+    expect(e).not.toBeInstanceOf(ErroDocumento)
+  })
+
+  it('cancelamento que chega durante a importação: lançamentos novos são descartados', async () => {
+    const orig = store.insertEntry.bind(store)
+    let cancelou = false
+    store.insertEntry = async (e) => {
+      const r = await orig(e)
+      if (!cancelou) {
+        cancelou = true
+        // outra importação registra o cancelamento enquanto esta ainda lança as parcelas
+        const n = nota(CHAVE_DUP)!
+        Object.assign(n, { situacao: 'cancelada', canceladaEm: '2026-11-21', alertaDispensado: true })
+      }
+      return r
+    }
+    await importar(fx('com-duplicatas.xml'))
+    expect(store.lancamentos.map((l) => l.status)).toEqual(['descartado', 'descartado', 'descartado'])
+    expect(nota(CHAVE_DUP)?.situacao).toBe('cancelada')
   })
 })

@@ -43,6 +43,20 @@ export interface NovoLancamentoNfe {
   origin: 'sefaz'
 }
 
+/**
+ * O documento não cabe no banco (dado inválido: códigos Postgres 22xxx/23xxx). Tentar de novo não adianta;
+ * na busca da SEFAZ ele é registrado e pulado para o NSU andar. Queda de conexão nunca vira ErroDocumento.
+ */
+export class ErroDocumento extends Error {
+  constructor(public readonly codigo: string) {
+    super(`documento recusado pelo banco (${codigo})`)
+    this.name = 'ErroDocumento'
+  }
+}
+
+/** Código Postgres de dado inválido (22xxx) ou de restrição violada (23xxx). */
+export const codigoDeDado = (codigo: string | undefined | null) => !!codigo && /^2[23][0-9A-Z]{3}$/.test(codigo)
+
 export interface NfeStore {
   restaurante(id: string): Promise<{ cnpj: string | null } | null>
   notaPorChave(restaurantId: string, chave: string): Promise<NotaGravada | null>
@@ -169,6 +183,7 @@ export class FakeNfeStore implements NfeStore {
 
   async insertEntry(e: NovoLancamentoNfe): ReturnType<NfeStore['insertEntry']> {
     if (this.fechado(e.restaurantId, e.competenceOn)) return { erro: 'mes_fechado' }
+    if (e.amountCents <= 0) return { erro: 'outro', detalhe: '23514' } // check (amount_cents > 0) do banco
     const id = `ent-${++this.seq}`
     this.lancamentos.push({ ...e, id })
     return { id }

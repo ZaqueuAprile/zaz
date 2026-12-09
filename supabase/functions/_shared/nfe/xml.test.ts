@@ -58,6 +58,13 @@ describe('lerDocumento', () => {
     expect(n.itens[1].valorUnitCents).toBe(3333)
   })
 
+  it('nItem repetido é renumerado (1..n) para não quebrar a unicidade dos itens', () => {
+    const d = lerDocumento(fx('com-duplicatas.xml').replace('<det nItem="2">', '<det nItem="1">'))
+    expect(d.tipo).toBe('nfe')
+    if (d.tipo !== 'nfe') return
+    expect(d.nota.itens.map((i) => [i.n, i.codigo])).toEqual([[1, 'A1'], [2, 'B2']])
+  })
+
   it('normaliza elemento único (det, detPag) para lista e usa razão social sem fantasia', () => {
     const d = lerDocumento(fx('pix-avista.xml'))
     expect(d.tipo).toBe('nfe')

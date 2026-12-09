@@ -31,6 +31,12 @@ describe('createSupabaseNfeStore', () => {
     expect(await store.restaurante('outro')).toBeNull()
   })
 
+  it('restaurante devolve só os dígitos do cnpj', async () => {
+    const { db, store } = montar()
+    db.tables.restaurants = [{ id: R, cnpj: '12.345.678/0001-95' }]
+    expect(await store.restaurante(R)).toEqual({ cnpj: '12345678000195' })
+  })
+
   it('inserirNota grava em snake_case, notaPorChave lê de volta; 23505 vira null', async () => {
     const { db, store } = montar()
     const r = await store.inserirNota(nota)

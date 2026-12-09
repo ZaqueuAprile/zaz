@@ -59,7 +59,7 @@ function lerNota(nfe: No): Documento {
   if (texto(ide.mod) !== '55') return { tipo: 'outro' }
   const emit = inf.emit ?? {}
   const dest = inf.dest ?? {}
-  const itens = lista(inf.det).map((d) => {
+  const lidos = lista(inf.det).map((d) => {
     const p = d.prod ?? {}
     return {
       n: Number(d['@_nItem']),
@@ -73,6 +73,9 @@ function lerNota(nfe: No): Documento {
       valorCents: centavos(texto(p.vProd)),
     }
   })
+  // nItem repetido quebraria a unicidade (nfe_id, n): renumera na ordem do documento.
+  const repetido = new Set(lidos.map((i) => i.n)).size !== lidos.length
+  const itens = repetido ? lidos.map((i, k) => ({ ...i, n: k + 1 })) : lidos
   const nota: Nota = {
     chave: chaveValida(texto(inf['@_Id']).replace(/^NFe/, '')),
     numero: texto(ide.nNF),

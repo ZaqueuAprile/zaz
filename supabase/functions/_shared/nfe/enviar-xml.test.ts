@@ -62,4 +62,12 @@ describe('handleEnviarXml', () => {
     expect(JSON.stringify(d.log.mock.calls)).not.toContain('segredo')
     expect(d.log).toHaveBeenCalledWith('nfe_xml_erro', { erro: 'Error' })
   })
+
+  it('XML com duplicata de valor zero lança as outras parcelas', async () => {
+    const d = deps()
+    d.store.restaurantes.set(R, { cnpj: '12345678000199' })
+    const xml = readFileSync(new URL('./fixtures/com-duplicatas.xml', import.meta.url), 'utf8').replace('<vDup>115.00</vDup>', '<vDup>0.00</vDup>')
+    const r = await handleEnviarXml({ restaurantId: R, arquivos: [{ nome: 'z.xml', xml }] }, d)
+    expect(r).toEqual({ status: 200, body: { resultados: [{ nome: 'z.xml', texto: 'Lançada (2 parcelas)' }] } })
+  })
 })

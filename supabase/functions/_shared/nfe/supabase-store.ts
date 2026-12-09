@@ -1,7 +1,7 @@
 // NfeStore real: Supabase pela service role (a importação roda sem usuário logado, ou com o do Hub já checado).
 import type { SupabaseClient } from '@supabase/supabase-js'
 import { carregarClassificacao } from '../finbot/supabase-store.ts'
-import type { AjusteNota, NfeStore, NotaGravada, NovaNota, SituacaoNota, StatusLancamento } from './store.ts'
+import { type AjusteNota, codigoDeDado, ErroDocumento, type NfeStore, type NotaGravada, type NovaNota, type SituacaoNota, type StatusLancamento } from './store.ts'
 
 const BUCKET = 'fin-comprovantes'
 const DIA_MS = 86_400_000
@@ -10,7 +10,10 @@ const RESERVA_MS = 2 * 60_000
 type DbError = { message: string; code?: string } | null
 
 function fail(what: string, e: DbError): void {
-  if (e) throw new Error(`Supabase ${what}: ${e.message}`)
+  if (!e) return
+  // Dado que o banco recusa (ex.: item repetido, valor fora da regra): o documento, não a conexão.
+  if (codigoDeDado(e.code)) throw new ErroDocumento(e.code as string)
+  throw new Error(`Supabase ${what}: ${e.message}`)
 }
 
 const somaDias = (data: string, dias: number) => new Date(Date.parse(data) + dias * DIA_MS).toISOString().slice(0, 10)
@@ -60,7 +63,9 @@ export function createSupabaseNfeStore(db: SupabaseClient): NfeStore {
     async restaurante(id) {
       const { data, error } = await db.from('restaurants').select('cnpj').eq('id', id).maybeSingle()
       fail('restaurante', error)
-      return data ? { cnpj: (data.cnpj as string | null) ?? null } : null
+      if (!data) return null
+      // O destinatário da nota vem só com dígitos; o cadastro pode ter pontuação.
+      return { cnpj: ((data.cnpj as string | null) ?? '').replace(/\D/g, '') || null }
     },
 
     async notaPorChave(restaurantId, chave) {

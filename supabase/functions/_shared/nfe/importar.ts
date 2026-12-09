@@ -1,7 +1,7 @@
 // Importação idempotente de documentos de NF-e (spec: "A nota", "Da nota para lançamentos", "Cancelamento").
 import { sugerirContaBot } from '../finbot/conta.ts'
 import { parcelasDaNota } from './lancamentos.ts'
-import type { NfeStore } from './store.ts'
+import { codigoDeDado, ErroDocumento, type NfeStore } from './store.ts'
 import { lerDocumento, type Nota } from './xml.ts'
 
 export type ResultadoImportacao =
@@ -15,6 +15,7 @@ export type ResultadoImportacao =
 
 const MOTIVO_CNPJ = 'Nota de outro CNPJ'
 const MOTIVO_MES_FECHADO = 'Mês fechado.'
+const MOTIVO_SEM_VALOR = 'Parcela sem valor não lançada.'
 
 export interface ParamsImportacao {
   restaurantId: string
@@ -138,8 +139,14 @@ async function lancarNota(p: ParamsImportacao, nota: Nota): Promise<ResultadoImp
     const ignorar = ligadas.map((l) => l.entryId)
     const criados: string[] = []
     let mesFechado = false
+    let semValor = false
     for (const parcela of parcelasDaNota(nota)) {
       if (jaLigadas.has(parcela.parcela)) continue
+      // Lançamento precisa de valor > 0 (o banco recusa): parcela zerada fica só anotada na nota.
+      if (parcela.amountCents <= 0) {
+        semValor = true
+        continue
+      }
       const duplicateOf = await store.findDuplicate({
         restaurantId, kind: 'saida', amountCents: parcela.amountCents, data: parcela.competenceOn, ignorar,
       })
@@ -155,6 +162,7 @@ async function lancarNota(p: ParamsImportacao, nota: Nota): Promise<ResultadoImp
           continue
         }
         p.log('nfe_insert_falhou', { restaurantId, chave: nota.chave, parcela: parcela.parcela, codigo: 'insert_falhou' })
+        if (codigoDeDado(r.detalhe)) throw new ErroDocumento(r.detalhe as string)
         throw new Error('insert falhou')
       }
       criados.push(r.id)
@@ -162,7 +170,16 @@ async function lancarNota(p: ParamsImportacao, nota: Nota): Promise<ResultadoImp
       await store.ligarLancamento(nfeId, r.id, parcela.parcela, duplicateOf)
     }
 
-    await store.atualizarNota(nfeId, { situacao: 'lancada', motivo: mesFechado ? MOTIVO_MES_FECHADO : null })
+    // Um cancelamento pode ter chegado enquanto as parcelas eram lançadas: ele não viu os lançamentos novos.
+    const depois = await store.notaPorChave(restaurantId, nota.chave)
+    if (depois?.situacao === 'cancelada') {
+      await store.descartarAConferir(nfeId)
+      p.log('nfe_cancelada_durante', { restaurantId, chave: nota.chave, nfeId })
+      return { status: 'cancelamento' }
+    }
+
+    const motivo = [mesFechado && MOTIVO_MES_FECHADO, semValor && MOTIVO_SEM_VALOR].filter(Boolean).join(' ') || null
+    await store.atualizarNota(nfeId, { situacao: 'lancada', motivo })
     p.log('nfe_lancada', { restaurantId, chave: nota.chave, nfeId, parcelas: criados.length })
     if (mesFechado && criados.length + ligadas.length === 0) return { status: 'mes_fechado' }
     return { status: 'lancada', parcelas: criados.length, nfeId }
