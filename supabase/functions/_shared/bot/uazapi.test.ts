@@ -106,3 +106,51 @@ describe('leitura e conexão', () => {
     expect(calls[0].init.method).toBe('POST')
   })
 })
+
+describe('mídia e reação', () => {
+  const b64 = btoa('conteudo-pdf')
+  it('baixa a mídia decodificando o base64', async () => {
+    const calls: { url: string; init: RequestInit }[] = []
+    const fakeFetch = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init })
+      return new Response(JSON.stringify({ base64Data: `data:application/pdf;base64,${b64}`, mimetype: 'application/pdf' }), { status: 200 })
+    }) as unknown as typeof fetch
+    const r = await createUazapiClient('https://x.uazapi.com', 'tok', fakeFetch).downloadMedia('MSG1')
+    expect(calls[0].url).toBe('https://x.uazapi.com/message/download')
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ id: 'MSG1', return_base64: true })
+    expect(r.mimetype).toBe('application/pdf')
+    expect(new TextDecoder().decode(r.bytes)).toBe('conteudo-pdf')
+  })
+
+  it('baixa pela fileURL quando não vem base64', async () => {
+    const urls: string[] = []
+    const fakeFetch = (async (url: string) => {
+      urls.push(url)
+      if (url.endsWith('/message/download')) {
+        return new Response(JSON.stringify({ fileURL: 'https://files.example/a.png', mimetype: 'image/png' }), { status: 200 })
+      }
+      return new Response(new Uint8Array([1, 2, 3]), { status: 200 })
+    }) as unknown as typeof fetch
+    const r = await createUazapiClient('https://x.uazapi.com', 'tok', fakeFetch).downloadMedia('MSG2')
+    expect(urls).toEqual(['https://x.uazapi.com/message/download', 'https://files.example/a.png'])
+    expect(Array.from(r.bytes)).toEqual([1, 2, 3])
+    expect(r.mimetype).toBe('image/png')
+  })
+
+  it('falha quando o download responde erro', async () => {
+    const fakeFetch = (async () => new Response('x', { status: 500 })) as unknown as typeof fetch
+    await expect(createUazapiClient('https://x.uazapi.com', 'tok', fakeFetch).downloadMedia('M')).rejects.toThrow()
+  })
+
+  it('reage com o token da instância', async () => {
+    const calls: { url: string; init: RequestInit }[] = []
+    const fakeFetch = (async (url: string, init: RequestInit) => {
+      calls.push({ url, init })
+      return new Response('{}', { status: 200 })
+    }) as unknown as typeof fetch
+    await createUazapiClient('https://x.uazapi.com', 'tok', fakeFetch).react('120@g.us', 'MSG3', '✅')
+    expect(calls[0].url).toBe('https://x.uazapi.com/message/react')
+    expect((calls[0].init.headers as Record<string, string>).token).toBe('tok')
+    expect(JSON.parse(calls[0].init.body as string)).toEqual({ number: '120@g.us', id: 'MSG3', text: '✅' })
+  })
+})
