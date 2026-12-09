@@ -1,7 +1,8 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { garantirRecorrencias } from '../fin/api'
 import { mesAtual, PADRAO_FUSO } from '../fin/mes'
 import type { FinAcesso } from '../fin/useFinAcesso'
+import Lancar from './fin/Lancar'
 import { useSession } from '../lib/session-context'
 import { getSupabase } from '../lib/supabase'
 
@@ -31,12 +32,15 @@ export default function Financeiro({ aba, acesso }: { aba?: string; acesso: FinA
   const { current } = useSession()
   const rid = current?.restaurantId ?? null
   const feitos = useRef(new Set<string>())
+  const [fuso, setFuso] = useState(PADRAO_FUSO)
 
   useEffect(() => {
     if (!rid || !acesso.ver) return
     let vivo = true
     void (async () => {
-      const mes = mesAtual(await fusoDoRestaurante(rid))
+      const tz = await fusoDoRestaurante(rid)
+      if (vivo) setFuso(tz)
+      const mes = mesAtual(tz)
       const chave = `${rid}:${mes}`
       if (vivo && !feitos.current.has(chave)) {
         feitos.current.add(chave)
@@ -67,7 +71,9 @@ export default function Financeiro({ aba, acesso }: { aba?: string; acesso: FinA
           <a key={a.id} href={`#/financeiro/${a.id}`} aria-current={a.id === ativa.id ? 'page' : undefined}>{a.label}</a>
         ))}
       </nav>
-      <section aria-label={ativa.label}><p className="muted">Em construção</p></section>
+      <section aria-label={ativa.label}>
+        {ativa.id === 'lancar' && rid ? <Lancar key={`${rid}:${fuso}`} rid={rid} timezone={fuso} /> : <p className="muted">Em construção</p>}
+      </section>
     </>
   )
 }

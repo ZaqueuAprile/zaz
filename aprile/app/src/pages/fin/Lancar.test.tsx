@@ -1,0 +1,179 @@
+// @vitest-environment jsdom
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+
+const h = vi.hoisted(() => ({
+  inserts: [] as Array<{ t: string; row: Record<string, unknown> }>,
+  upserts: [] as Array<{ t: string; row: Record<string, unknown> }>,
+  entryError: null as null | { code: string },
+  upload: vi.fn(),
+}))
+
+const CONTAS = [
+  { id: 'c-hf', parent_id: null, level: 'conta', name: 'Hortifruti', dre_group: 'cmv_comida', partner_kind: null, active: true, sort: 1 },
+  { id: 'f-hf', parent_id: 'c-hf', level: 'folha', name: 'Hortifruti', dre_group: 'cmv_comida', partner_kind: null, active: true, sort: 2 },
+  { id: 'c-ag', parent_id: null, level: 'conta', name: 'Água', dre_group: 'utilidades', partner_kind: null, active: true, sort: 3 },
+  { id: 'f-ag', parent_id: 'c-ag', level: 'folha', name: 'Conta de água', dre_group: 'utilidades', partner_kind: null, active: true, sort: 4 },
+  { id: 'c-ret', parent_id: null, level: 'conta', name: 'Pró-labore', dre_group: 'retirada', partner_kind: null, active: true, sort: 5 },
+  { id: 'f-pl', parent_id: 'c-ret', level: 'folha', name: 'Pró-labore', dre_group: 'retirada', partner_kind: 'pro_labore', active: true, sort: 6 },
+]
+
+function builder(t: string) {
+  const b: Record<string, unknown> = {}
+  let op = 'select'
+  for (const m of ['select', 'eq', 'order', 'limit', 'single']) b[m] = () => b
+  b.insert = (row: Record<string, unknown>) => { op = 'insert'; h.inserts.push({ t, row }); return b }
+  b.upsert = (row: Record<string, unknown>) => { op = 'upsert'; h.upserts.push({ t, row }); return b }
+  b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => {
+    let r: unknown = { data: [], error: null }
+    if (op === 'select') {
+      if (t === 'fin_accounts') r = { data: CONTAS, error: null }
+      else if (t === 'fin_partners') r = { data: [{ id: 'p1', name: 'Ana', active: true }], error: null }
+      else if (t === 'fin_aliases') r = { data: [{ text_norm: 'compras rondelli', account_id: 'f-hf' }], error: null }
+    } else if (t === 'fin_entries') r = { data: h.entryError ? null : { id: 'e1' }, error: h.entryError }
+    return Promise.resolve(r).then(res, rej)
+  }
+  return b
+}
+const sbFalso = {
+  from: (t: string) => builder(t),
+  storage: { from: () => ({ upload: (...a: unknown[]) => h.upload(...a) }) },
+}
+vi.mock('../../lib/supabase', () => ({ getSupabase: () => sbFalso }))
+
+import Lancar from './Lancar'
+
+beforeEach(() => {
+  h.inserts = []
+  h.upserts = []
+  h.entryError = null
+  h.upload.mockResolvedValue({ error: null })
+})
+afterEach(() => cleanup())
+
+const hoje = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Bahia' }).format(new Date())
+const abrir = async (onSalvo?: () => void) => {
+  render(<Lancar rid="r1" timezone="America/Bahia" onSalvo={onSalvo} />)
+  await screen.findByRole('option', { name: /Conta de água/ })
+}
+const set = (label: RegExp | string, v: string) => fireEvent.change(screen.getByLabelText(label), { target: { value: v } })
+const salvar = () => fireEvent.click(screen.getByRole('button', { name: 'Lançar' }))
+
+describe('Lancar', () => {
+  it('salva saída paga com a conta sugerida pelo apelido', async () => {
+    const onSalvo = vi.fn()
+    await abrir(onSalvo)
+    set('Valor', '1.234,56')
+    set(/Descrição/, 'Compras Rondelli')
+    await waitFor(() => expect(screen.getByText('sugerida')).toBeTruthy())
+    salvar()
+    expect(await screen.findByText('Lançado.')).toBeTruthy()
+    const e = h.inserts.find((i) => i.t === 'fin_entries')!.row
+    expect(e).toMatchObject({ restaurant_id: 'r1', kind: 'saida', amount_cents: 123456, account_id: 'f-hf' })
+    expect(e.competence_on).toBe(hoje())
+    expect(e.due_on).toBe(hoje())
+    expect(e.paid_on).toBe(hoje())
+    expect(h.upserts).toHaveLength(0)
+    expect(onSalvo).toHaveBeenCalled()
+    expect((screen.getByLabelText('Valor') as HTMLInputElement).value).toBe('')
+  })
+
+  it('valida valor e conta', async () => {
+    await abrir()
+    salvar()
+    expect(await screen.findByText('Informe um valor.')).toBeTruthy()
+    set('Valor', '10')
+    salvar()
+    expect(await screen.findByText('Escolha a conta.')).toBeTruthy()
+    expect(h.inserts).toHaveLength(0)
+  })
+
+  it('a pagar exige vencimento e grava paid_on nulo', async () => {
+    await abrir()
+    set('Valor', '50')
+    set('Conta', 'f-ag')
+    fireEvent.click(screen.getByLabelText('A pagar'))
+    salvar()
+    expect(await screen.findByText('Informe o vencimento.')).toBeTruthy()
+    expect(h.inserts).toHaveLength(0)
+    set('Vencimento', '2026-12-20')
+    salvar()
+    await screen.findByText('Lançado.')
+    expect(h.inserts[0].row).toMatchObject({ paid_on: null, due_on: '2026-12-20', competence_on: hoje() })
+  })
+
+  it('folha de sócio pede o sócio', async () => {
+    await abrir()
+    expect(screen.queryByLabelText('Sócio')).toBeNull()
+    set('Valor', '3000')
+    set('Conta', 'f-pl')
+    salvar()
+    expect(await screen.findByText('Escolha o sócio.')).toBeTruthy()
+    set('Sócio', 'p1')
+    salvar()
+    await screen.findByText('Lançado.')
+    expect(h.inserts[0].row).toMatchObject({ account_id: 'f-pl', partner_id: 'p1' })
+  })
+
+  it('trocar a conta sugerida grava o apelido', async () => {
+    await abrir()
+    set('Valor', '10')
+    set(/Descrição/, 'Compras Rondelli')
+    await waitFor(() => expect(screen.getByText('sugerida')).toBeTruthy())
+    set('Conta', 'f-ag')
+    expect(screen.queryByText('sugerida')).toBeNull()
+    salvar()
+    await screen.findByText('Lançado.')
+    expect(h.upserts[0]).toEqual({ t: 'fin_aliases', row: { restaurant_id: 'r1', text_norm: 'compras rondelli', account_id: 'f-ag' } })
+  })
+
+  it('repetir todo mês grava a recorrência', async () => {
+    await abrir()
+    set('Valor', '800')
+    set(/Descrição/, 'Aluguel')
+    set('Conta', 'f-ag')
+    set('Data', '2026-12-31')
+    fireEvent.click(screen.getByLabelText('Repetir todo mês'))
+    salvar()
+    await screen.findByText('Lançado.')
+    const r = h.inserts.find((i) => i.t === 'fin_recurring')!.row
+    expect(r).toMatchObject({ restaurant_id: 'r1', account_id: 'f-ag', amount_cents: 80000, due_day: 28, description: 'Aluguel', starts_on: '2027-01-01' })
+  })
+
+  it('só saída repete', async () => {
+    await abrir()
+    expect(screen.getByLabelText('Repetir todo mês')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Entrada' }))
+    expect(screen.queryByLabelText('Repetir todo mês')).toBeNull()
+  })
+
+  it('mês fechado mostra a mensagem', async () => {
+    h.entryError = { code: 'FIN01' }
+    await abrir()
+    set('Valor', '10')
+    set('Conta', 'f-ag')
+    salvar()
+    expect(await screen.findByText('Esse mês está fechado. Peça à dona para reabrir.')).toBeTruthy()
+    expect(screen.queryByText('Lançado.')).toBeNull()
+  })
+
+  it('comprovante: envia antes e grava o caminho; falha no envio não salva', async () => {
+    await abrir()
+    set('Valor', '10')
+    set('Conta', 'f-ag')
+    const arq = new File(['x'], 'nota.pdf', { type: 'application/pdf' })
+    fireEvent.change(screen.getByLabelText(/Comprovante/), { target: { files: [arq] } })
+    salvar()
+    await screen.findByText('Lançado.')
+    expect(String(h.inserts[0].row.receipt_path)).toMatch(/^r1\/\d{4}\/\d{2}\/.+nota\.pdf$/)
+
+    h.inserts = []
+    h.upload.mockResolvedValue({ error: { message: 'x' } })
+    set('Valor', '10')
+    set('Conta', 'f-ag')
+    fireEvent.change(screen.getByLabelText(/Comprovante/), { target: { files: [arq] } })
+    salvar()
+    expect((await screen.findByRole('alert')).textContent).toBe('Não foi possível salvar. Tente de novo.')
+    expect(h.inserts).toHaveLength(0)
+  })
+})

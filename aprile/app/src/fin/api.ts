@@ -141,3 +141,30 @@ export async function enviarComprovante(rid: string, file: File, timezone: strin
     return { data: null, error: { message: e instanceof Error ? e.message : String(e) } }
   }
 }
+
+export const aliases = (rid: string) =>
+  com((sb) => sb.from('fin_aliases').select('text_norm, account_id').eq('restaurant_id', rid))
+
+export const upsertAlias = (rid: string, textNorm: string, accountId: string) =>
+  com((sb) => sb.from('fin_aliases').upsert({ restaurant_id: rid, text_norm: textNorm, account_id: accountId }, { onConflict: 'restaurant_id,text_norm' }))
+
+/** Últimos lançamentos confirmados (do mais recente ao mais antigo), para sugerir a conta. */
+export const historicoLancamentos = (rid: string, limite = 500) =>
+  com((sb) =>
+    sb.from('fin_entries').select('description, supplier, account_id').eq('restaurant_id', rid).eq('status', 'confirmado')
+      .order('created_at', { ascending: false }).limit(limite),
+  )
+
+export interface RecorrenciaInput {
+  restaurant_id: string
+  description: string
+  supplier?: string | null
+  account_id: string
+  partner_id?: string | null
+  amount_cents: number
+  due_day: number
+  payment_method?: string | null
+  starts_on: string
+}
+
+export const salvarRecorrencia = (input: RecorrenciaInput) => com((sb) => sb.from('fin_recurring').insert(input))
