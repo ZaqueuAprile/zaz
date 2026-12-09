@@ -1,0 +1,309 @@
+import { beforeEach, describe, expect, it } from 'vitest'
+import { createTestDb } from './db-test.ts'
+
+type Db = Awaited<ReturnType<typeof createTestDb>>
+
+const U = {
+  dona: '00000000-0000-0000-0000-00000000000a',
+  gerente: '00000000-0000-0000-0000-00000000000b',
+  suporte: '00000000-0000-0000-0000-00000000000c',
+  donaB: '00000000-0000-0000-0000-00000000000d',
+}
+
+async function membro(t: Db, rid: string, userId: string, role: string) {
+  await t.db.query(`insert into auth.users (id) values ($1) on conflict do nothing`, [userId])
+  await t.db.query(`insert into members (restaurant_id, user_id, role, name, pin_hash) values ($1, $2, $3, $3, 'hash')`, [rid, userId, role])
+}
+
+const priv = { code: '42501' }
+const erro = (codigo: string) => ({ code: 'P0001', message: codigo })
+
+type Dia = { dia: string; channel: string; total_cents: number; taxa_cents: number; pedidos: number }
+
+const periodo = (inicio: string, fim: string, dias: Dia[], arquivo = 'vendas-periodo.xlsx') =>
+  ({ arquivo, inicio, fim, linhas_lidas: dias.length + 2, dias })
+
+const dia = (d: string, taxa = 0, extra: Partial<Dia> = {}): Dia =>
+  ({ dia: d, channel: 'salao', total_cents: 10000, taxa_cents: taxa, pedidos: 1, ...extra })
+
+const DESCRICAO = 'Taxa de serviço — Saipos'
+
+describe('Saipos (banco)', () => {
+  let t: Db
+  let a: string
+  let b: string
+
+  beforeEach(async () => {
+    t = await createTestDb()
+    a = (await t.db.query<{ id: string }>(`insert into restaurants (name, instance, team_phone) values ('A', 'ia', '1') returning id`)).rows[0].id
+    b = (await t.db.query<{ id: string }>(`insert into restaurants (name, instance, team_phone) values ('B', 'ib', '2') returning id`)).rows[0].id
+    await membro(t, a, U.dona, 'dona')
+    await membro(t, a, U.gerente, 'gerente')
+    await membro(t, a, U.suporte, 'suporte')
+    await membro(t, b, U.donaB, 'dona')
+    await t.db.query(`update fin_settings set gerente_liberada = true where restaurant_id = $1`, [a])
+  })
+
+  // Lê como superusuário (sem RLS) e volta para a dona.
+  async function semRls<T>(fn: () => Promise<T>): Promise<T> {
+    await t.db.exec('reset role')
+    try {
+      return await fn()
+    } finally {
+      await t.as(U.dona)
+    }
+  }
+  const contar = (tabela: string) => semRls(async () =>
+    Number((await t.db.query<{ n: string }>(`select count(*) as n from ${tabela}`)).rows[0].n))
+  const importar = (p: unknown, rid = a) =>
+    t.db.query<{ r: { import_id: string; dias: number; taxa: { mes: string; cents: number }[] } }>(
+      `select fin_saipos_periodo($1, $2::jsonb) as r`, [rid, JSON.stringify(p)])
+  const pedidos = () => semRls(async () => (await t.db.query<{ day: string; channel: string; total_cents: number; taxa_cents: number; pedidos: number }>(
+    `select to_char(day, 'YYYY-MM-DD') as day, channel, total_cents::int, taxa_cents::int, pedidos
+     from fin_saipos_pedidos where restaurant_id = $1 order by day, channel`, [a])).rows)
+  const taxas = () => semRls(async () => (await t.db.query<{
+    id: string; kind: string; amount_cents: number; conta: string; competence_on: string; due_on: string
+    paid_on: string | null; description: string; origin: string; status: string; import_id: string | null
+  }>(
+    `select e.id, e.kind, e.amount_cents::int, c.name as conta, to_char(e.competence_on, 'YYYY-MM-DD') as competence_on,
+       to_char(e.due_on, 'YYYY-MM-DD') as due_on, to_char(e.paid_on, 'YYYY-MM-DD') as paid_on, e.description, e.origin,
+       e.status, e.import_id
+     from fin_entries e join fin_accounts c on c.id = e.account_id
+     where e.restaurant_id = $1 order by e.competence_on`, [a])).rows)
+
+  describe('fin_norm_nome', () => {
+    it('tira acento, baixa a caixa e junta espaços', async () => {
+      const r = await t.db.query<{ n: string }>(`select fin_norm_nome($1) as n`, ['  Filé  À   PARMEGIANA\tcom Purê  ÇÃO '])
+      expect(r.rows[0].n).toBe('file a parmegiana com pure cao')
+    })
+  })
+
+  describe('fin_saipos_periodo', () => {
+    beforeEach(async () => {
+      await t.as(U.dona)
+    })
+
+    it('periodo grava pedidos por dia e origem', async () => {
+      const r = await importar(periodo('2026-12-03', '2026-12-03',
+        [{ dia: '2026-12-03', channel: 'salao', total_cents: 164340, taxa_cents: 14940, pedidos: 5 }]))
+      expect(await pedidos()).toEqual([{ day: '2026-12-03', channel: 'salao', total_cents: 164340, taxa_cents: 14940, pedidos: 5 }])
+      const imp = await semRls(async () => (await t.db.query<{ id: string; kind: string; file_name: string; period_start: string; period_end: string; rows_read: number; rows_written: number }>(
+        `select id, kind, file_name, to_char(period_start, 'YYYY-MM-DD') as period_start, to_char(period_end, 'YYYY-MM-DD') as period_end,
+           rows_read, rows_written from fin_imports`)).rows)
+      expect(imp).toHaveLength(1)
+      expect(imp[0]).toMatchObject({ kind: 'saipos_periodo', file_name: 'vendas-periodo.xlsx', period_start: '2026-12-03', period_end: '2026-12-03', rows_read: 3, rows_written: 1 })
+      expect(r.rows[0].r).toEqual({ import_id: imp[0].id, dias: 1, taxa: [{ mes: '2026-12-01', cents: 14940 }] })
+      const ped = await semRls(async () => (await t.db.query<{ import_id: string }>(`select import_id from fin_saipos_pedidos`)).rows)
+      expect(ped[0].import_id).toBe(imp[0].id)
+    })
+
+    it('suporte também importa', async () => {
+      await t.as(U.suporte)
+      await importar(periodo('2026-12-03', '2026-12-03', [dia('2026-12-03', 10)]))
+      expect(await contar('fin_saipos_pedidos')).toBe(1)
+    })
+
+    it('periodo substitui só os dias do período', async () => {
+      await importar(periodo('2026-12-02', '2026-12-04', [
+        dia('2026-12-02', 10, { total_cents: 200 }),
+        dia('2026-12-03', 10, { total_cents: 300 }),
+        dia('2026-12-04', 10, { total_cents: 400 }),
+      ]))
+      // Período 03..04 sem pedidos no dia 04: o dia 04 sai; o dia 02, fora do período, fica.
+      await importar(periodo('2026-12-03', '2026-12-04', [
+        dia('2026-12-03', 20, { total_cents: 333 }),
+        dia('2026-12-03', 5, { channel: 'delivery', total_cents: 50 }),
+      ]))
+      const ps = await pedidos()
+      expect(ps.map((p) => [p.day, p.channel, p.total_cents])).toEqual([
+        ['2026-12-02', 'salao', 200],
+        ['2026-12-03', 'delivery', 50],
+        ['2026-12-03', 'salao', 333],
+      ])
+    })
+
+    it('taxa vira conta a pagar do mês em Serviço 10%', async () => {
+      const r = await importar(periodo('2026-12-02', '2026-12-04', [
+        dia('2026-12-02', 1000),
+        dia('2026-12-03', 2000),
+        dia('2026-12-03', 500, { channel: 'delivery' }),
+      ]))
+      const ts = await taxas()
+      expect(ts).toHaveLength(1)
+      expect(ts[0]).toMatchObject({
+        kind: 'saida', amount_cents: 3500, conta: 'Serviço 10%', competence_on: '2026-12-31', due_on: '2027-01-05',
+        paid_on: null, description: DESCRICAO, origin: 'importacao', status: 'confirmado', import_id: r.rows[0].r.import_id,
+      })
+    })
+
+    it('taxa do mês em duas importações parciais', async () => {
+      await importar(periodo('2026-12-01', '2026-12-10', [dia('2026-12-05', 100)]))
+      await importar(periodo('2026-12-11', '2026-12-20', [dia('2026-12-15', 50)]))
+      const ts = await taxas()
+      expect(ts).toHaveLength(1)
+      expect(ts[0].amount_cents).toBe(150)
+    })
+
+    it('taxa já paga só muda o valor', async () => {
+      await importar(periodo('2026-12-01', '2026-12-10', [dia('2026-12-05', 100)]))
+      const [antes] = await taxas()
+      await semRls(() => t.db.query(`update fin_entries set paid_on = '2027-01-04' where id = $1`, [antes.id]))
+      const r = await importar(periodo('2026-12-01', '2026-12-10', [dia('2026-12-05', 180)]))
+      const ts = await taxas()
+      expect(ts).toHaveLength(1)
+      expect(ts[0]).toMatchObject({ id: antes.id, amount_cents: 180, paid_on: '2027-01-04', import_id: r.rows[0].r.import_id })
+    })
+
+    it('taxa não paga volta às datas do mês', async () => {
+      await importar(periodo('2026-12-01', '2026-12-10', [dia('2026-12-05', 100)]))
+      const [antes] = await taxas()
+      await semRls(() => t.db.query(`update fin_entries set competence_on = '2026-12-20', due_on = '2027-01-20' where id = $1`, [antes.id]))
+      await importar(periodo('2026-12-01', '2026-12-10', [dia('2026-12-05', 120)]))
+      const ts = await taxas()
+      expect(ts).toHaveLength(1)
+      expect(ts[0]).toMatchObject({ id: antes.id, amount_cents: 120, competence_on: '2026-12-31', due_on: '2027-01-05' })
+    })
+
+    it('taxa zero apaga o lançamento', async () => {
+      await importar(periodo('2026-12-01', '2026-12-10', [dia('2026-12-05', 100)]))
+      expect(await taxas()).toHaveLength(1)
+      const r = await importar(periodo('2026-12-01', '2026-12-10', [dia('2026-12-05', 0)]))
+      expect(await taxas()).toHaveLength(0)
+      expect(r.rows[0].r.taxa).toEqual([{ mes: '2026-12-01', cents: 0 }])
+    })
+
+    it('outros lançamentos de Serviço 10% não são tocados', async () => {
+      const conta = await semRls(async () => (await t.db.query<{ id: string }>(
+        `select id from fin_accounts where restaurant_id = $1 and level = 'folha' and name = 'Serviço 10%'`, [a])).rows[0].id)
+      await semRls(() => t.db.query(
+        `insert into fin_entries (restaurant_id, kind, amount_cents, description, account_id, competence_on, origin)
+         values ($1, 'saida', 777, 'Serviço manual', $2, '2026-12-10', 'manual')`, [a, conta]))
+      await importar(periodo('2026-12-01', '2026-12-10', [dia('2026-12-05', 100)]))
+      await importar(periodo('2026-12-01', '2026-12-10', [dia('2026-12-05', 0)]))
+      const ts = await taxas()
+      expect(ts.map((x) => [x.description, x.amount_cents])).toEqual([['Serviço manual', 777]])
+    })
+
+    it('período em dois meses refaz as duas taxas', async () => {
+      const r = await importar(periodo('2026-11-30', '2026-12-01', [dia('2026-11-30', 300), dia('2026-12-01', 200)]))
+      const ts = await taxas()
+      expect(ts.map((x) => [x.competence_on, x.due_on, x.amount_cents])).toEqual([
+        ['2026-11-30', '2026-12-05', 300],
+        ['2026-12-31', '2027-01-05', 200],
+      ])
+      expect(r.rows[0].r.taxa).toEqual([{ mes: '2026-11-01', cents: 300 }, { mes: '2026-12-01', cents: 200 }])
+    })
+
+    it('sem a folha Serviço 10% dá conta_servico_ausente e nada é gravado', async () => {
+      await semRls(() => t.db.query(`update fin_accounts set name = 'Outra' where restaurant_id = $1 and name = 'Serviço 10%'`, [a]))
+      await expect(importar(periodo('2026-12-03', '2026-12-03', [dia('2026-12-03', 10)]))).rejects.toMatchObject(erro('conta_servico_ausente'))
+      expect(await contar('fin_saipos_pedidos')).toBe(0)
+      expect(await contar('fin_imports')).toBe(0)
+    })
+
+    it('mes fechado recusa', async () => {
+      await semRls(() => t.db.query(`insert into fin_months (restaurant_id, month, closed_at) values ($1, '2026-12-01', now())`, [a]))
+      const err = await importar(periodo('2026-11-30', '2026-12-01', [dia('2026-11-30', 300), dia('2026-12-01', 200)]))
+        .then(() => null, (e: unknown) => e as { code: string; message: string; detail: string })
+      expect(err).toMatchObject(erro('mes_fechado'))
+      expect(JSON.parse(err!.detail)).toEqual({ meses: ['2026-12-01'] })
+      expect(await contar('fin_saipos_pedidos')).toBe(0)
+      expect(await contar('fin_imports')).toBe(0)
+      expect(await contar('fin_entries')).toBe(0)
+    })
+
+    it('gerente e restaurante alheio recusados', async () => {
+      await t.as(U.gerente)
+      await expect(importar(periodo('2026-12-03', '2026-12-03', [dia('2026-12-03', 10)]))).rejects.toMatchObject(priv)
+      await t.as(U.donaB)
+      await expect(importar(periodo('2026-12-03', '2026-12-03', [dia('2026-12-03', 10)]))).rejects.toMatchObject(priv)
+      await t.as(U.dona)
+      expect(await contar('fin_saipos_pedidos')).toBe(0)
+      expect(await contar('fin_imports')).toBe(0)
+    })
+
+    it('payload inválido', async () => {
+      const casos: unknown[] = [
+        periodo('2026-12-03', '2026-12-03', [dia('2026-12-03', 10, { channel: 'xx' })]),
+        periodo('2026-12-03', '2026-12-04', [dia('2026-12-05', 10)]),
+        periodo('2026-12-03', '2026-12-03', [dia('2026-12-03', 10), dia('2026-12-03', 20)]),
+        periodo('2026-12-03', '2026-12-03', [dia('2026-12-03', 10, { total_cents: -1 })]),
+        periodo('2026-12-03', '2026-12-03', [dia('2026-12-03', -1)]),
+        periodo('2026-12-03', '2026-12-03', [dia('2026-12-03', 10, { pedidos: 1.5 })]),
+        periodo('2026-12-03', '2026-12-03', [dia('2026-12-03', 10, { total_cents: '10' as unknown as number })]),
+        periodo('2026-12-03', '2026-12-03', [dia('2026-13-03', 10)]),
+        periodo('2026-12-04', '2026-12-03', []),
+        periodo('2026-12-03', '2026-12-03', [dia('2026-12-03', 10)], ''),
+        { ...periodo('2026-12-03', '2026-12-03', [dia('2026-12-03', 10)]), dias: 'x' },
+        { ...periodo('2026-12-03', '2026-12-03', [dia('2026-12-03', 10)]), inicio: null },
+        { ...periodo('2026-12-03', '2026-12-03', [dia('2026-12-03', 10)]), linhas_lidas: -1 },
+      ]
+      for (const p of casos) {
+        await expect(importar(p), JSON.stringify(p)).rejects.toMatchObject(erro('formato_invalido'))
+      }
+      expect(await contar('fin_saipos_pedidos')).toBe(0)
+      expect(await contar('fin_imports')).toBe(0)
+      expect(await contar('fin_entries')).toBe(0)
+    })
+
+    it('sales_days soma pedidos do Saipos', async () => {
+      await semRls(() => t.db.query(
+        `insert into fin_sales_daily (restaurant_id, day, payment_method, channel, amount_cents, orders) values ($1, '2026-12-03', 'pix', 'salao', 1000, 2)`, [a]))
+      await importar(periodo('2026-12-03', '2026-12-04', [
+        dia('2026-12-03', 10, { pedidos: 5 }),
+        dia('2026-12-04', 10, { channel: 'delivery', pedidos: 3 }),
+      ]))
+      await t.as(U.gerente)
+      const r = await t.db.query<{ day: string; channel: string; cents: string; orders: number }>(
+        `select to_char(day, 'YYYY-MM-DD') as day, channel, sum(cents)::text as cents, sum(orders)::int as orders
+         from fin_sales_days($1, '2026-12-01', '2026-12-31') group by 1, 2 order by 1, 2`, [a])
+      expect(r.rows).toEqual([
+        { day: '2026-12-03', channel: 'salao', cents: '1000', orders: 7 },
+        { day: '2026-12-04', channel: 'delivery', cents: '0', orders: 3 },
+      ])
+      const dia03 = await t.db.query<{ payment_method: string; cents: string; orders: number }>(
+        `select payment_method, cents::text, orders from fin_sales_days($1, '2026-12-03', '2026-12-03') order by payment_method`, [a])
+      expect(dia03.rows).toEqual([
+        { payment_method: 'nao_informado', cents: '0', orders: 5 },
+        { payment_method: 'pix', cents: '1000', orders: 2 },
+      ])
+    })
+
+    it('leitura de fin_saipos_pedidos só admin', async () => {
+      await importar(periodo('2026-12-03', '2026-12-03', [dia('2026-12-03', 10)]))
+      await t.as(U.dona)
+      expect((await t.db.query(`select * from fin_saipos_pedidos`)).rows).toHaveLength(1)
+      await t.as(U.gerente)
+      expect((await t.db.query(`select * from fin_saipos_pedidos`)).rows).toHaveLength(0)
+      await t.as(U.donaB)
+      expect((await t.db.query(`select * from fin_saipos_pedidos`)).rows).toHaveLength(0)
+      await t.as(U.dona)
+      await expect(t.db.query(`delete from fin_saipos_pedidos`)).rejects.toMatchObject(priv)
+      await expect(t.db.query(
+        `insert into fin_saipos_pedidos (restaurant_id, day, channel, total_cents, taxa_cents, pedidos) values ($1, '2026-12-05', 'salao', 1, 0, 1)`, [a]))
+        .rejects.toMatchObject(priv)
+    })
+
+    it('fin_saipos_refazer_taxa não é chamável pelo app', async () => {
+      await expect(t.db.query(`select fin_saipos_refazer_taxa($1, '2026-12-01', null)`, [a])).rejects.toMatchObject(priv)
+    })
+  })
+
+  describe('menu_aliases', () => {
+    it('só admin lê; ninguém do app grava; apagar o prato apaga o apelido', async () => {
+      const prato = (await t.db.query<{ id: string }>(
+        `insert into menu_items (restaurant_id, name, category) values ($1, 'Pizza', 'Pizzas') returning id`, [a])).rows[0].id
+      await t.db.query(`insert into menu_aliases (restaurant_id, name_norm, item_id) values ($1, 'pizza grande', $2)`, [a, prato])
+      await t.as(U.dona)
+      expect((await t.db.query(`select * from menu_aliases`)).rows).toHaveLength(1)
+      await t.as(U.gerente)
+      expect((await t.db.query(`select * from menu_aliases`)).rows).toHaveLength(0)
+      await t.as(U.dona)
+      await expect(t.db.query(`insert into menu_aliases (restaurant_id, name_norm, item_id) values ($1, 'outra', $2)`, [a, prato])).rejects.toMatchObject(priv)
+      await t.db.exec('reset role')
+      await expect(t.db.query(`insert into menu_aliases (restaurant_id, name_norm, item_id) values ($1, 'x', $2)`, [b, prato])).rejects.toMatchObject({ code: '23503' })
+      await t.db.query(`delete from menu_items where id = $1`, [prato])
+      expect((await t.db.query(`select * from menu_aliases`)).rows).toHaveLength(0)
+    })
+  })
+})
