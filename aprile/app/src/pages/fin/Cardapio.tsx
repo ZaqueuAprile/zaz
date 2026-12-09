@@ -62,8 +62,11 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
     const qtd = new Map<string, number>()
     for (const v of pronto.vendas) if (v.period_start === ini && v.period_end === fim) qtd.set(v.item_id, (qtd.get(v.item_id) ?? 0) + v.quantity)
     const base = pronto.itens.filter((i) => qtd.has(i.id)).map((i) => {
-      const p = precoVigente(i.menu_item_prices ?? [], hoje)
-      return { item: i, price: Number(p?.price_cents ?? 0), cost: p?.cost_cents == null ? null : Number(p.cost_cents), quantity: qtd.get(i.id) ?? 0 }
+      // O período usa o preço que valia no fim dele; um preço mais novo (ex.: editado hoje) aparece à parte.
+      const p = precoVigente(i.menu_item_prices ?? [], fim)
+      const n = precoVigente(i.menu_item_prices ?? [], hoje)
+      const novo = n && n.since > fim ? { since: n.since, price: Number(n.price_cents), cost: n.cost_cents == null ? null : Number(n.cost_cents) } : null
+      return { item: i, price: Number(p?.price_cents ?? 0), cost: p?.cost_cents == null ? null : Number(p.cost_cents), quantity: qtd.get(i.id) ?? 0, novo }
     })
     const m = matriz(base.map((b) => ({ id: b.item.id, category: b.item.category, price: b.price, cost: b.cost, quantity: b.quantity })))
     return base.map((b, k) => ({ ...b, ...m[k] }))
@@ -138,6 +141,12 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
                       <td>{l.item.category}</td>
                       <td className="num">
                         {editando ? <input aria-label={`Preço de ${l.item.name}`} inputMode="decimal" value={edicao.preco} onChange={(e) => setEdicao({ ...edicao, preco: e.target.value })} /> : formatBRL(l.price)}
+                        {!editando && l.novo && (
+                          <div className="muted">
+                            {formatBRL(l.novo.price)}{l.novo.cost !== null && `, custo ${formatBRL(l.novo.cost)}`}.{' '}
+                            {l.novo.since === hoje ? 'Vale a partir de hoje' : `Vale a partir de ${l.novo.since.slice(8, 10)}/${l.novo.since.slice(5, 7)}/${l.novo.since.slice(0, 4)}`}
+                          </div>
+                        )}
                       </td>
                       <td className="num">
                         {editando ? <input aria-label={`Custo de ${l.item.name}`} inputMode="decimal" value={edicao.custo} onChange={(e) => setEdicao({ ...edicao, custo: e.target.value })} /> : l.cost === null ? '—' : formatBRL(l.cost)}
@@ -157,7 +166,11 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
                           ) : (
                             <button
                               type="button" aria-label={`Editar ${l.item.name}`}
-                              onClick={() => { setErro(null); setEdicao({ id: l.item.id, preco: (l.price / 100).toFixed(2).replace('.', ','), custo: l.cost === null ? '' : (l.cost / 100).toFixed(2).replace('.', ',') }) }}
+                              onClick={() => {
+                                const v = l.novo ?? l
+                                setErro(null)
+                                setEdicao({ id: l.item.id, preco: (v.price / 100).toFixed(2).replace('.', ','), custo: v.cost === null ? '' : (v.cost / 100).toFixed(2).replace('.', ',') })
+                              }}
                             >Editar</button>
                           )}
                         </td>

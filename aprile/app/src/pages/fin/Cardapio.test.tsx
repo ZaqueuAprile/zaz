@@ -102,4 +102,22 @@ describe('Cardapio', () => {
     expect(await screen.findByRole('alert')).toBeTruthy()
     expect(screen.queryByText('Estrela1')).toBeNull()
   })
+
+  it('o período usa o preço que valia nele: edição de hoje não muda a classe de agosto', async () => {
+    const precos = ITENS[0].menu_item_prices
+    ITENS[0].menu_item_prices = [...precos, { item_id: 'a', since: '2026-09-15', price_cents: 5000, cost_cents: 4900 }]
+    try {
+      render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+      const estrela = within(await screen.findByRole('region', { name: 'Estrela' }))
+      expect(estrela.getByText('Estrela1')).toBeTruthy()
+      const linha = screen.getByRole('button', { name: 'Editar Estrela1' }).closest('tr')!
+      expect(linha.textContent).toContain('R$ 10,00')
+      expect(linha.textContent).toContain('Vale a partir de hoje')
+      expect(linha.textContent).toContain('R$ 49,00')
+      fireEvent.click(screen.getByRole('button', { name: 'Editar Estrela1' }))
+      expect((screen.getByLabelText('Custo de Estrela1') as HTMLInputElement).value).toBe('49,00')
+    } finally {
+      ITENS[0].menu_item_prices = precos
+    }
+  })
 })
