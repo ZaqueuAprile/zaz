@@ -111,7 +111,13 @@ export interface RetornoDistribuicao {
   xMotivo: string
   ultNSU: string
   maxNSU: string
+  /** Documentos lidos, em ordem de NSU. */
   docs: { nsu: string; schema: string; xml: string }[]
+  /**
+   * docZip que não abriram (base64 ou gzip corrompido). Não derrubam o lote: os outros documentos
+   * seguem e ultNSU/maxNSU continuam valendo. Quem chama decide o que fazer (registrar o NSU no log).
+   */
+  falhas: { nsu: string; schema: string }[]
 }
 
 export const parserSoap = new XMLParser({
@@ -127,8 +133,22 @@ export const parserSoap = new XMLParser({
 // deno-lint-ignore no-explicit-any
 type No = any
 
-/** Primeiro nó com este nome, em profundidade (o envelope SOAP varia entre servidores). */
-export function acharNo(no: No, nome: string): No | undefined {
+/** SOAP Fault devolvido pela SEFAZ; a mensagem traz só o texto do motivo. */
+export class ErroSoap extends Error {
+  constructor(motivo: string) {
+    super(`SOAP Fault: ${motivo}`.slice(0, 300))
+    this.name = 'ErroSoap'
+  }
+}
+
+const texto = (v: unknown): string => (v === undefined || v === null ? '' : String(v))
+const textoNo = (v: No): string => {
+  const x = Array.isArray(v) ? v[0] : v
+  return texto(x && typeof x === 'object' ? x['#text'] : x)
+}
+
+/** Primeiro nó com este nome, em profundidade. */
+function acharNo(no: No, nome: string): No | undefined {
   if (!no || typeof no !== 'object') return undefined
   if (nome in no) return no[nome]
   for (const v of Object.values(no)) {
@@ -138,7 +158,25 @@ export function acharNo(no: No, nome: string): No | undefined {
   return undefined
 }
 
-const texto = (v: unknown): string => (v === undefined || v === null ? '' : String(v))
+/**
+ * Nó `nome` dentro do Body do envelope SOAP (o invólucro *Response/*Result varia entre servidores).
+ * SOAP Fault (1.2 Reason/Text ou 1.1 faultstring) vira ErroSoap; sem envelope ou sem o nó, undefined.
+ */
+export function noDaResposta(xml: string, nome: string): No | undefined {
+  let raiz: No
+  try {
+    raiz = parserSoap.parse(xml)
+  } catch {
+    return undefined
+  }
+  const body = raiz?.Envelope?.Body
+  if (!body || typeof body !== 'object') return undefined
+  if (body.Fault !== undefined) {
+    const f = body.Fault
+    throw new ErroSoap(textoNo(f?.Reason?.Text) || textoNo(f?.faultstring) || 'sem motivo')
+  }
+  return acharNo(body, nome)
+}
 
 async function gunzipB64(b64: string): Promise<string> {
   const bytes = Uint8Array.from(atob(b64.replace(/\s/g, '')), (c) => c.charCodeAt(0))
@@ -146,13 +184,21 @@ async function gunzipB64(b64: string): Promise<string> {
   return await new Response(stream).text()
 }
 
-/** Lê o `retDistDFeInt`; cada `docZip` vem em base64 + gzip e volta como texto XML. */
+/** Lê o `retDistDFeInt`; cada `docZip` vem em base64 + gzip e volta como texto XML. Lança só sem `retDistDFeInt`. */
 export async function lerRetornoDistribuicao(xml: string): Promise<RetornoDistribuicao> {
-  const ret = acharNo(parserSoap.parse(xml), 'retDistDFeInt')
+  const ret = noDaResposta(xml, 'retDistDFeInt')
   if (!ret || typeof ret !== 'object') throw new Error('Resposta da SEFAZ sem retDistDFeInt')
   const zips: No[] = ret.loteDistDFeInt?.docZip ?? []
-  const docs = await Promise.all(
-    zips.map(async (z) => ({ nsu: texto(z['@_NSU']), schema: texto(z['@_schema']), xml: await gunzipB64(texto(z['#text'])) })),
-  )
-  return { cStat: texto(ret.cStat), xMotivo: texto(ret.xMotivo), ultNSU: texto(ret.ultNSU), maxNSU: texto(ret.maxNSU), docs }
+  const docs: RetornoDistribuicao['docs'] = []
+  const falhas: RetornoDistribuicao['falhas'] = []
+  for (const z of zips) {
+    const nsu = texto(z['@_NSU'])
+    const schema = texto(z['@_schema'])
+    try {
+      docs.push({ nsu, schema, xml: await gunzipB64(texto(z['#text'])) })
+    } catch {
+      falhas.push({ nsu, schema })
+    }
+  }
+  return { cStat: texto(ret.cStat), xMotivo: texto(ret.xMotivo), ultNSU: texto(ret.ultNSU), maxNSU: texto(ret.maxNSU), docs, falhas }
 }

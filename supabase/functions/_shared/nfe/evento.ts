@@ -4,7 +4,7 @@
 // O XML é montado já na forma canônica (sem espaços, sem declaração, atributos em ordem, elementos vazios
 // abertos e fechados), então o texto digerido é o próprio texto do documento mais o namespace herdado.
 import forge from 'node-forge'
-import { acharNo, C_ORGAO_AN, envelopeSoap, NS_NFE, NS_WSDL_EVENTO, parserSoap, TP_AMB } from './dfe.ts'
+import { C_ORGAO_AN, envelopeSoap, noDaResposta, NS_NFE, NS_WSDL_EVENTO, TP_AMB } from './dfe.ts'
 
 const TP_EVENTO_CIENCIA = '210210'
 const DESC_CIENCIA = 'Ciencia da Operacao'
@@ -73,9 +73,9 @@ export function envelopeEvento(envEvento: string): string {
   return envelopeSoap(`<nfeDadosMsg xmlns="${NS_WSDL_EVENTO}">${envEvento}</nfeDadosMsg>`)
 }
 
-/** cStat/xMotivo do `retEvento`; sem ele (lote rejeitado), os do `retEnvEvento`. */
+/** cStat/xMotivo do `retEvento`; sem ele (lote rejeitado), os do `retEnvEvento`. SOAP Fault lança ErroSoap. */
 export function lerRetornoEvento(xml: string): { cStat: string; xMotivo: string } {
-  const ret = acharNo(parserSoap.parse(xml), 'retEnvEvento')
+  const ret = noDaResposta(xml, 'retEnvEvento')
   if (!ret || typeof ret !== 'object') throw new Error('Resposta da SEFAZ sem retEnvEvento')
   const evento = Array.isArray(ret.retEvento) ? ret.retEvento[0] : ret.retEvento
   const fonte = evento?.infEvento ?? ret
@@ -84,3 +84,16 @@ export function lerRetornoEvento(xml: string): { cStat: string; xMotivo: string 
 
 /** 135/136: evento registrado; 573: duplicidade de evento (já tinha sido registrado). */
 export const eventoRegistrado = (cStat: string) => cStat === '135' || cStat === '136' || cStat === '573'
+
+/**
+ * Rejeições do evento que não adianta reenviar: a mesma ciência seria rejeitada de novo.
+ * Lista tirada de memória das tabelas de rejeição do MOC/NT de manifestação (não conferida no portal):
+ * 236 chave com DV inválido; 489 CNPJ inválido; 572 Id do evento não confere com os campos;
+ * 574 autor do evento diverge (não é o destinatário); 594 nSeqEvento acima do permitido;
+ * 596 evento fora do prazo; 650 ciência para NF-e cancelada ou denegada;
+ * 655 ciência depois da manifestação final do destinatário; 657 cOrgao diverge do órgão autorizador.
+ * Fora da lista (tentar de novo depois): 217 NF-e ainda não consta na base, 578 data no futuro (relógio),
+ * 656 consumo indevido, 108/109 serviço paralisado e qualquer código desconhecido.
+ */
+const REJEICOES_DEFINITIVAS = new Set(['236', '489', '572', '574', '594', '596', '650', '655', '657'])
+export const rejeicaoDefinitiva = (cStat: string) => REJEICOES_DEFINITIVAS.has(cStat)

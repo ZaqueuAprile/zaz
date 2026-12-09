@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { criarTransporteDeno, envelopeDistNSU, lerRetornoDistribuicao, UF_IBGE, URL_DISTRIBUICAO, URL_EVENTO } from './dfe.ts'
+import { criarTransporteDeno, ErroSoap, envelopeDistNSU, lerRetornoDistribuicao, UF_IBGE, URL_DISTRIBUICAO, URL_EVENTO } from './dfe.ts'
 
 const CNPJ = '12345678000199'
 
@@ -55,6 +55,7 @@ describe('lerRetornoDistribuicao', () => {
         { nsu: '000000000000101', schema: 'resNFe_v1.01.xsd', xml: resumo },
         { nsu: '000000000000102', schema: 'procNFe_v4.00.xsd', xml: proc },
       ],
+      falhas: [],
     })
   })
 
@@ -65,12 +66,45 @@ describe('lerRetornoDistribuicao', () => {
       '<ultNSU>000000000000150</ultNSU><maxNSU>000000000000150</maxNSU></retDistDFeInt>' +
       '</nfeDistDFeInteresseResult></nfeDistDFeInteresseResponse></soap:Body></soap:Envelope>'
     expect(await lerRetornoDistribuicao(xml)).toEqual({
-      cStat: '137', xMotivo: 'Nenhum documento localizado', ultNSU: '000000000000150', maxNSU: '000000000000150', docs: [],
+      cStat: '137', xMotivo: 'Nenhum documento localizado', ultNSU: '000000000000150', maxNSU: '000000000000150', docs: [], falhas: [],
     })
   })
 
-  it('sem retDistDFeInt lança', async () => {
-    await expect(lerRetornoDistribuicao('<soap:Envelope><soap:Body><Fault/></soap:Body></soap:Envelope>')).rejects.toThrow()
+  it('docZip corrompido no meio não derruba o lote', async () => {
+    const a = '<resNFe><chNFe>A</chNFe></resNFe>'
+    const b = '<resNFe><chNFe>B</chNFe></resNFe>'
+    const xml =
+      '<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body><nfeDistDFeInteresseResponse><nfeDistDFeInteresseResult>' +
+      '<retDistDFeInt versao="1.01"><cStat>138</cStat><xMotivo>Documento localizado</xMotivo><ultNSU>000000000000003</ultNSU><maxNSU>000000000000009</maxNSU><loteDistDFeInt>' +
+      `<docZip NSU="000000000000001" schema="resNFe_v1.01.xsd">${await gzipB64(a)}</docZip>` +
+      '<docZip NSU="000000000000002" schema="resNFe_v1.01.xsd">bm8gZ3ppcCBoZXJl</docZip>' +
+      `<docZip NSU="000000000000003" schema="resNFe_v1.01.xsd">${await gzipB64(b)}</docZip>` +
+      '</loteDistDFeInt></retDistDFeInt></nfeDistDFeInteresseResult></nfeDistDFeInteresseResponse></soap:Body></soap:Envelope>'
+    const r = await lerRetornoDistribuicao(xml)
+    expect(r.docs).toEqual([
+      { nsu: '000000000000001', schema: 'resNFe_v1.01.xsd', xml: a },
+      { nsu: '000000000000003', schema: 'resNFe_v1.01.xsd', xml: b },
+    ])
+    expect(r.falhas).toEqual([{ nsu: '000000000000002', schema: 'resNFe_v1.01.xsd' }])
+    expect([r.cStat, r.ultNSU, r.maxNSU]).toEqual(['138', '000000000000003', '000000000000009'])
+  })
+
+  it('sem retDistDFeInt (ou fora do Body) lança', async () => {
+    await expect(lerRetornoDistribuicao('<soap:Envelope><soap:Body></soap:Body></soap:Envelope>')).rejects.toThrow('sem retDistDFeInt')
+    await expect(lerRetornoDistribuicao('<retDistDFeInt><cStat>138</cStat></retDistDFeInt>')).rejects.toThrow('sem retDistDFeInt')
+    await expect(
+      lerRetornoDistribuicao('<Envelope><Header><retDistDFeInt><cStat>138</cStat></retDistDFeInt></Header><Body><x/></Body></Envelope>'),
+    ).rejects.toThrow('sem retDistDFeInt')
+  })
+
+  it('SOAP Fault (1.2 e 1.1) lança ErroSoap com o motivo', async () => {
+    const f12 =
+      '<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body><soap:Fault><soap:Code><soap:Value>soap:Sender</soap:Value></soap:Code>' +
+      '<soap:Reason><soap:Text xml:lang="pt">Certificado nao autorizado</soap:Text></soap:Reason></soap:Fault></soap:Body></soap:Envelope>'
+    await expect(lerRetornoDistribuicao(f12)).rejects.toThrow(ErroSoap)
+    await expect(lerRetornoDistribuicao(f12)).rejects.toThrow('SOAP Fault: Certificado nao autorizado')
+    const f11 = '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Body><s:Fault><faultcode>s:Client</faultcode><faultstring>Bad request</faultstring></s:Fault></s:Body></s:Envelope>'
+    await expect(lerRetornoDistribuicao(f11)).rejects.toThrow('SOAP Fault: Bad request')
   })
 })
 

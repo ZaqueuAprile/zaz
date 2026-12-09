@@ -1,7 +1,9 @@
 import { createHash, createVerify } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { beforeAll, describe, expect, it } from 'vitest'
 import forge from 'node-forge'
-import { envelopeEvento, eventoCiencia, eventoRegistrado, lerRetornoEvento } from './evento.ts'
+import { ErroSoap } from './dfe.ts'
+import { envelopeEvento, eventoCiencia, eventoRegistrado, lerRetornoEvento, rejeicaoDefinitiva } from './evento.ts'
 
 const CNPJ = '12345678000199'
 const CHAVE = '29261212345678000199550010000001231000001234'
@@ -72,6 +74,17 @@ describe('eventoCiencia', () => {
     expect(xml).toContain(`<KeyInfo><X509Data><X509Certificate>${corpo}</X509Certificate></X509Data></KeyInfo>`)
   })
 
+  it('vetor fixo: DigestValue e SignatureValue calculados fora (lxml C14N + openssl)', () => {
+    // Chave e certificado só de teste (openssl req -x509 -newkey rsa:1024), sem valor fiscal.
+    const fx = (nome: string) => readFileSync(new URL(`./fixtures/${nome}`, import.meta.url), 'utf8')
+    const xml = eventoCiencia({ chave: CHAVE, cnpj: CNPJ, agora: AGORA, certPem: fx('teste-assinatura.cert.pem'), keyPem: fx('teste-assinatura.key.pem') })
+    expect(xml).toContain('<idLote>1796821507891</idLote>')
+    expect(xml).toContain('<DigestValue>dtCA2U/6m2AFwYRhW1BoyIE30wc=</DigestValue>')
+    expect(xml).toContain(
+      '<SignatureValue>ISj4C//I/uRjSPR0q8b3txzbll8y1/dMZNeEeZFyMs8Gpw6os/kFxctXXsZ8du5UEd7xAKcdAtQCqlX8kIazxhVJjWQ2bxH1L8OzV9OY9dKwyAKo3NaE+lI2wGX3+hXHHB5+71RZSf+bcLo+RVaP+12F+paVLReL4ZBOIm2CVso=</SignatureValue>',
+    )
+  })
+
   it('recusa chave ou CNPJ inválidos', () => {
     expect(() => eventoCiencia({ chave: '123', cnpj: CNPJ, agora: AGORA, certPem, keyPem })).toThrow()
     expect(() => eventoCiencia({ chave: CHAVE, cnpj: '1', agora: AGORA, certPem, keyPem })).toThrow()
@@ -109,6 +122,21 @@ describe('lerRetornoEvento', () => {
 
   it('sem retEnvEvento lança', () => {
     expect(() => lerRetornoEvento('<x/>')).toThrow()
+    // fora do Body não conta
+    expect(() => lerRetornoEvento('<Envelope><Header><retEnvEvento><cStat>135</cStat></retEnvEvento></Header><Body/></Envelope>')).toThrow()
+  })
+
+  it('SOAP Fault lança com o motivo', () => {
+    const fault =
+      '<soap:Envelope xmlns:soap="http://www.w3.org/2003/05/soap-envelope"><soap:Body><soap:Fault><soap:Code><soap:Value>soap:Receiver</soap:Value></soap:Code>' +
+      '<soap:Reason><soap:Text xml:lang="en">Server was unable to process request.</soap:Text></soap:Reason></soap:Fault></soap:Body></soap:Envelope>'
+    expect(() => lerRetornoEvento(fault)).toThrow(ErroSoap)
+    expect(() => lerRetornoEvento(fault)).toThrow('SOAP Fault: Server was unable to process request.')
+  })
+
+  it('rejeicaoDefinitiva: não reenviar ciência para nota cancelada, fora do prazo ou já manifestada', () => {
+    expect(['650', '655', '596', '236', '574'].every(rejeicaoDefinitiva)).toBe(true)
+    expect(['135', '573', '217', '656', '108', '999'].some(rejeicaoDefinitiva)).toBe(false)
   })
 
   it('eventoRegistrado: 135, 136 e 573 (duplicado) contam como feito', () => {
