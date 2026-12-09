@@ -49,6 +49,26 @@ export interface LancamentoInput {
   receipt_path?: string | null
 }
 
+export interface Entrada {
+  id: string
+  restaurant_id: string
+  kind: 'entrada' | 'saida'
+  amount_cents: number
+  description: string
+  supplier: string | null
+  account_id: string
+  partner_id: string | null
+  competence_on: string
+  due_on: string | null
+  paid_on: string | null
+  payment_method: string | null
+  status: 'a_conferir' | 'confirmado' | 'descartado'
+  receipt_path: string | null
+  created_at: string
+}
+
+export type Situacao = 'todos' | 'pagos' | 'a_pagar' | 'a_conferir'
+
 export interface LinhaVenda { payment_method: string; channel: string; amount_cents: number; orders?: number | null }
 
 export const contas = (rid: string) =>
@@ -67,6 +87,34 @@ export const lancamentos = (rid: string, filtro: FiltroLancamentos = {}) =>
     if (filtro.accountId) q = q.eq('account_id', filtro.accountId)
     return q.order('competence_on', { ascending: false }).order('created_at', { ascending: false })
   })
+
+/**
+ * Lançamentos do Livro caixa no período [from, to]. A data de um lançamento pago é o dia do pagamento (paid_on);
+ * a de um a pagar é a competência. Descartados nunca entram.
+ */
+export const lancamentosLivro = (rid: string, p: { from: string; to: string; accountId?: string; situacao: Situacao }) =>
+  com((sb) => {
+    let q = sb.from('fin_entries').select('*').eq('restaurant_id', rid)
+    if (p.accountId) q = q.eq('account_id', p.accountId)
+    const pagoNoPeriodo = `and(paid_on.gte.${p.from},paid_on.lte.${p.to})`
+    const abertoNoPeriodo = `and(paid_on.is.null,competence_on.gte.${p.from},competence_on.lte.${p.to})`
+    if (p.situacao === 'pagos') q = q.eq('status', 'confirmado').gte('paid_on', p.from).lte('paid_on', p.to)
+    else if (p.situacao === 'a_pagar') q = q.eq('status', 'confirmado').is('paid_on', null).gte('competence_on', p.from).lte('competence_on', p.to)
+    else if (p.situacao === 'a_conferir') q = q.eq('status', 'a_conferir').or(`${pagoNoPeriodo},${abertoNoPeriodo}`)
+    else q = q.neq('status', 'descartado').or(`${pagoNoPeriodo},${abertoNoPeriodo}`)
+    return q.order('created_at', { ascending: true })
+  })
+
+export const marcarPago = (id: string, dia: string) => com((sb) => sb.from('fin_entries').update({ paid_on: dia }).eq('id', id))
+
+export const aprovarLancamento = (id: string, userId: string, agora: Date = new Date()) =>
+  com((sb) =>
+    sb.from('fin_entries').update({ status: 'confirmado', reviewed_by: userId, reviewed_at: agora.toISOString() }).eq('id', id),
+  )
+
+/** Endereço do comprovante, válido por 60 segundos. */
+export const urlComprovante = (path: string) =>
+  com<{ signedUrl: string }>((sb) => sb.storage.from('fin-comprovantes').createSignedUrl(path, 60))
 
 export const salvarLancamento = (input: LancamentoInput) =>
   com((sb) => {

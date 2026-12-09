@@ -106,3 +106,15 @@ input,select{padding:10px 12px;border:1px solid var(--line);border-radius:8px;ba
 .lancar label.inline input{width:auto}
 .lancar .radios{display:flex;gap:20px;flex-wrap:wrap}
 .lancar label{min-width:0}
+
+.livro{display:flex;flex-direction:column;gap:12px;min-width:0}
+.livro-filtros{display:flex;gap:12px;flex-wrap:wrap}
+.livro-filtros label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:var(--muted);min-width:0}
+.tabela-rolagem{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.livro-tabela{border-collapse:collapse;width:100%;font-size:14px}
+.livro-tabela th,.livro-tabela td{text-align:left;padding:8px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+.livro-tabela .num{text-align:right;white-space:nowrap}
+.livro-tabela .entrada{color:var(--ok)}
+.livro-tabela .saida{color:var(--bad)}
+.livro-tabela tr.a-conferir{background:var(--sand)}
+.livro-editar{margin-top:10px;min-width:260px}

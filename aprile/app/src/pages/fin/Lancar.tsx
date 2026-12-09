@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
-  aliases as aliasesDe, contas as carregarContas, enviarComprovante, historicoLancamentos, mensagemErro,
+  type Entrada, aliases as aliasesDe, contas as carregarContas, enviarComprovante, historicoLancamentos, mensagemErro,
   salvarLancamento, salvarRecorrencia, socios as carregarSocios, upsertAlias,
 } from '../../fin/api'
 import { parseBRL } from '../../fin/money'
-import { PADRAO_FUSO } from '../../fin/mes'
+import { hojeNoFuso, PADRAO_FUSO } from '../../fin/mes'
 import { normalizar, sugerirConta } from '../../fin/sugestao'
 
 interface Conta { id: string; parent_id: string | null; level: string; name: string; dre_group: string; partner_kind: string | null; active: boolean; sort: number }
@@ -16,9 +16,10 @@ const FORMAS = [
   ['cartao_pj', 'Cartão PJ'], ['debito', 'Débito'], ['transferencia', 'Transferência'],
 ] as const
 
-function hoje(timezone: string): string {
-  const f = (tz: string) => new Intl.DateTimeFormat('en-CA', { timeZone: tz, year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date())
-  try { return f(timezone) } catch { return f(PADRAO_FUSO) }
+const hoje = hojeNoFuso
+
+function centavosParaCampo(c: number): string {
+  return `${Math.floor(c / 100)},${String(c % 100).padStart(2, '0')}`
 }
 
 function proximoMes(data: string): string {
@@ -26,23 +27,25 @@ function proximoMes(data: string): string {
   return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`
 }
 
-export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo }: { rid: string; timezone?: string; onSalvo?: () => void }) {
+export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo, editar, onCancelar }: {
+  rid: string; timezone?: string; onSalvo?: () => void; editar?: Entrada; onCancelar?: () => void
+}) {
   const [folhas, setFolhas] = useState<Folha[]>([])
   const [listaSocios, setListaSocios] = useState<Socio[]>([])
   const [mapaAlias, setMapaAlias] = useState<Map<string, string>>(new Map())
   const [historico, setHistorico] = useState<{ textoNorm: string; accountId: string }[]>([])
   const [falhouCarga, setFalhouCarga] = useState(false)
 
-  const [kind, setKind] = useState<'saida' | 'entrada'>('saida')
-  const [valor, setValor] = useState('')
-  const [descricao, setDescricao] = useState('')
+  const [kind, setKind] = useState<'saida' | 'entrada'>(editar?.kind ?? 'saida')
+  const [valor, setValor] = useState(editar ? centavosParaCampo(editar.amount_cents) : '')
+  const [descricao, setDescricao] = useState(editar?.description ?? '')
   const [busca, setBusca] = useState('')
-  const [escolhida, setEscolhida] = useState<string | null>(null)
-  const [socio, setSocio] = useState('')
-  const [data, setData] = useState(() => hoje(timezone))
-  const [forma, setForma] = useState('pix')
-  const [pago, setPago] = useState(true)
-  const [venc, setVenc] = useState('')
+  const [escolhida, setEscolhida] = useState<string | null>(editar?.account_id ?? null)
+  const [socio, setSocio] = useState(editar?.partner_id ?? '')
+  const [data, setData] = useState(() => editar?.competence_on ?? hoje(timezone))
+  const [forma, setForma] = useState(editar?.payment_method ?? 'pix')
+  const [pago, setPago] = useState(editar ? editar.paid_on !== null : true)
+  const [venc, setVenc] = useState(editar?.due_on ?? '')
   const [arquivo, setArquivo] = useState<File | null>(null)
   const [repetir, setRepetir] = useState(false)
   const [erro, setErro] = useState('')
@@ -60,7 +63,7 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo }: { rid: 
       const porId = new Map(todas.map((x) => [x.id, x]))
       setFolhas(
         todas
-          .filter((x) => x.level === 'folha' && x.active)
+          .filter((x) => x.level === 'folha' && (x.active || x.id === editar?.account_id))
           .map((x) => {
             const pai = x.parent_id ? porId.get(x.parent_id) : undefined
             return {
@@ -76,7 +79,7 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo }: { rid: 
       setHistorico([...linhas].reverse().map((l) => ({ textoNorm: normalizar(`${l.description ?? ''} ${l.supplier ?? ''}`), accountId: l.account_id })))
     })()
     return () => { vivo = false }
-  }, [rid])
+  }, [rid, editar?.account_id])
 
   const sugerida = useMemo(() => {
     const id = descricao.trim() ? sugerirConta(descricao, mapaAlias, historico) : null
@@ -111,11 +114,16 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo }: { rid: 
       }
       const texto = descricao.trim()
       const r = await salvarLancamento({
-        restaurant_id: rid, kind, amount_cents: cents, description: texto, account_id: folha.id,
+        id: editar?.id, restaurant_id: rid, kind, amount_cents: cents, description: texto, account_id: folha.id,
         partner_id: folha.socio ? socio : null, competence_on: data,
-        due_on: pago ? data : venc, paid_on: pago ? data : null, payment_method: forma, receipt_path: recibo,
+        due_on: pago ? (editar?.due_on ?? data) : venc, paid_on: pago ? (editar?.paid_on ?? data) : null,
+        payment_method: forma, receipt_path: recibo ?? editar?.receipt_path ?? null,
       })
       if (r.error) return setErro(mensagemErro(r.error))
+      if (editar) {
+        onSalvo?.()
+        return
+      }
       let parcial = false
       if (kind === 'saida' && repetir) {
         const dia = Number((pago ? data : venc).slice(8, 10))
@@ -181,13 +189,14 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo }: { rid: 
       <label>Comprovante (opcional)
         <input ref={arquivoRef} type="file" accept="image/*,application/pdf" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
       </label>
-      {kind === 'saida' && (
+      {kind === 'saida' && !editar && (
         <label className="inline"><input type="checkbox" checked={repetir} onChange={(e) => setRepetir(e.target.checked)} />Repetir todo mês</label>
       )}
       {erro && <p className="erro" role="alert">{erro}</p>}
       {ok === 'ok' && <p className="ok" role="status">Lançado.</p>}
       {ok === 'parcial' && <p className="ok" role="status">Lançado, mas a repetição mensal não foi salva. Tente criá-la em Configurar.</p>}
-      <button type="submit" className="btn" disabled={ocupado}>{ocupado ? 'Salvando…' : 'Lançar'}</button>
+      <button type="submit" className="btn" disabled={ocupado}>{ocupado ? 'Salvando…' : editar ? 'Salvar' : 'Lançar'}</button>
+      {editar && onCancelar && <button type="button" className="btn-line" onClick={onCancelar}>Cancelar</button>}
     </form>
   )
 }

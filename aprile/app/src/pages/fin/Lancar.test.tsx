@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({
   inserts: [] as Array<{ t: string; row: Record<string, unknown> }>,
+  updates: [] as Array<{ t: string; row: Record<string, unknown> }>,
   upserts: [] as Array<{ t: string; row: Record<string, unknown> }>,
   entryError: null as null | { code: string },
   recError: null as null | { code: string },
@@ -25,6 +26,7 @@ function builder(t: string) {
   let op = 'select'
   for (const m of ['select', 'eq', 'order', 'limit', 'single']) b[m] = () => b
   b.insert = (row: Record<string, unknown>) => { op = 'insert'; h.inserts.push({ t, row }); return b }
+  b.update = (row: Record<string, unknown>) => { op = 'update'; h.updates.push({ t, row }); return b }
   b.upsert = (row: Record<string, unknown>) => { op = 'upsert'; h.upserts.push({ t, row }); return b }
   b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => {
     let r: unknown = { data: [], error: null }
@@ -32,7 +34,8 @@ function builder(t: string) {
       if (t === 'fin_accounts') r = { data: CONTAS, error: null }
       else if (t === 'fin_partners') r = { data: [{ id: 'p1', name: 'Ana', active: true }], error: null }
       else if (t === 'fin_aliases') r = { data: [{ text_norm: 'compras rondelli', account_id: 'f-hf' }], error: null }
-    } else if (t === 'fin_recurring') r = { data: null, error: h.recError }
+    } else if (t === 'fin_entries' && op === 'update') r = { data: { id: 'e9' }, error: h.entryError }
+    else if (t === 'fin_recurring') r = { data: null, error: h.recError }
     else if (t === 'fin_entries') r = { data: h.entryError ? null : { id: 'e1' }, error: h.entryError }
     return Promise.resolve(r).then(res, rej)
   }
@@ -48,6 +51,7 @@ import Lancar from './Lancar'
 
 beforeEach(() => {
   h.inserts = []
+  h.updates = []
   h.upserts = []
   h.entryError = null
   h.recError = null
@@ -248,5 +252,27 @@ describe('Lancar', () => {
     await screen.findByText('Lançado.')
     set('Valor', '5')
     expect(screen.queryByText('Lançado.')).toBeNull()
+  })
+
+  it('no modo edição preenche os campos e atualiza em vez de inserir', async () => {
+    const onSalvo = vi.fn()
+    const editar = {
+      id: 'e9', restaurant_id: 'r1', kind: 'saida' as const, amount_cents: 12345, description: 'Gás', supplier: null, account_id: 'f-ag',
+      partner_id: null, competence_on: '2026-12-03', due_on: '2026-12-03', paid_on: '2026-12-04', payment_method: 'boleto',
+      status: 'a_conferir' as const, receipt_path: 'r1/a.pdf', created_at: '2026-12-03T10:00:00Z',
+    }
+    render(<Lancar rid="r1" timezone="America/Bahia" editar={editar} onSalvo={onSalvo} />)
+    await screen.findByRole('option', { name: /Conta de água/ })
+    expect((screen.getByLabelText('Valor') as HTMLInputElement).value).toBe('123,45')
+    expect((screen.getByLabelText('Conta') as HTMLSelectElement).value).toBe('f-ag')
+    expect((screen.getByLabelText('Forma') as HTMLSelectElement).value).toBe('boleto')
+    set('Valor', '200,00')
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(onSalvo).toHaveBeenCalled())
+    expect(h.inserts).toHaveLength(0)
+    const u = h.updates.find((x) => x.t === 'fin_entries')!.row
+    expect(u).toMatchObject({ amount_cents: 20000, account_id: 'f-ag', paid_on: '2026-12-04', competence_on: '2026-12-03', receipt_path: 'r1/a.pdf' })
+    expect(u).not.toHaveProperty('status')
+    expect(u).not.toHaveProperty('id')
   })
 })
