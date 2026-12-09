@@ -8,9 +8,17 @@ export const MSG_MES_FECHADO = 'Esse mês está fechado. Peça à dona para reab
 export const MSG_SOCIO = 'Escolha o sócio desse lançamento.'
 export const MSG_ERRO = 'Não foi possível salvar. Tente de novo.'
 
+export const MSG_GRUPO_OUTRO = 'Esse grupo já é de outro restaurante.'
+export const MSG_SO_DONA_APROVA = 'Só a dona ou a Aprile aprovam.'
+export const MSG_CONTA_ANTES = 'Escolha a conta antes de aprovar.'
+
 export function mensagemErro(error: ErroApi | null | undefined): string {
   if (error?.code === 'FIN01') return MSG_MES_FECHADO
   if (error?.code === 'FIN02') return MSG_SOCIO
+  if (error?.code === 'FINB1') return MSG_GRUPO_OUTRO
+  if (error?.code === 'FINB2') return MSG_SO_DONA_APROVA
+  // Confirmado sem conta (check fin_entries_confirmado_com_conta); as outras checagens ficam na mensagem geral.
+  if (error?.code === '23514' && error.message?.includes('fin_entries_confirmado_com_conta')) return MSG_CONTA_ANTES
   return MSG_ERRO
 }
 
@@ -59,7 +67,7 @@ export interface Entrada {
   amount_cents: number
   description: string
   supplier: string | null
-  account_id: string
+  account_id: string | null
   partner_id: string | null
   competence_on: string
   due_on: string | null
@@ -275,3 +283,51 @@ export const salvarMes = (rid: string, month: string, patch: MesPatch) =>
 
 export const membrosAtivos = (rid: string) =>
   com<Array<{ id: string }>>((sb) => sb.from('members_public').select('id').eq('restaurant_id', rid).eq('active', true))
+
+export interface MensagemBot {
+  id: string
+  external_id: string
+  sender_name: string
+  sender_phone: string
+  kind: 'imagem' | 'pdf' | 'texto'
+  text: string
+  media_path: string | null
+  status: 'recebida' | 'lancada' | 'ignorada' | 'erro'
+  error: string | null
+  entry_id: string | null
+  duplicate_of: string | null
+  created_at: string
+}
+
+/** Fila do Conferir: lançamentos a conferir, do mais antigo para o mais novo. */
+export const filaConferir = (rid: string) =>
+  com<Entrada[]>((sb) => sb.from('fin_entries').select('*').eq('restaurant_id', rid).eq('status', 'a_conferir').order('created_at', { ascending: true }))
+
+/** Lançamentos por id (para o aviso de possível duplicado). */
+export const lancamentosPorId = (ids: string[]) =>
+  com<Entrada[]>((sb) => sb.from('fin_entries').select('*').in('id', ids))
+
+export const mensagensBot = (rid: string, desde: string) =>
+  com<MensagemBot[]>((sb) => sb.from('fin_bot_messages').select('*').eq('restaurant_id', rid).gte('created_at', desde).order('created_at', { ascending: true }))
+
+/** Mensagens do bot ligadas a estes lançamentos (sem limite de data). */
+export const mensagensDosLancamentos = (rid: string, entryIds: string[]) =>
+  com<MensagemBot[]>((sb) => sb.from('fin_bot_messages').select('*').eq('restaurant_id', rid).in('entry_id', entryIds).order('created_at', { ascending: false }))
+
+export const dispensarMensagem = (id: string) => com((sb) => sb.rpc('fin_bot_dismiss', { p_id: id }))
+
+export const contarConferir = (rid: string) =>
+  com<number>(async (sb) => {
+    const r = await sb.from('fin_entries').select('id', { count: 'exact', head: true }).eq('restaurant_id', rid).eq('status', 'a_conferir')
+    return { data: r.count ?? 0, error: r.error }
+  })
+
+export interface GrupoBot { group_jid: string; name: string; restaurant_id: string | null; linked_at: string | null }
+
+/** Grupos do WhatsApp que a RLS deixa ver: ligados aos restaurantes do suporte e os sem restaurante. */
+export const gruposBot = () =>
+  com<GrupoBot[]>((sb) => sb.from('fin_bot_groups').select('group_jid, name, restaurant_id, linked_at').order('created_at', { ascending: true }))
+export const ligarGrupo = (groupJid: string, rid: string) =>
+  com((sb) => sb.rpc('fin_bot_link_group', { p_group_jid: groupJid, rid }))
+export const desligarGrupo = (groupJid: string) =>
+  com((sb) => sb.rpc('fin_bot_unlink_group', { p_group_jid: groupJid }))

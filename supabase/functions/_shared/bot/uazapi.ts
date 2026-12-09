@@ -8,10 +8,10 @@ const MEDIA_TYPES = new Set([
 ])
 
 type Obj = Record<string, unknown>
-const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null
-const str = (v: unknown) => (typeof v === 'string' ? v : '')
+export const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null
+export const str = (v: unknown) => (typeof v === 'string' ? v : '')
 
-function digits(jid: string): string {
+export function digits(jid: string): string {
   return jid.split('@')[0].split(':')[0].replace(/\D/g, '')
 }
 
@@ -48,16 +48,26 @@ export interface UazapiClient {
   markRead(messageIds: string[]): Promise<void>
   instanceStatus(): Promise<'connected' | 'disconnected' | 'connecting'>
   connect(): Promise<{ status: 'connected' | 'connecting'; qrcode?: string }>
+  downloadMedia(messageId: string): Promise<{ bytes: Uint8Array; mimetype: string }>
+  react(chatId: string, messageId: string, emoji: string): Promise<void>
 }
+
+// Decodifica base64 (com ou sem prefixo `data:<mime>;base64,`) sem depender de Buffer.
+function decodeBase64(b64: string): Uint8Array {
+  const raw = atob(b64.replace(/^data:[^,]*;base64,/i, '').replace(/\s+/g, ''))
+  return Uint8Array.from(raw, (c) => c.charCodeAt(0))
+}
+
+const DOWNLOAD_TIMEOUT_MS = 30_000
 
 export function createUazapiClient(baseUrl: string, instanceToken: string, fetchFn: typeof fetch = fetch): UazapiClient {
   const base = baseUrl.replace(/\/+$/, '')
-  async function call(method: 'GET' | 'POST', path: string, body?: Obj): Promise<unknown> {
+  async function call(method: 'GET' | 'POST', path: string, body?: Obj, timeoutMs = 10_000): Promise<unknown> {
     const res = await fetchFn(base + path, {
       method,
       headers: { 'Content-Type': 'application/json', token: instanceToken },
       body: body ? JSON.stringify(body) : undefined,
-      signal: AbortSignal.timeout(10_000),
+      signal: AbortSignal.timeout(timeoutMs),
     })
     if (!res.ok) throw new Error(`uazapi ${path} respondeu ${res.status}`)
     return await res.json().catch(() => ({}))
@@ -70,6 +80,20 @@ export function createUazapiClient(baseUrl: string, instanceToken: string, fetch
     sendTyping: (to, ms) => post('/message/presence', { number: to, presence: 'composing', delay: ms }),
     // Rotas assumidas da uazapi v2; confirmar com a documentação da instância.
     markRead: (ids) => post('/message/markread', { id: ids }),
+    // Rotas e campos assumidos da uazapi v2; confirmar com a documentação da instância.
+    react: (chatId, messageId, emoji) => post('/message/react', { number: chatId, id: messageId, text: emoji }),
+    async downloadMedia(messageId) {
+      const r = await call('POST', '/message/download', { id: messageId, return_base64: true }, DOWNLOAD_TIMEOUT_MS)
+      const o = isObj(r) ? r : {}
+      const mimetype = str(o.mimetype)
+      const b64 = str(o.base64Data)
+      if (b64) return { bytes: decodeBase64(b64), mimetype }
+      const url = str(o.fileURL)
+      if (!url) throw new Error('uazapi /message/download sem base64Data nem fileURL')
+      const file = await fetchFn(url, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS) })
+      if (!file.ok) throw new Error(`download da mídia respondeu ${file.status}`)
+      return { bytes: new Uint8Array(await file.arrayBuffer()), mimetype: mimetype || file.headers.get('content-type') || '' }
+    },
     async instanceStatus() {
       const s = str(inner(await call('GET', '/instance/status')).status).toLowerCase()
       return s === 'connected' || s === 'connecting' ? s : 'disconnected'

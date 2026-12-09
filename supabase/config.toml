@@ -7,3 +7,6 @@ verify_jwt = false
 
 [functions.reservation-reminders]
 verify_jwt = false
+
+[functions.fin-bot-webhook]
+verify_jwt = false

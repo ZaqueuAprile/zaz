@@ -176,6 +176,29 @@ Atendente automático no WhatsApp de cada restaurante cliente. Desenho em
 - Antes de publicar, trocar `supabase/functions/_shared/bot/fixtures/uazapi-message.json` por
   mensagens reais capturadas e rodar os testes: os nomes de campo da uazapi foram assumidos.
 
+### Hub Aprile — bot de comprovantes
+
+Bot de um número de WhatsApp único que lê fotos, PDFs e textos de pagamento nos grupos dos restaurantes e cria
+lançamentos `a_conferir` em Finanças (nunca confirmados). Desenho em
+`docs/superpowers/specs/2026-12-09-bot-comprovantes-design.md`.
+
+- Código: `supabase/functions/_shared/finbot/` (lógica testada no Node) e
+  `supabase/functions/fin-bot-webhook/index.ts` (entrada da Edge Function).
+- Publicar: `npx supabase db push`, depois
+  `npx supabase secrets set UAZAPI_BASE_URL=https://<sub>.uazapi.com FIN_BOT_INSTANCE_TOKEN=<token da instância> FIN_BOT_WEBHOOK_SECRET=<segredo longo> ANTHROPIC_API_KEY=...`
+  (`FIN_BOT_MODEL` troca o modelo; padrão `claude-sonnet-5-5`) e
+  `npx supabase functions deploy fin-bot-webhook --no-verify-jwt`. `SUPABASE_URL` e
+  `SUPABASE_SERVICE_ROLE_KEY` o Supabase já injeta. Nada disso vai para o app nem para o repositório.
+- Webhook: na uazapi, apontar a instância do bot para
+  `https://<projeto>.functions.supabase.co/fin-bot-webhook?k=<FIN_BOT_WEBHOOK_SECRET>`, só com o evento de
+  mensagens, e marcar para ignorar mensagens enviadas pelo próprio número.
+- Grupos: adicionar o número do bot ao grupo de WhatsApp de cada restaurante. A primeira mensagem do grupo o
+  cadastra sem restaurante (o bot não faz nada ainda).
+- Ligar o grupo: no app, em Finanças, Configurar, escolher o restaurante do grupo que apareceu e ativá-lo.
+  Só então o bot lê as mensagens: reage com ✅ quando lança e ❓ quando não consegue.
+- Os comprovantes ficam no bucket `fin-comprovantes`, em `<restaurante>/bot/<id da mensagem>.<ext>`
+  (imagem jpeg, png ou webp, ou PDF, até 10 MB). O conteúdo das mensagens não vai para o log.
+
 ### Hub Aprile (app)
 
 App web do restaurante (login, Equipe e, depois, Bot e Reservas), publicado em

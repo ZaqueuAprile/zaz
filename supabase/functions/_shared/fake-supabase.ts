@@ -37,6 +37,19 @@ export class FakeSupabase {
     return Promise.resolve(this.authResults[fn] ?? fallback)
   }
 
+  /** Uploads feitos pelo storage falso (bucket, caminho, tipo, opções). */
+  uploads: Array<{ bucket: string; path: string; bytes: Uint8Array; options: Row }> = []
+  uploadError: Err | null = null
+  storage = {
+    from: (bucket: string) => ({
+      upload: async (path: string, bytes: Uint8Array, options: Row) => {
+        if (this.uploadError) return { data: null, error: this.uploadError }
+        this.uploads.push({ bucket, path, bytes, options })
+        return { data: { path }, error: null }
+      },
+    }),
+  }
+
   auth = {
     getUser: (jwt?: string) => this.authCall('getUser', [jwt], { data: { user: null }, error: { message: 'invalid JWT' } }),
     admin: {
@@ -59,6 +72,8 @@ class FakeQuery implements PromiseLike<FakeResult> {
   private countHead = false
   private mode: 'many' | 'maybe' | 'one' = 'many'
   private orderBy: string | null = null
+  private limitTo: number | null = null
+  private desc = false
 
   constructor(private db: FakeSupabase, private table: string) {}
 
@@ -81,6 +96,17 @@ class FakeQuery implements PromiseLike<FakeResult> {
     this.filters.push((r) => vs.includes(r[c]))
     return this
   }
+  neq(c: string, v: unknown): this {
+    this.filterDesc.push(`${c}=neq.${String(v)}`)
+    this.filters.push((r) => r[c] !== v)
+    return this
+  }
+  lte(c: string, v: string): this {
+    this.filterDesc.push(`${c}=lte.${v}`)
+    this.filters.push((r) => r[c] != null && String(r[c]) <= v)
+    return this
+  }
+  limit(n: number): this { this.limitTo = n; return this }
   gte(c: string, v: string): this {
     this.filterDesc.push(`${c}=gte.${v}`)
     this.filters.push((r) => r[c] != null && String(r[c]) >= v)
@@ -92,7 +118,7 @@ class FakeQuery implements PromiseLike<FakeResult> {
     this.filters.push((r) => r[c] != null)
     return this
   }
-  order(c: string, _opts?: { ascending?: boolean }): this { this.orderBy = c; return this }
+  order(c: string, opts?: { ascending?: boolean }): this { this.orderBy = c; this.desc = opts?.ascending === false; return this }
   maybeSingle(): this { this.mode = 'maybe'; return this }
   single(): this { this.mode = 'one'; return this }
 
@@ -122,8 +148,9 @@ class FakeQuery implements PromiseLike<FakeResult> {
     if (this.op !== 'select' && !this.returning) return { data: null, error: null }
     if (this.orderBy) {
       const k = this.orderBy
-      out = [...out].sort((a, b) => String(a[k]).localeCompare(String(b[k])))
+      out = [...out].sort((a, b) => (this.desc ? -1 : 1) * String(a[k]).localeCompare(String(b[k])))
     }
+    if (this.limitTo !== null) out = out.slice(0, this.limitTo)
     const data = out.map((r) => (this.cols ? Object.fromEntries(this.cols.map((c) => [c, r[c]])) : { ...r }))
     if (this.mode === 'maybe') {
       return data.length > 1 ? { data: null, error: { message: 'mais de uma linha' } } : { data: data[0] ?? null, error: null }

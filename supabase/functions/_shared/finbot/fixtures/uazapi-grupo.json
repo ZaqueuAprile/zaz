@@ -1,0 +1,178 @@
+{
+  "_origem": "suposição pelo formato da uazapi v2; trocar por uma captura real antes de publicar",
+  "imagem": {
+    "EventType": "messages",
+    "instanceName": "rest-centro",
+    "owner": "5573988887777",
+    "token": "tok-centro",
+    "message": {
+      "chatid": "120363000000000001@g.us",
+      "sender": "5573999990000@s.whatsapp.net",
+      "senderName": "Maria",
+      "messageid": "3EB0IMG0001",
+      "messageType": "ImageMessage",
+      "text": "Pix do fornecedor",
+      "fromMe": false,
+      "wasSentByApi": false,
+      "isGroup": true,
+      "messageTimestamp": 1763640000000,
+      "groupName": "Comprovantes Centro",
+      "content": {
+        "mimetype": "image/jpeg",
+        "caption": "Pix do fornecedor"
+      }
+    }
+  },
+  "pdf": {
+    "EventType": "messages",
+    "instanceName": "rest-centro",
+    "owner": "5573988887777",
+    "token": "tok-centro",
+    "message": {
+      "chatid": "120363000000000001@g.us",
+      "sender": "5573999990000@s.whatsapp.net",
+      "senderName": "Maria",
+      "messageid": "3EB0PDF0001",
+      "messageType": "DocumentMessage",
+      "text": "",
+      "fromMe": false,
+      "wasSentByApi": false,
+      "isGroup": true,
+      "messageTimestamp": 1763640000000,
+      "groupName": "Comprovantes Centro",
+      "content": {
+        "mimetype": "application/pdf",
+        "fileName": "boleto.pdf",
+        "caption": "Boleto luz"
+      }
+    }
+  },
+  "texto": {
+    "EventType": "messages",
+    "instanceName": "rest-centro",
+    "owner": "5573988887777",
+    "token": "tok-centro",
+    "message": {
+      "chatid": "120363000000000001@g.us",
+      "sender": "5573999990000@s.whatsapp.net",
+      "senderName": "Maria",
+      "messageid": "3EB0TXT0001",
+      "messageType": "Conversation",
+      "text": "pago o gás",
+      "fromMe": false,
+      "wasSentByApi": false,
+      "isGroup": true,
+      "messageTimestamp": 1763640000000,
+      "groupName": "Comprovantes Centro"
+    }
+  },
+  "audio": {
+    "EventType": "messages",
+    "instanceName": "rest-centro",
+    "owner": "5573988887777",
+    "token": "tok-centro",
+    "message": {
+      "chatid": "120363000000000001@g.us",
+      "sender": "5573999990000@s.whatsapp.net",
+      "senderName": "Maria",
+      "messageid": "3EB0AUD0001",
+      "messageType": "AudioMessage",
+      "text": "",
+      "fromMe": false,
+      "wasSentByApi": false,
+      "isGroup": true,
+      "messageTimestamp": 1763640000000,
+      "groupName": "Comprovantes Centro",
+      "content": {
+        "mimetype": "audio/ogg; codecs=opus"
+      }
+    }
+  },
+  "docx": {
+    "EventType": "messages",
+    "instanceName": "rest-centro",
+    "owner": "5573988887777",
+    "token": "tok-centro",
+    "message": {
+      "chatid": "120363000000000001@g.us",
+      "sender": "5573999990000@s.whatsapp.net",
+      "senderName": "Maria",
+      "messageid": "3EB0DOC0001",
+      "messageType": "DocumentMessage",
+      "text": "",
+      "fromMe": false,
+      "wasSentByApi": false,
+      "isGroup": true,
+      "messageTimestamp": 1763640000000,
+      "groupName": "Comprovantes Centro",
+      "content": {
+        "mimetype": "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+        "fileName": "planilha.docx"
+      }
+    }
+  },
+  "doProprioNumero": {
+    "EventType": "messages",
+    "instanceName": "rest-centro",
+    "owner": "5573988887777",
+    "token": "tok-centro",
+    "message": {
+      "chatid": "120363000000000001@g.us",
+      "sender": "5573988887777@s.whatsapp.net",
+      "senderName": "Maria",
+      "messageid": "3EB0ME00001",
+      "messageType": "ImageMessage",
+      "text": "",
+      "fromMe": true,
+      "wasSentByApi": false,
+      "isGroup": true,
+      "messageTimestamp": 1763640000000,
+      "groupName": "Comprovantes Centro",
+      "content": {
+        "mimetype": "image/png"
+      }
+    }
+  },
+  "privado": {
+    "EventType": "messages",
+    "instanceName": "rest-centro",
+    "owner": "5573988887777",
+    "token": "tok-centro",
+    "message": {
+      "chatid": "5573999990000@s.whatsapp.net",
+      "sender": "5573999990000@s.whatsapp.net",
+      "senderName": "Maria",
+      "messageid": "3EB0PRV0001",
+      "messageType": "ImageMessage",
+      "text": "",
+      "fromMe": false,
+      "wasSentByApi": false,
+      "isGroup": false,
+      "messageTimestamp": 1763640000000,
+      "content": {
+        "mimetype": "image/jpeg"
+      }
+    }
+  },
+  "status": {
+    "EventType": "messages",
+    "instanceName": "rest-centro",
+    "owner": "5573988887777",
+    "token": "tok-centro",
+    "message": {
+      "chatid": "status@broadcast",
+      "sender": "5573999990000@s.whatsapp.net",
+      "senderName": "Maria",
+      "messageid": "3EB0STS0001",
+      "messageType": "ImageMessage",
+      "text": "",
+      "fromMe": false,
+      "wasSentByApi": false,
+      "isGroup": false,
+      "messageTimestamp": 1763640000000,
+      "content": {
+        "mimetype": "image/jpeg"
+      }
+    }
+  }
+}

@@ -118,6 +118,10 @@ input,select{padding:10px 12px;border:1px solid var(--line);border-radius:8px;ba
 .livro-tabela .saida{color:var(--bad)}
 .livro-tabela tr.a-conferir{background:var(--sand)}
 .livro-editar{margin-top:10px;min-width:260px}
+.conferir{display:flex;flex-direction:column;gap:16px}
+.conferir-item{display:flex;flex-direction:column;gap:10px;padding:14px;border:1px solid var(--sand);border-radius:12px}
+.conferir-foto{display:block;max-width:100%;max-height:160px;border-radius:8px}
+.aviso{color:var(--bad);font-size:14px;margin:0}
 .vendas{display:flex;flex-direction:column;gap:12px;min-width:0}
 .vendas-form{display:flex;flex-direction:column;gap:12px}
 .vendas-form label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:var(--muted);min-width:0}

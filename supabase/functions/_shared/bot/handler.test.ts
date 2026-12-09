@@ -42,6 +42,8 @@ function deps(): Deps {
       markRead: async (ids) => { marked.push(ids); await markReadImpl() },
       instanceStatus: async () => 'connected',
       connect: async () => ({ status: 'connected' }),
+      downloadMedia: async () => { throw new Error('não usado') },
+      react: async () => {},
     }),
     brain: async () => { brainCalls++; return brainImpl() },
     now: () => now,
@@ -194,6 +196,8 @@ describe('correções da revisão', () => {
       markRead: async () => {},
       instanceStatus: async () => 'connected',
       connect: async () => ({ status: 'connected' }),
+      downloadMedia: async () => { throw new Error('não usado') },
+      react: async () => {},
     })
     const res = await handleWebhook(d, body())
     expect(res).toEqual({ status: 200, outcome: 'failure' })
