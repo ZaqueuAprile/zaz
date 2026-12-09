@@ -27,12 +27,14 @@ function proximoMes(data: string): string {
   return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`
 }
 
-export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo, editar, onCancelar, admin = false, comprovante }: {
+export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo, editar, onCancelar, admin = false, comprovante, onAlterado }: {
   rid: string; timezone?: string; onSalvo?: () => void; editar?: Entrada; onCancelar?: () => void
   /** Dona/suporte: só elas criam despesa fixa ("Repetir todo mês"). */
   admin?: boolean
   /** Caminho de um comprovante que já está no bucket (ex.: foto recebida pelo bot); usado quando nenhum arquivo é enviado. */
   comprovante?: string
+  /** Avisa quando o formulário tem alterações ainda não salvas (true) ou foi salvo (false). */
+  onAlterado?: (sujo: boolean) => void
 }) {
   const [folhas, setFolhas] = useState<Folha[]>([])
   const [listaSocios, setListaSocios] = useState<Socio[]>([])
@@ -131,6 +133,7 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo, editar, o
       })
       if (r.error) return setErro(mensagemErro(r.error))
       if (editar) {
+        onAlterado?.(false)
         onSalvo?.()
         return
       }
@@ -155,12 +158,12 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo, editar, o
   }
 
   return (
-    <form className="lancar" onSubmit={(e) => void enviar(e)} onChange={() => setOk(null)} noValidate>
+    <form className="lancar" onSubmit={(e) => void enviar(e)} onChange={() => { setOk(null); onAlterado?.(true) }} noValidate>
       {falhouCarga && <p className="erro" role="alert">Não foi possível carregar as contas.</p>}
       <div className="seg" role="group" aria-label="Tipo">
         {(['saida', 'entrada'] as const).map((k) => (
           <button key={k} type="button" className={kind === k ? 'on' : ''} aria-pressed={kind === k}
-            onClick={() => { setOk(null); setKind(k); if (k === 'entrada') setRepetir(false) }}>{k === 'saida' ? 'Saída' : 'Entrada'}</button>
+            onClick={() => { setOk(null); onAlterado?.(true); setKind(k); if (k === 'entrada') setRepetir(false) }}>{k === 'saida' ? 'Saída' : 'Entrada'}</button>
         ))}
       </div>
       <label>Valor<input inputMode="decimal" autoComplete="off" placeholder="0,00" value={valor} onChange={(e) => setValor(e.target.value)} /></label>

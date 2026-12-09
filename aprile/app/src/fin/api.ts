@@ -302,6 +302,10 @@ export const lancamentosPorId = (ids: string[]) =>
 export const mensagensBot = (rid: string, desde: string) =>
   com<MensagemBot[]>((sb) => sb.from('fin_bot_messages').select('*').eq('restaurant_id', rid).gte('created_at', desde).order('created_at', { ascending: true }))
 
+/** Mensagens do bot ligadas a estes lançamentos (sem limite de data). */
+export const mensagensDosLancamentos = (rid: string, entryIds: string[]) =>
+  com<MensagemBot[]>((sb) => sb.from('fin_bot_messages').select('*').eq('restaurant_id', rid).in('entry_id', entryIds))
+
 export const dispensarMensagem = (id: string) => com((sb) => sb.rpc('fin_bot_dismiss', { p_id: id }))
 
 export const contarConferir = (rid: string) =>

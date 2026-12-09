@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   mensagens: [] as Array<Record<string, unknown>>,
   updates: [] as Array<{ t: string; row: Record<string, unknown> }>,
   inserts: [] as Array<{ t: string; row: Record<string, unknown> }>,
+  originaisErro: false,
   rpc: vi.fn(),
   signed: vi.fn(),
 }))
@@ -29,7 +30,7 @@ function builder(t: string) {
     if (op === 'insert') r = { data: { id: 'novo' }, error: null }
     else if (op === 'update') r = { data: null, error: null }
     else if (t === 'fin_accounts') r = { data: CONTAS, error: null }
-    else if (t === 'fin_entries') r = { data: porId ? h.originais : h.fila, error: null }
+    else if (t === 'fin_entries') r = porId && h.originaisErro ? { data: null, error: { message: 'x' } } : { data: porId ? h.originais : h.fila, error: null }
     else if (t === 'fin_bot_messages') r = { data: h.mensagens, error: null }
     return Promise.resolve(r).then(res, rej)
   }
@@ -66,6 +67,7 @@ const abrir = (onMudou = vi.fn()) => {
 beforeEach(() => {
   h.fila = [ENTRADA]
   h.originais = []
+  h.originaisErro = false
   h.mensagens = [MSG]
   h.updates = []
   h.inserts = []
@@ -121,6 +123,27 @@ describe('Conferir', () => {
     h.originais = [{ ...ENTRADA, id: 'e0', description: 'Sabesp', amount_cents: 4590, competence_on: '2026-12-05', status: 'confirmado' }]
     abrir()
     expect(await screen.findByText('Parece repetido de Sabesp (R$ 45,90, 05/12)')).toBeTruthy()
+  })
+
+  it('avisa quando não consegue checar repetidos', async () => {
+    h.mensagens = [{ ...MSG, duplicate_of: 'e0' }]
+    h.originaisErro = true
+    abrir()
+    expect(await screen.findByText('Não foi possível checar repetidos.')).toBeTruthy()
+  })
+
+  it('com alterações não salvas o Aprovar fica desabilitado até salvar', async () => {
+    abrir()
+    await screen.findByAltText('Comprovante')
+    const aprovar = screen.getByRole('button', { name: 'Aprovar' }) as HTMLButtonElement
+    expect(aprovar.disabled).toBe(false)
+    await screen.findByRole('option', { name: /Conta de água/ })
+    fireEvent.change(screen.getByLabelText('Valor'), { target: { value: '99,00' } })
+    expect(aprovar.disabled).toBe(true)
+    expect(screen.getByText('Salve antes de aprovar')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(screen.queryByText('Salve antes de aprovar')).toBeNull())
+    expect((screen.getByRole('button', { name: 'Aprovar' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
   it('lista Não lançados: erro e recebida antiga, sem a recebida recente', async () => {

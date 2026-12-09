@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  aprovarLancamento, descartarLancamento, dispensarMensagem, filaConferir, lancamentosPorId, mensagemErro, mensagensBot,
+  aprovarLancamento, descartarLancamento, dispensarMensagem, filaConferir, lancamentosPorId, mensagemErro, mensagensBot, mensagensDosLancamentos,
   urlComprovante, type Entrada, type MensagemBot,
 } from '../../fin/api'
 import { formatBRL } from '../../fin/money'
@@ -47,7 +47,10 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
 }) {
   const [fila, setFila] = useState<Entrada[]>([])
   const [mensagens, setMensagens] = useState<MensagemBot[]>([])
+  const [daFila, setDaFila] = useState<MensagemBot[]>([])
   const [originais, setOriginais] = useState<Map<string, Entrada>>(new Map())
+  const [originaisFalhou, setOriginaisFalhou] = useState(false)
+  const [sujos, setSujos] = useState<Set<string>>(new Set())
   const [carregando, setCarregando] = useState(true)
   const [falhou, setFalhou] = useState(false)
   const [ocupado, setOcupado] = useState<string | null>(null)
@@ -62,10 +65,15 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
       const desde = new Date(agora().getTime() - 30 * DIA_MS).toISOString()
       const [f, m] = await Promise.all([filaConferir(rid), mensagensBot(rid, desde)])
       const msgs = m.data ?? []
-      const ids = [...new Set(msgs.filter((x) => x.entry_id && x.duplicate_of).map((x) => x.duplicate_of as string))]
+      const idsFila = (f.data ?? []).map((e) => e.id)
+      const md = idsFila.length ? await mensagensDosLancamentos(rid, idsFila) : null
+      const ids = [...new Set((md?.data ?? []).filter((x) => x.duplicate_of).map((x) => x.duplicate_of as string))]
       const o = ids.length ? await lancamentosPorId(ids) : null
       if (!vivo) return
-      setFalhou(!!f.error || !!m.error)
+      setDaFila(md?.data ?? [])
+      setOriginaisFalhou(!!o?.error)
+      setSujos(new Set())
+      setFalhou(!!f.error || !!m.error || !!md?.error)
       setFila(f.data ?? [])
       setMensagens(msgs)
       setOriginais(new Map((o?.data ?? []).map((e) => [e.id, e])))
@@ -76,7 +84,7 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rid, versao])
 
-  const porEntrada = useMemo(() => new Map(mensagens.filter((m) => m.entry_id).map((m) => [m.entry_id as string, m])), [mensagens])
+  const porEntrada = useMemo(() => new Map(daFila.filter((m) => m.entry_id).map((m) => [m.entry_id as string, m])), [daFila])
   const naoLancados = useMemo(() => {
     const limite = agora().getTime() - DEZ_MIN_MS
     return mensagens
@@ -112,12 +120,14 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
           <article key={e.id} className="conferir-item" aria-label={e.description || 'Lançamento'}>
             {e.receipt_path && <Miniatura path={e.receipt_path} />}
             {msg && <p className="muted">Enviado por {msg.sender_name || msg.sender_phone} em {quando(msg.created_at, timezone)}</p>}
+            {msg?.duplicate_of && !orig && originaisFalhou && <p className="muted">Não foi possível checar repetidos.</p>}
             {orig && <p className="aviso" role="status">Parece repetido de {orig.description} ({formatBRL(orig.amount_cents)}, {diaMes(orig.competence_on)})</p>}
-            <Lancar rid={rid} timezone={timezone} editar={e} onSalvo={recarregar} />
+            <Lancar rid={rid} timezone={timezone} editar={e} onSalvo={recarregar}
+              onAlterado={(sujo) => setSujos((x) => { const n = new Set(x); if (sujo) n.add(e.id); else n.delete(e.id); return n })} />
             {erros[e.id] && <p className="erro" role="alert">{erros[e.id]}</p>}
             <div className="acoes">
-              <button type="button" className="btn" disabled={ocupado === e.id || !e.account_id} onClick={() => void executar(e.id, () => aprovarLancamento(e.id, userId), true)}>Aprovar</button>
-              {!e.account_id && <span className="muted">Escolha a conta</span>}
+              <button type="button" className="btn" disabled={ocupado === e.id || !e.account_id || sujos.has(e.id)} onClick={() => void executar(e.id, () => aprovarLancamento(e.id, userId), true)}>Aprovar</button>
+              {sujos.has(e.id) ? <span className="muted">Salve antes de aprovar</span> : !e.account_id && <span className="muted">Escolha a conta</span>}
               <button type="button" className="btn-line perigo-txt" disabled={ocupado === e.id} onClick={() => void executar(e.id, () => descartarLancamento(e.id), true)}>Descartar</button>
             </div>
           </article>
@@ -138,7 +148,7 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
                   onSalvo={() => { setLancando(null); void executar(m.id, () => dispensarMensagem(m.id), false) }} />
               ) : (
                 <div className="acoes">
-                  <button type="button" className="btn-line" onClick={() => setLancando(m.id)}>Lançar à mão</button>
+                  <button type="button" className="btn-line" disabled={ocupado === m.id} onClick={() => setLancando(m.id)}>Lançar à mão</button>
                   <button type="button" className="btn-line" disabled={ocupado === m.id} onClick={() => void executar(m.id, () => dispensarMensagem(m.id), false)}>Dispensar</button>
                 </div>
               )}
