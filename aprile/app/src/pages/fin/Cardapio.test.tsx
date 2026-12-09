@@ -9,6 +9,9 @@ const h = vi.hoisted(() => ({
   custos: [] as Record<string, unknown>[],
   custosErro: false,
   salvarLinhas: vi.fn(),
+  insert: vi.fn(),
+  insertErro: false,
+  semPreco: false,
 }))
 
 const P = (price: number, cost: number | null) => [{ item_id: 'x', since: '2026-01-01', price_cents: price, cost_cents: cost }]
@@ -25,6 +28,13 @@ function tabela(t: string) {
   const b: Record<string, unknown> = {}
   for (const m of ['select', 'eq', 'order']) b[m] = () => b
   b.upsert = (v: unknown, o: unknown) => { h.upsert(t, v, o); return Promise.resolve({ data: null, error: null }) }
+  b.insert = (v: unknown) => {
+    h.insert(t, v)
+    const r = { data: t === 'menu_items' ? { id: 'novo' } : null, error: h.insertErro && t === 'menu_item_prices' ? { message: 'x' } : null }
+    const x: Record<string, unknown> = { select: () => ({ maybeSingle: () => Promise.resolve(r) }) }
+    x.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => Promise.resolve(r).then(res, rej)
+    return x
+  }
   b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
     Promise.resolve(h.erro ? { data: null, error: { message: 'x' } } : { data: t === 'menu_items' ? ITENS : t === 'menu_sales' ? h.vendas : null, error: null }).then(res, rej)
   return b
@@ -48,6 +58,7 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-09-15T15:00:00Z'))
   h.erro = false
+  h.insertErro = false
   h.custosErro = false
   h.custos = [
     { tipo: 'prato', id: 'a', nome: 'Estrela1', custo: 1120, completo: true, faltando: null },
@@ -141,7 +152,7 @@ describe('Cardapio', () => {
   })
 
   describe('ficha técnica (admin)', () => {
-    const linhaDe = async (nome: string) => (await screen.findByRole('button', { name: `Editar ${nome}` })).closest('tr')!
+    const linhaDe = async (nome: string) => (await screen.findByRole('button', { name: `Ficha técnica de ${nome}` })).closest('tr')!
 
     it('mostra o custo pela ficha com a diferença %', async () => {
       render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
@@ -154,12 +165,41 @@ describe('Cardapio', () => {
       render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
       const l = await linhaDe('Semcusto1')
       await waitFor(() => expect(l.textContent).toContain('R$ 8,00'))
-      expect(l.textContent).not.toContain('%R')
       expect(within(l).queryByText(/[+-]\d+%/)).toBeNull()
+    })
+
+    it('custo registrado 0 não mostra %', async () => {
+      const precos = ITENS[0].menu_item_prices
+      ITENS[0].menu_item_prices = P(5000, 0)
+      try {
+        render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+        const l = await linhaDe('Estrela1')
+        await waitFor(() => expect(l.textContent).toContain('R$ 11,20'))
+        expect(within(l).queryByText(/[+-]\d+%/)).toBeNull()
+      } finally { ITENS[0].menu_item_prices = precos }
+    })
+
+    it('sem preço vigente não oferece Atualizar custo', async () => {
+      const precos = ITENS[0].menu_item_prices
+      ITENS[0].menu_item_prices = [{ item_id: 'a', since: '2026-12-01', price_cents: 5000, cost_cents: 1000 }]
+      try {
+        render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+        const l = await linhaDe('Estrela1')
+        await waitFor(() => expect(l.textContent).toContain('R$ 11,20'))
+        expect(within(l).queryByRole('button', { name: /Atualizar custo/ })).toBeNull()
+      } finally { ITENS[0].menu_item_prices = precos }
     })
 
     it('prato sem linhas mostra sem ficha', async () => {
       render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+      const l = await linhaDe('Cao1')
+      await waitFor(() => expect(l.textContent).toContain('sem ficha'))
+    })
+
+    it('sem vendas ainda lista os pratos com Ficha técnica e sem ficha', async () => {
+      h.vendas = []
+      render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+      expect(await screen.findByText('Ainda não há vendas de produtos. Importar produtos do Saipos: em breve')).toBeTruthy()
       const l = await linhaDe('Cao1')
       await waitFor(() => expect(l.textContent).toContain('sem ficha'))
     })
@@ -196,19 +236,57 @@ describe('Cardapio', () => {
       expect(h.salvarLinhas.mock.calls[0][2]).toEqual([{ insumoId: 'i1', quantidade: 100, fatorCorrecao: 1, ordem: 0 }])
     })
 
-    it('falha ao carregar as fichas não derruba a tabela', async () => {
+    it('falha ao carregar as fichas avisa e não derruba a tabela', async () => {
       h.custosErro = true
       render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
-      expect(await screen.findByText('Não foi possível carregar as fichas técnicas.')).toBeTruthy()
+      const aviso = await screen.findByText('Não foi possível carregar as fichas técnicas.')
+      expect(aviso.getAttribute('role')).toBe('alert')
       expect(screen.getByRole('button', { name: 'Editar Estrela1' })).toBeTruthy()
     })
 
-    it('gerente não vê a coluna nem os botões da ficha', async () => {
+    it('Novo prato cria o prato e o primeiro preço com data de hoje', async () => {
+      render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Novo prato' }))
+      fireEvent.change(screen.getByLabelText('Nome do prato'), { target: { value: ' Lasanha ' } })
+      fireEvent.change(screen.getByLabelText('Categoria', { selector: 'input' }), { target: { value: 'massas' } })
+      fireEvent.change(screen.getByLabelText('Preço de venda'), { target: { value: '42,50' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Salvar prato' }))
+      await waitFor(() => expect(h.insert).toHaveBeenCalledTimes(2))
+      expect(h.insert.mock.calls[0]).toEqual(['menu_items', { restaurant_id: 'r1', name: 'Lasanha', category: 'massas', active: true }])
+      expect(h.insert.mock.calls[1]).toEqual(['menu_item_prices', { item_id: 'novo', since: '2026-09-15', price_cents: 4250, cost_cents: null }])
+    })
+
+    it('Novo prato recusa nome ou categoria vazios e preço inválido', async () => {
+      render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Novo prato' }))
+      fireEvent.change(screen.getByLabelText('Preço de venda'), { target: { value: '10' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Salvar prato' }))
+      expect(await screen.findByText('Informe nome, categoria e um preço válido.')).toBeTruthy()
+      fireEvent.change(screen.getByLabelText('Nome do prato'), { target: { value: 'X' } })
+      fireEvent.change(screen.getByLabelText('Categoria', { selector: 'input' }), { target: { value: 'c' } })
+      fireEvent.change(screen.getByLabelText('Preço de venda'), { target: { value: 'abc' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Salvar prato' }))
+      expect(h.insert).not.toHaveBeenCalled()
+    })
+
+    it('Novo prato mostra o erro se o preço falhar', async () => {
+      h.insertErro = true
+      render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+      fireEvent.click(await screen.findByRole('button', { name: 'Novo prato' }))
+      fireEvent.change(screen.getByLabelText('Nome do prato'), { target: { value: 'X' } })
+      fireEvent.change(screen.getByLabelText('Categoria', { selector: 'input' }), { target: { value: 'c' } })
+      fireEvent.change(screen.getByLabelText('Preço de venda'), { target: { value: '10' } })
+      fireEvent.click(screen.getByRole('button', { name: 'Salvar prato' }))
+      expect(await screen.findByRole('alert')).toBeTruthy()
+    })
+
+    it('gerente não vê a seção, a coluna nem os botões da ficha', async () => {
       render(<Cardapio rid="r1" timezone="America/Bahia" admin={false} />)
       await screen.findByRole('region', { name: 'Estrela' })
-      expect(screen.queryByText('Ficha')).toBeNull()
+      expect(screen.queryByText('Fichas técnicas')).toBeNull()
       expect(screen.queryByRole('button', { name: /Ficha técnica/ })).toBeNull()
       expect(screen.queryByRole('button', { name: /Atualizar custo/ })).toBeNull()
+      expect(screen.queryByRole('button', { name: 'Novo prato' })).toBeNull()
       expect(screen.queryByText('sem ficha')).toBeNull()
     })
   })
