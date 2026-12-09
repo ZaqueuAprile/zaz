@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 import { criarLeitor, LEITURA_TOOL, pareceSerPagamento, validarLeitura } from './leitura.ts'
 
 describe('pareceSerPagamento', () => {
-  it.each(['paguei o gás R$ 120', 'pix 350,00 peixaria', 'boleto vence dia 15 - 1.234,56', 'NF recebida R$ 80'])('verdadeiro: %s', (t) => {
+  it.each(['paguei o gás R$ 120', 'pix 350,00 peixaria', 'boleto vence dia 15 - 1.234,56', 'NF recebida R$ 80', 'transferência de 1.200,00', 'depósito R$ 300'])('verdadeiro: %s', (t) => {
     expect(pareceSerPagamento(t)).toBe(true)
   })
   it.each(['bom dia pessoal', 'pix', 'chegaram 30 kg', 'R$ 50'])('falso: %s', (t) => {
@@ -18,7 +18,7 @@ describe('validarLeitura', () => {
     expect(validarLeitura({ valor_centavos: 123.6 }, hoje).amountCents).toBe(124)
   })
   it('valor inválido vira null', () => {
-    for (const v of [-1, 0, 'abc', NaN, Infinity, null, undefined]) {
+    for (const v of [-1, 0, 1e300, 'abc', NaN, Infinity, null, undefined]) {
       expect(validarLeitura({ valor_centavos: v }, hoje).amountCents).toBeNull()
     }
   })
@@ -80,8 +80,19 @@ describe('criarLeitor', () => {
   it('PDF vira bloco document', async () => {
     const { client, calls } = fakeClient([toolUse])
     await criarLeitor(client, 'm')({ media: { bytes: new Uint8Array([1]), mimetype: 'application/pdf' }, texto: '', hoje: '2026-12-09' })
+    expect(calls[0].p.messages[0].content).toHaveLength(1)
     expect(calls[0].p.messages[0].content[0].type).toBe('document')
     expect(calls[0].p.messages[0].content[0].source.media_type).toBe('application/pdf')
+  })
+  it('imagem sem legenda não manda bloco de texto vazio', async () => {
+    const { client, calls } = fakeClient([toolUse])
+    await criarLeitor(client, 'm')({ media: { bytes: new Uint8Array([1]), mimetype: 'image/png' }, texto: '  ', hoje: '2026-12-09' })
+    expect(calls[0].p.messages[0].content).toHaveLength(1)
+  })
+  it('sem mídia e sem texto lança', async () => {
+    const { client, calls } = fakeClient([toolUse])
+    await expect(criarLeitor(client, 'm')({ texto: '', hoje: '2026-12-09' })).rejects.toThrow()
+    expect(calls).toHaveLength(0)
   })
   it('só texto sem mídia', async () => {
     const { client, calls } = fakeClient([toolUse])

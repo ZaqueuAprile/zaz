@@ -66,7 +66,7 @@ export function validarLeitura(raw: unknown, hoje: string): Leitura {
   return {
     financeiro: o.e_financeiro === true,
     kind: o.tipo === 'entrada' ? 'entrada' : 'saida',
-    amountCents: valor !== null && valor > 0 ? valor : null,
+    amountCents: valor !== null && valor > 0 && Number.isSafeInteger(valor) ? valor : null,
     data: dataValida(o.data, hoje),
     vencimento: dataValida(o.vencimento, hoje),
     pago: o.pago === true,
@@ -108,7 +108,8 @@ export function criarLeitor(anthropic: Anthropic, model: string): Leitor {
         ? { type: 'document', source: { type: 'base64', media_type: 'application/pdf', data } }
         : { type: 'image', source: { type: 'base64', media_type: media.mimetype as 'image/jpeg', data } })
     }
-    content.push({ type: 'text', text: texto })
+    if (texto.trim()) content.push({ type: 'text', text: texto })
+    if (content.length === 0) throw new Error('Nada para ler: sem mídia e sem texto')
     const response = await anthropic.messages.create({
       model,
       max_tokens: 1024,
