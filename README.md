@@ -199,6 +199,24 @@ lançamentos `a_conferir` em Finanças (nunca confirmados). Desenho em
 - Os comprovantes ficam no bucket `fin-comprovantes`, em `<restaurante>/bot/<id da mensagem>.<ext>`
   (imagem jpeg, png ou webp, ou PDF, até 10 MB). O conteúdo das mensagens não vai para o log.
 
+### Hub Aprile — notas da SEFAZ
+
+Notas fiscais de compra (NF-e) que entram em Finanças como lançamentos `a_conferir` (nunca confirmados).
+Desenho em `docs/superpowers/specs/2026-12-10-notas-sefaz-design.md`. Esta parte cobre o envio de XML pelo
+Hub; o certificado e a busca automática na SEFAZ entram nas próximas etapas.
+
+- Código: `supabase/functions/_shared/nfe/` (lógica testada no Node) e
+  `supabase/functions/fin-nfe-xml/index.ts` (entrada da Edge Function).
+- Publicar: `npx supabase db push` e `npx supabase functions deploy fin-nfe-xml` (exige login, JWT, o padrão).
+  Variáveis: `HUB_ORIGIN` (origem do app, como nas outras funções); `SUPABASE_URL`, `SUPABASE_ANON_KEY` e
+  `SUPABASE_SERVICE_ROLE_KEY` o Supabase já injeta. Nenhum segredo novo.
+- Enviar XML: só dona ou suporte do restaurante (checado no banco por `fin_can_admin`). Até 50 arquivos por
+  envio, de até 1 MB cada; a resposta traz um texto por arquivo (Lançada, Já estava no Hub, Recusada: nota de
+  outro CNPJ, Não é uma NF-e, Cancelamento registrado...). O CNPJ do restaurante precisa estar cadastrado
+  (pelo suporte); nota de outro CNPJ é recusada.
+- Os XMLs ficam no bucket `fin-comprovantes`, em `<restaurante>/nfe/<chave>.xml`. O conteúdo dos XMLs não vai
+  para o log.
+
 ### Hub Aprile (app)
 
 App web do restaurante (login, Equipe e, depois, Bot e Reservas), publicado em
