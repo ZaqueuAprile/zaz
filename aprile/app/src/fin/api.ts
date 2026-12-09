@@ -1,0 +1,140 @@
+import { getSupabase } from '../lib/supabase'
+
+export interface ErroApi { code?: string; message?: string }
+export interface Resposta<T = unknown> { data: T | null; error: ErroApi | null }
+
+export const MSG_MES_FECHADO = 'Esse mês está fechado. Peça à dona para reabrir.'
+export const MSG_ERRO = 'Não foi possível salvar. Tente de novo.'
+
+export function mensagemErro(error: ErroApi | null | undefined): string {
+  return error?.code === 'FIN01' ? MSG_MES_FECHADO : MSG_ERRO
+}
+
+const SEM_CONFIG: Resposta<never> = { data: null, error: { message: 'config' } }
+
+async function com<T = unknown>(f: (sb: NonNullable<ReturnType<typeof getSupabase>>) => PromiseLike<{ data: unknown; error: unknown }>): Promise<Resposta<T>> {
+  const sb = getSupabase()
+  if (!sb) return SEM_CONFIG
+  try {
+    const r = await f(sb)
+    return { data: (r.data ?? null) as T | null, error: (r.error ?? null) as ErroApi | null }
+  } catch (e) {
+    return { data: null, error: { message: e instanceof Error ? e.message : String(e) } }
+  }
+}
+
+export interface FiltroLancamentos {
+  from?: string
+  to?: string
+  status?: 'a_conferir' | 'confirmado' | 'descartado'
+  kind?: 'entrada' | 'saida'
+  accountId?: string
+}
+
+export interface LancamentoInput {
+  id?: string
+  restaurant_id: string
+  kind: 'entrada' | 'saida'
+  amount_cents: number
+  description?: string
+  supplier?: string | null
+  account_id: string
+  partner_id?: string | null
+  competence_on: string
+  due_on?: string | null
+  paid_on?: string | null
+  payment_method?: string | null
+  status?: 'a_conferir' | 'confirmado' | 'descartado'
+  receipt_path?: string | null
+}
+
+export interface LinhaVenda { payment_method: string; channel: string; amount_cents: number; orders?: number | null }
+
+export const contas = (rid: string) =>
+  com((sb) => sb.from('fin_accounts').select('*').eq('restaurant_id', rid).order('sort'))
+
+export const socios = (rid: string) =>
+  com((sb) => sb.from('fin_partners').select('*').eq('restaurant_id', rid).order('name'))
+
+export const lancamentos = (rid: string, filtro: FiltroLancamentos = {}) =>
+  com((sb) => {
+    let q = sb.from('fin_entries').select('*').eq('restaurant_id', rid)
+    if (filtro.from) q = q.gte('competence_on', filtro.from)
+    if (filtro.to) q = q.lte('competence_on', filtro.to)
+    if (filtro.status) q = q.eq('status', filtro.status)
+    if (filtro.kind) q = q.eq('kind', filtro.kind)
+    if (filtro.accountId) q = q.eq('account_id', filtro.accountId)
+    return q.order('competence_on', { ascending: false }).order('created_at', { ascending: false })
+  })
+
+export const salvarLancamento = (input: LancamentoInput) =>
+  com((sb) => {
+    const { id, ...resto } = input
+    return id ? sb.from('fin_entries').update(resto).eq('id', id).select().single() : sb.from('fin_entries').insert(resto).select().single()
+  })
+
+export const excluirLancamento = (id: string) => com((sb) => sb.from('fin_entries').delete().eq('id', id))
+
+export const totaisMes = (rid: string, from: string, to: string) =>
+  com((sb) => sb.rpc('fin_month_totals', { rid, p_from: from, p_to: to }))
+
+export const vendasDias = (rid: string, from: string, to: string) =>
+  com((sb) => sb.rpc('fin_sales_days', { rid, p_from: from, p_to: to }))
+
+export const salvarVendaDia = (rid: string, day: string, linhas: LinhaVenda[]) =>
+  com((sb) =>
+    sb.from('fin_sales_daily').upsert(
+      linhas.map((l) => ({ restaurant_id: rid, day, ...l })),
+      { onConflict: 'restaurant_id,day,payment_method,channel' },
+    ),
+  )
+
+export const caixaDias = (rid: string, from: string, to: string) =>
+  com((sb) => sb.rpc('fin_cash_days', { rid, p_from: from, p_to: to }))
+
+export const saldoCaixa = (rid: string, until: string) => com((sb) => sb.rpc('fin_cash_balance', { rid, p_until: until }))
+
+export const contasAPagar = (rid: string) => com((sb) => sb.rpc('fin_open_payables', { rid }))
+
+export const movimentosSocios = (rid: string, from: string, to: string) =>
+  com((sb) => sb.rpc('fin_partner_moves', { rid, p_from: from, p_to: to }))
+
+export const meses = (rid: string, from: string, to: string) =>
+  com((sb) => sb.from('fin_months').select('*').eq('restaurant_id', rid).gte('month', from).lte('month', to).order('month'))
+
+export const fecharMes = (rid: string, month: string) => com((sb) => sb.rpc('fin_close_month', { rid, p_month: month }))
+
+export const reabrirMes = (rid: string, month: string, motivo: string) =>
+  com((sb) => sb.rpc('fin_reopen_month', { rid, p_month: month, p_reason: motivo }))
+
+export const garantirRecorrencias = (rid: string, month: string) =>
+  com((sb) => sb.rpc('fin_ensure_recurring', { rid, p_month: month }))
+
+export const config = (rid: string) => com((sb) => sb.from('fin_settings').select('*').eq('restaurant_id', rid).maybeSingle())
+
+export const salvarConfig = (rid: string, patch: Record<string, unknown>) =>
+  com((sb) => sb.from('fin_settings').upsert({ restaurant_id: rid, ...patch }, { onConflict: 'restaurant_id' }))
+
+export const cardapio = (rid: string) =>
+  com((sb) => sb.from('menu_items').select('*, menu_item_prices(*)').eq('restaurant_id', rid).order('name'))
+
+export const salvarPreco = (itemId: string, since: string, priceCents: number, costCents: number | null) =>
+  com((sb) =>
+    sb.from('menu_item_prices').upsert({ item_id: itemId, since, price_cents: priceCents, cost_cents: costCents }, { onConflict: 'item_id,since' }),
+  )
+
+/** Envia o comprovante e devolve o nome (sem o bucket), que é o que vai em fin_entries.receipt_path. */
+export async function enviarComprovante(rid: string, file: File, agora: Date = new Date()): Promise<Resposta<string>> {
+  const sb = getSupabase()
+  if (!sb) return SEM_CONFIG
+  const nome = file.name.replace(/[^A-Za-z0-9._-]/g, '-')
+  const yyyy = String(agora.getFullYear())
+  const mm = String(agora.getMonth() + 1).padStart(2, '0')
+  const path = `${rid}/${yyyy}/${mm}/${crypto.randomUUID()}-${nome}`
+  try {
+    const { error } = await sb.storage.from('fin-comprovantes').upload(path, file, { contentType: file.type || undefined })
+    return error ? { data: null, error: error as ErroApi } : { data: path, error: null }
+  } catch (e) {
+    return { data: null, error: { message: e instanceof Error ? e.message : String(e) } }
+  }
+}

@@ -9,6 +9,7 @@ export type Action =
   | 'configurar_reservas'
   | 'ver_equipe'
   | 'gerir'
+  | 'ver_financeiro'
 
 export const ROLE_LABEL: Record<Role, string> = {
   dona: 'Dona',
@@ -18,7 +19,7 @@ export const ROLE_LABEL: Record<Role, string> = {
   suporte: 'Suporte Aprile',
 }
 
-const ALL: Action[] = ['ver_bot', 'reconectar_bot', 'ver_reservas', 'forcar_reserva', 'configurar_reservas', 'ver_equipe', 'gerir']
+const ALL: Action[] = ['ver_bot', 'reconectar_bot', 'ver_reservas', 'forcar_reserva', 'configurar_reservas', 'ver_equipe', 'gerir', 'ver_financeiro']
 
 const TABLE: Record<Role, Action[]> = {
   dona: ALL,

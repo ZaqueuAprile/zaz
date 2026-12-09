@@ -8,7 +8,9 @@ import Entrar from './pages/Entrar'
 import NovaSenha from './pages/NovaSenha'
 import logo from '../../logo.png'
 import Equipe from './pages/Equipe'
+import Financeiro from './pages/Financeiro'
 import Inicio from './pages/Inicio'
+import { useFinAcesso } from './fin/useFinAcesso'
 
 interface Rota { id: string; label: string; icon: string; acao?: Action }
 const ROTAS: Rota[] = [
@@ -16,6 +18,7 @@ const ROTAS: Rota[] = [
   { id: 'reservas', label: 'Reservas', icon: 'M4 5h16v15H4zM4 10h16M9 3v4M15 3v4', acao: 'ver_reservas' },
   { id: 'bot', label: 'Bot', icon: 'M4 5h16v11H9l-5 4z', acao: 'ver_bot' },
   { id: 'equipe', label: 'Equipe', icon: 'M16 20v-2a4 4 0 0 0-4-4H7a4 4 0 0 0-4 4v2M9.5 10a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7M21 20v-2a4 4 0 0 0-3-3.9', acao: 'ver_equipe' },
+  { id: 'financeiro', label: 'Financeiro', icon: 'M4 19V5M4 19h16M8 15v-4M12 15V8M16 15v-6', acao: 'ver_financeiro' },
 ]
 
 function useHash(): string {
@@ -47,16 +50,24 @@ function Icone({ d }: { d: string }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 }
 
-function Casca({ rota }: { rota: string }) {
+function Casca({ rota, aba }: { rota: string; aba?: string }) {
   const { members, current, setCurrent, logout } = useSession()
   const role = current?.role ?? null
-  const visiveis = ROTAS.filter((r) => MODULOS_ATIVOS.includes(r.id) && (!r.acao || can(role, r.acao)))
+  const fin = useFinAcesso(current?.restaurantId ?? null, role)
+  const gerente = role === 'gerente'
+  const visiveis = ROTAS.filter(
+    (r) =>
+      MODULOS_ATIVOS.includes(r.id) &&
+      (!r.acao || can(role, r.acao)) &&
+      !(r.id === 'financeiro' && gerente && (fin.carregando || !fin.ver)),
+  )
   const ativa = visiveis.find((r) => r.id === rota)
+  const aguardando = rota === 'financeiro' && gerente && fin.carregando
   useEffect(() => {
-    if (!ativa) ir('inicio')
-  }, [ativa])
+    if (!ativa && !aguardando) ir('inicio')
+  }, [ativa, aguardando])
 
-  const pagina = ativa?.id === 'equipe' ? <Equipe /> : <Inicio />
+  const pagina = aguardando ? <p className="muted">Carregando...</p> : ativa?.id === 'equipe' ? <Equipe /> : ativa?.id === 'financeiro' ? <Financeiro aba={aba} /> : <Inicio />
   return (
     <div className="app">
       <aside className="side">
@@ -95,7 +106,7 @@ function Casca({ rota }: { rota: string }) {
 function Rotas() {
   const hash = useHash()
   const { loading, error, reload, precisaNovaSenha, senhaDefinida, user, members, logout } = useSession()
-  const rota = hash.split('/')[0]
+  const [rota, aba] = hash.split('/')
 
   useEffect(() => {
     if (loading) return
@@ -121,7 +132,7 @@ function Rotas() {
         <button type="button" className="btn" onClick={() => void logout()}>Sair</button>
       </Aviso>
     )
-  return <Casca rota={rota} />
+  return <Casca rota={rota} aba={aba} />
 }
 
 export default function App() {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { can, type Action, type Role } from './can'
 
-const ACOES: Action[] = ['ver_bot', 'reconectar_bot', 'ver_reservas', 'forcar_reserva', 'configurar_reservas', 'ver_equipe', 'gerir']
+const ACOES: Action[] = ['ver_bot', 'reconectar_bot', 'ver_reservas', 'forcar_reserva', 'configurar_reservas', 'ver_equipe', 'gerir', 'ver_financeiro']
 const TUDO = ACOES
 const ESPERADO: Record<Role, Action[]> = {
   dona: TUDO,

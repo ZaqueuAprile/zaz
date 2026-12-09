@@ -21,6 +21,7 @@ const sbFalso = {
     signOut: vi.fn(async () => {}),
     updateUser: vi.fn(),
   },
+  rpc: vi.fn(async () => ({ data: [{ ver: true, admin: false, socios: false }], error: null })),
   from: (tabela: string) =>
     builder(() => {
       if (tabela === 'members_public') {
@@ -36,6 +37,7 @@ import App from './App'
 
 const USER = { id: 'u1' }
 const linha = { data: [{ restaurant_id: 'r1', role: 'gerente', active: true }], error: null }
+const comRole = (role: string) => ({ data: [{ restaurant_id: 'r1', role, active: true }], error: null })
 const entrar = () => act(() => h.cb!('SIGNED_IN', { user: USER }))
 
 beforeEach(() => {
@@ -131,5 +133,19 @@ describe('App', () => {
     await entrar()
     await waitFor(() => expect(screen.getByText(/Aprile Centro/)).toBeTruthy())
     expect(screen.queryByRole('button', { name: 'Salvar senha' })).toBeNull()
+  })
+
+  it('menu mostra Financeiro para a dona e não para a atendente', async () => {
+    h.members = vi.fn().mockResolvedValue(comRole('dona'))
+    const { unmount } = render(<App />)
+    await entrar()
+    await screen.findAllByText(/Aprile Centro/)
+    expect(screen.getAllByText('Financeiro').length).toBeGreaterThan(0)
+    unmount()
+    cleanup()
+    h.members = vi.fn().mockResolvedValue(comRole('atendente'))
+    render(<App />)
+    await act(() => h.cb!('SIGNED_IN', { user: { id: 'u2' } }))
+    await waitFor(() => expect(screen.queryByText('Financeiro')).toBeNull())
   })
 })
