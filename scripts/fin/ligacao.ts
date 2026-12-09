@@ -103,17 +103,38 @@ export function chaveTexto(texto: string): string {
 export const PREFIXO_VENDAS = 'vendas:'
 export const ehAlvoDeVendas = (folha: string | null | undefined): boolean => !!folha && folha.startsWith(PREFIXO_VENDAS)
 
-/** "Dinheiro", "PIX/Transferência", "Cartão de Débito"... → forma de pagamento das vendas; senão null. */
+const FORMAS_DE_VENDAS: Record<string, string> = {
+  DINHEIRO: 'dinheiro',
+  PIX: 'pix',
+  'PIX/TRANSFERENCIA': 'pix',
+  TRANSFERENCIA: 'pix',
+  'CARTAO DE DEBITO': 'debito',
+  DEBITO: 'debito',
+  'CARTAO DE CREDITO': 'credito',
+  CREDITO: 'credito',
+  'VENDAS DO FIADO': 'fiado',
+  FIADO: 'fiado',
+  'VENDAS EXTERNAS': 'externa',
+  'VENDAS EXTERNAS (EVENTOS)': 'externa',
+  EVENTOS: 'externa',
+}
+
+/** Forma de pagamento de um rótulo de venda do DRE (comparação exata, sem trecho); senão null. */
 export function formaDeVendas(rotulo: string): string | null {
-  const n = norm(rotulo).replace(/[^A-Z0-9 /]/g, ' ').replace(/\s+/g, ' ').trim()
-  if (/^(TAXA|TARIFA|ANTECIPACAO|RECEBIMENTO|SERVICO|DEVOLUCAO|PAGAMENTO)/.test(n)) return null
-  if (n.includes('FIADO')) return 'fiado'
-  if (n.includes('EXTERNA') || n.includes('EVENTO')) return 'externa'
-  if (n.includes('PIX')) return 'pix'
-  if (n.includes('DEBITO')) return 'debito'
-  if (n.includes('CREDITO')) return 'credito'
-  if (n === 'DINHEIRO' || n === 'VENDAS EM DINHEIRO' || n === 'VENDAS DINHEIRO') return 'dinheiro'
-  return null
+  return FORMAS_DE_VENDAS[norm(rotulo).replace(/\s+/g, ' ')] ?? null
+}
+
+/** Rótulos de venda: só o bloco de receita (até a primeira linha que não é venda), em cada mês. */
+export function rotulosDeVendas(dre: MesDre[]): Map<string, string> {
+  const out = new Map<string, string>()
+  for (const m of dre) {
+    for (const l of m.linhas) {
+      const forma = formaDeVendas(l.rotulo)
+      if (!forma) break
+      out.set(l.rotulo, forma)
+    }
+  }
+  return out
 }
 
 const mesDe = (dia: string): string => `${dia.slice(0, 7)}-01`
@@ -158,13 +179,14 @@ export function montarLigacao(dados: DadosPlanilha, abas: Abas, plano: PlanoRest
   })
 
   const dreLinhas: Ligacao['dreLinhas'] = []
+  const vendasDre = rotulosDeVendas(dados.dre)
   const vistos = new Set<string>()
   for (const m of dados.dre) {
     for (const x of m.linhas) {
       const k = chaveTexto(x.rotulo)
       if (vistos.has(k)) continue
       vistos.add(k)
-      const forma = formaDeVendas(x.rotulo)
+      const forma = vendasDre.get(x.rotulo)
       dreLinhas.push({ rotulo: x.rotulo, ...(forma ? { folha: `${PREFIXO_VENDAS}${forma}`, sugestao: `${PREFIXO_VENDAS}${forma}` } : sugerir(x.rotulo)) })
     }
   }

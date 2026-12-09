@@ -218,3 +218,27 @@ describe('linhas de vendas do DRE', () => {
     expect(String(f['Recebimento de fiado'])).not.toMatch(/^vendas:/)
   })
 })
+
+describe('linhas de vendas do DRE: só o bloco de receita e rótulo exato', () => {
+  it('despesas com nome parecido não viram vendas', () => {
+    const rot = ['Dinheiro', 'Pix', 'Vendas do Fiado', 'Serviço 10% (-)', 'Bandas Contratadas/Gastos evento', 'Agência/Anúncios/Eventos', 'Consultoria Externa/Treinamento', 'Cartão de Crédito e Débito', 'Dinheiro']
+    const dados: DadosPlanilha = { ...dadosVazios(), dre: [{ month: '2026-05-01', linhas: rot.map((r, i) => ({ rotulo: r, linha: i + 3, cents: 100 })) }] }
+    const l = montarLigacao(dados, abas, plano())
+    const f = Object.fromEntries(l.dreLinhas.map((x) => [x.rotulo, x.folha]))
+    expect(f.Dinheiro).toBe('vendas:dinheiro')
+    expect(f.Pix).toBe('vendas:pix')
+    expect(f['Vendas do Fiado']).toBe('vendas:fiado')
+    for (const r of ['Serviço 10% (-)', 'Bandas Contratadas/Gastos evento', 'Agência/Anúncios/Eventos', 'Consultoria Externa/Treinamento', 'Cartão de Crédito e Débito']) {
+      expect(String(f[r])).not.toMatch(/^vendas:/)
+    }
+  })
+
+  it('rótulo exato fora do bloco de receita (depois de uma dedução) não é venda', () => {
+    const dados: DadosPlanilha = {
+      ...dadosVazios(),
+      dre: [{ month: '2026-05-01', linhas: ['Aluguel', 'Eventos'].map((r, i) => ({ rotulo: r, linha: i + 3, cents: 100 })) }],
+    }
+    const l = montarLigacao(dados, abas, plano())
+    expect(l.dreLinhas.find((x) => x.rotulo === 'Eventos')!.folha).toBeNull()
+  })
+})
