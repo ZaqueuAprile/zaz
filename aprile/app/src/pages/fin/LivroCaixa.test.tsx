@@ -8,6 +8,7 @@ const h = vi.hoisted(() => ({
   updateError: null as null | { code: string },
   deleteError: null as null | { code: string },
   saldoInicial: 10000,
+  vendas: [] as Array<Record<string, unknown>>,
   rpc: vi.fn(),
   signed: vi.fn(),
 }))
@@ -61,7 +62,8 @@ beforeEach(() => {
   h.updateError = null
   h.deleteError = null
   h.saldoInicial = 10000
-  h.rpc.mockImplementation(async () => ({ data: h.saldoInicial, error: null }))
+  h.vendas = []
+  h.rpc.mockImplementation(async (nome: string) => ({ data: nome === 'fin_sales_days' ? h.vendas : h.saldoInicial, error: null }))
   h.signed.mockResolvedValue({ data: { signedUrl: 'https://x/assinada' }, error: null })
   vi.useFakeTimers({ toFake: ['Date'] })
   vi.setSystemTime(new Date('2026-12-09T15:00:00Z'))
@@ -84,6 +86,22 @@ describe('LivroCaixa', () => {
     expect(screen.getByText('R$ 100,00 → R$ 80,00')).toBeTruthy()
     expect(screen.getByText('R$ 80,00 → R$ 130,00')).toBeTruthy()
     expect(screen.getByText('R$ 130,00 → R$ 115,00')).toBeTruthy()
+  })
+
+  it('mostra uma linha de vendas por dia (sem fiado) dentro do saldo corrido', async () => {
+    h.rows = [R1]
+    h.vendas = [
+      { day: '2026-12-02', payment_method: 'pix', channel: 'salao', cents: 30000, orders: 5 },
+      { day: '2026-12-02', payment_method: 'dinheiro', channel: 'salao', cents: 20000, orders: 3 },
+      { day: '2026-12-02', payment_method: 'fiado', channel: 'salao', cents: 99900, orders: 1 },
+    ]
+    await abrir()
+    expect(h.rpc).toHaveBeenCalledWith('fin_sales_days', { rid: 'r1', p_from: '2026-12-01', p_to: '2026-12-31' })
+    expect(screen.getByText('R$ 100,00 → R$ 80,00')).toBeTruthy()
+    expect(screen.getByText('R$ 80,00 → R$ 580,00')).toBeTruthy()
+    const linha = screen.getByText('Vendas do dia').closest('tr')!
+    expect(linha.textContent).toContain('R$ 500,00')
+    expect(within(linha).queryByRole('button')).toBeNull()
   })
 
   it('A pagar consulta paid_on nulo e esconde o saldo', async () => {

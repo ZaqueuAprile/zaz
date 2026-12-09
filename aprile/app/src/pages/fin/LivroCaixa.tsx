@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   aprovarLancamento, contas as carregarContas, excluirLancamento, lancamentosLivro, marcarPago, mensagemErro,
-  saldoCaixa, urlComprovante, type Entrada, type Situacao,
+  saldoCaixa, urlComprovante, vendasDias, type Entrada, type Situacao,
 } from '../../fin/api'
 import { saldoCorrido } from '../../fin/fluxo'
 import { formatBRL } from '../../fin/money'
@@ -9,6 +9,8 @@ import { hojeNoFuso, mesAtual, PADRAO_FUSO } from '../../fin/mes'
 import { useSession } from '../../lib/session-context'
 import Lancar from './Lancar'
 
+type Linha = Entrada & { venda?: boolean }
+interface VendaDia { day: string; payment_method: string; cents: number }
 interface Conta { id: string; parent_id: string | null; level: string; name: string }
 
 const SITUACOES: Array<[Situacao, string]> = [['todos', 'Todos'], ['pagos', 'Pagos'], ['a_pagar', 'A pagar'], ['a_conferir', 'A conferir']]
@@ -28,7 +30,7 @@ function ultimoDia(mes: string): string {
   return d.toISOString().slice(0, 10)
 }
 
-const dataDe = (e: Entrada) => e.paid_on ?? e.competence_on
+const dataDe = (e: Linha) => e.paid_on ?? e.competence_on
 const dia = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
 
 export default function LivroCaixa({ rid, timezone = PADRAO_FUSO }: { rid: string; timezone?: string }) {
@@ -37,7 +39,8 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO }: { rid: strin
   const [contaId, setContaId] = useState('')
   const [situacao, setSituacao] = useState<Situacao>('todos')
   const [listaContas, setListaContas] = useState<Conta[]>([])
-  const [linhas, setLinhas] = useState<Entrada[]>([])
+  const [linhas, setLinhas] = useState<Linha[]>([])
+  const [vendas, setVendas] = useState<VendaDia[]>([])
   const [saldoInicial, setSaldoInicial] = useState(0)
   const [versao, setVersao] = useState(0)
   const [carregadoDe, setCarregadoDe] = useState('')
@@ -60,12 +63,14 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO }: { rid: strin
   useEffect(() => {
     let vivo = true
     void (async () => {
-      const [l, s] = await Promise.all([
+      const [l, s, v] = await Promise.all([
         lancamentosLivro(rid, { from: mes, to: ultimoDia(mes), accountId: contaId || undefined, situacao }),
         saldoCaixa(rid, diaAnterior(mes)),
+        vendasDias(rid, mes, ultimoDia(mes)),
       ])
       if (!vivo) return
-      setFalhou(!!l.error || !!s.error)
+      setFalhou(!!l.error || !!s.error || !!v.error)
+      setVendas((v.data as VendaDia[] | null) ?? [])
       setLinhas((l.data as Entrada[] | null) ?? [])
       setSaldoInicial(Number(s.data ?? 0))
       setCarregadoDe(chave)
@@ -75,13 +80,24 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO }: { rid: strin
 
   const recarregar = useCallback(() => setVersao((v) => v + 1), [])
   const nomeConta = useMemo(() => new Map(listaContas.map((c) => [c.id, c.name])), [listaContas])
-  const ordenadas = useMemo(
-    () => [...linhas].sort((a, b) => dataDe(a).localeCompare(dataDe(b)) || a.created_at.localeCompare(b.created_at)),
-    [linhas],
-  )
-
   // O saldo corrido só vale para a lista inteira do caixa: sem filtro de conta e só com os pagos à vista.
   const mostraSaldo = (situacao === 'todos' || situacao === 'pagos') && !contaId
+  // Vendas entram no caixa no dia da venda (menos fiado): uma linha por dia, só leitura.
+  const linhasVenda = useMemo<Linha[]>(() => {
+    if (!mostraSaldo) return []
+    const porDia = new Map<string, number>()
+    for (const v of vendas) if (v.payment_method !== 'fiado') porDia.set(v.day, (porDia.get(v.day) ?? 0) + Number(v.cents))
+    return [...porDia].filter(([, c]) => c > 0).map(([day, c]) => ({
+      id: `venda-${day}`, restaurant_id: rid, kind: 'entrada', amount_cents: c, description: 'Vendas do dia', supplier: null,
+      account_id: '', partner_id: null, competence_on: day, due_on: null, paid_on: day, payment_method: null,
+      status: 'confirmado', receipt_path: null, created_at: '', venda: true,
+    }))
+  }, [vendas, mostraSaldo, rid])
+  const ordenadas = useMemo(
+    () => [...linhas, ...linhasVenda].sort((a, b) => dataDe(a).localeCompare(dataDe(b)) || a.created_at.localeCompare(b.created_at)),
+    [linhas, linhasVenda],
+  )
+
   const saldos = useMemo(() => {
     const pagos = ordenadas.filter((e) => e.paid_on !== null && e.status === 'confirmado')
     const corrido = saldoCorrido(
@@ -108,7 +124,7 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO }: { rid: strin
     }
   }
 
-  async function abrirComprovante(e: Entrada) {
+  async function abrirComprovante(e: Linha) {
     if (!e.receipt_path) return
     const aba = window.open('', '_blank')
     const r = await urlComprovante(e.receipt_path)
@@ -153,13 +169,13 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO }: { rid: strin
             <tbody>
               {ordenadas.map((e) => {
                 const s = saldos.get(e.id)
-                const aConferir = e.status === 'a_conferir'
+                const aConferir = !e.venda && e.status === 'a_conferir'
                 const nome = e.description || nomeConta.get(e.account_id) || 'Lançamento'
                 return (
                   <tr key={e.id} className={aConferir ? 'a-conferir' : undefined}>
                     <td>{dia(dataDe(e))}</td>
                     <td>
-                      <button type="button" className="link" onClick={() => setEditando(editando === e.id ? null : e.id)}>{nome}</button>
+                      {e.venda ? nome : <button type="button" className="link" onClick={() => setEditando(editando === e.id ? null : e.id)}>{nome}</button>}
                       {editando === e.id && (
                         <div className="livro-editar">
                           <Lancar rid={rid} timezone={timezone} editar={e} onCancelar={() => setEditando(null)}
@@ -174,7 +190,7 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO }: { rid: strin
                     <td>{aConferir ? <span className="pill">A conferir</span> : e.paid_on ? 'Pago' : 'A pagar'}</td>
                     {mostraSaldo && <td className="num">{s ? `${formatBRL(s.antes)} → ${formatBRL(s.depois)}` : ''}</td>}
                     <td>
-                      {confirmando === e.id ? (
+                      {e.venda ? null : confirmando === e.id ? (
                         <div className="confirma" role="alertdialog" aria-label="Confirmar exclusão">
                           <p>{MSG_CONFIRMA}</p>
                           <div className="acoes">
