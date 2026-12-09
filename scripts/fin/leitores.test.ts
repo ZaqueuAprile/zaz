@@ -101,6 +101,41 @@ describe('lerLivroCaixa', () => {
       [6, 'Data fora do mês'],
     ])
   })
+  it('ano do bloco vem da ordem dos blocos (DEZEMBRO -> JANEIRO)', () => {
+    const ws = nova('2026')
+    ws.addRow(['DATA', 'DESCRIÇÃO', 'SAÍDA', 'ENTRADA'])
+    ws.addRow(['DEZEMBRO'])
+    ws.addRow([d(2026, 12, 10), 'A', 1, null])
+    ws.addRow(['JANEIRO'])
+    ws.addRow([d(2026, 12, 28), 'B', 1, null])
+    ws.addRow([d(2026, 12, 29), 'C', 1, null])
+    ws.addRow([d(2026, 12, 30), 'D', 1, null])
+    ws.addRow([d(2027, 1, 3), 'E', 1, null])
+    const { itens, pendencias } = lerLivroCaixa(ws)
+    expect(pendencias).toEqual([])
+    expect(itens.map((i) => i.descricao)).toEqual(['A', 'B', 'C', 'D', 'E'])
+  })
+  it('bloco inteiro com ano errado depois de um bloco bom vira pendência', () => {
+    const ws = nova('2026')
+    ws.addRow(['DATA', 'DESCRIÇÃO', 'SAÍDA', 'ENTRADA'])
+    ws.addRow(['JUNHO'])
+    ws.addRow([d(2026, 6, 10), 'A', 1, null])
+    ws.addRow(['JULHO'])
+    ws.addRow([d(2023, 7, 1), 'B', 1, null])
+    ws.addRow([d(2023, 7, 2), 'C', 1, null])
+    const { itens, pendencias } = lerLivroCaixa(ws)
+    expect(itens.map((i) => i.descricao)).toEqual(['A'])
+    expect(pendencias.map((p) => p.linha)).toEqual([5, 6])
+  })
+  it('PAGO dd/mm vira o ano (dezembro -> janeiro)', () => {
+    const ws = nova('2026')
+    ws.addRow(['DATA', 'DESCRIÇÃO', 'SAÍDA', 'ENTRADA', 'SALDO', 'PAGAMENTO'])
+    ws.addRow(['DEZEMBRO'])
+    ws.addRow([d(2026, 12, 28), 'A', 1, null, null, 'PAGO 05/01'])
+    ws.addRow([d(2026, 1, 3), 'B', 1, null, null, 'PAGO 28/12'])
+    const { itens } = lerLivroCaixa(ws)
+    expect(itens[0].pagoEm).toBe('2027-01-05')
+  })
   it('sem cabeçalho vira pendência', () => {
     const { itens, pendencias } = lerLivroCaixa(nova('x'))
     expect(itens).toEqual([])
@@ -173,9 +208,8 @@ describe('lerDreMensal', () => {
       ['Gás', 97167],
       ['Carnes', 1000],
       ['Taxa bancária', 3000],
-      ['Lucro', 1234500],
     ])
-    expect(itens[1].linhas.map((l) => l.rotulo)).toEqual(['Receita', 'Gás', 'Lucro'])
+    expect(itens[1].linhas.map((l) => l.rotulo)).toEqual(['Receita', 'Gás'])
   })
 })
 

@@ -148,12 +148,14 @@ export function lerLivroCaixa(ws: Worksheet): Leitura<LinhaLivro[]> & { diasVend
   const cands: Cand[] = []
   let bloco = -1
   let mes: number | null = null
+  const meses: number[] = []
   for (let r = cab.linha + 1; r <= ws.rowCount; r++) {
     const bruto = cru(ws.getRow(r).getCell(colData))
     const nomeMes = numeroDoMes(bruto)
     if (nomeMes) {
       bloco++
       mes = nomeMes
+      meses.push(nomeMes)
       continue
     }
     const data = parseData(bruto)
@@ -161,19 +163,33 @@ export function lerLivroCaixa(ws: Worksheet): Leitura<LinhaLivro[]> & { diasVend
     cands.push({ bloco, mes, linha: r, data })
   }
 
-  // O ano de cada bloco é o mais frequente entre as datas dele (empate: o mais recente).
-  const anos = new Map<number, Map<number, number>>()
-  for (const x of cands) {
-    const m = anos.get(x.bloco) ?? new Map<number, number>()
-    const y = Number(x.data.slice(0, 4))
-    m.set(y, (m.get(y) ?? 0) + 1)
-    anos.set(x.bloco, m)
+  // O ano de cada bloco vem da ordem dos blocos: o do bloco anterior, +1 quando o mês volta
+  // (DEZEMBRO -> JANEIRO). No primeiro bloco, vale o ano mais frequente entre as datas do próprio
+  // mês do bloco (se não houver, entre todas as datas dele).
+  const maisFrequente = (ys: number[]): number | null => {
+    const m = new Map<number, number>()
+    for (const y of ys) m.set(y, (m.get(y) ?? 0) + 1)
+    const e = [...m.entries()].sort((p, q) => q[1] - p[1] || q[0] - p[0])[0]
+    return e ? e[0] : null
   }
-  const anoDoBloco = (b: number): number | null => {
-    const m = anos.get(b)
-    if (!m) return null
-    return [...m.entries()].sort((a, z) => z[1] - a[1] || z[0] - a[0])[0][0]
+  const anoPorBloco: (number | null)[] = []
+  let anoAnt: number | null = null
+  let mesAnt = 0
+  for (let b = 0; b < meses.length; b++) {
+    let ano: number | null
+    if (anoAnt !== null) ano = anoAnt + (meses[b] < mesAnt ? 1 : 0)
+    else {
+      const doBloco = cands.filter((x) => x.bloco === b)
+      const noMes = doBloco.filter((x) => Number(x.data.slice(5, 7)) === meses[b])
+      ano = maisFrequente((noMes.length ? noMes : doBloco).map((x) => Number(x.data.slice(0, 4))))
+    }
+    anoPorBloco.push(ano)
+    if (ano !== null) {
+      anoAnt = ano
+      mesAnt = meses[b]
+    }
   }
+  const anoDoBloco = (b: number): number | null => anoPorBloco[b] ?? null
 
   const itens: LinhaLivro[] = []
   for (const x of cands) {
@@ -222,6 +238,12 @@ export function lerLivroCaixa(ws: Worksheet): Leitura<LinhaLivro[]> & { diasVend
         if (m) {
           let y = Number(x.data.slice(0, 4))
           if (m[3]) y = m[3].length === 2 ? 2000 + Number(m[3]) : Number(m[3])
+          else {
+            // Sem ano no texto: usa o da linha e vira o ano se ficar a mais de 6 meses da data.
+            const dif = (y * 12 + Number(m[2])) - (y * 12 + Number(x.data.slice(5, 7)))
+            if (dif < -6) y += 1
+            else if (dif > 6) y -= 1
+          }
           const dt = new Date(Date.UTC(y, Number(m[2]) - 1, Number(m[1])))
           if (dt.getUTCMonth() === Number(m[2]) - 1 && dt.getUTCDate() === Number(m[1])) pagoEm = fmtData(dt)
           else pendencias.push({ aba, linha: x.linha, motivo: 'Data de pagamento inválida', texto: p })
@@ -372,6 +394,10 @@ export function lerDreMensal(ws: Worksheet): Leitura<MesDre[]> {
     if (!rotulo) continue
     const n = norm(rotulo)
     if (n.startsWith('TOTAL GASTOS OPERACIONAIS')) {
+      lendo = false
+      continue
+    }
+    if (/^(LUCRO|RESULTADO|SALDO)/.test(n)) {
       lendo = false
       continue
     }
