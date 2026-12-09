@@ -117,6 +117,11 @@ export function createSupabaseNfeStore(db: SupabaseClient): NfeStore {
       fail('gravarItens', error)
     },
 
+    async precosDosInsumos(nfeId) {
+      const { error } = await db.rpc('fin_insumos_da_nota', { p_nfe_id: nfeId })
+      fail('fin_insumos_da_nota', error)
+    },
+
     async parcelasLigadas(nfeId) {
       const { data, error } = await db.from('fin_nfe_lancamentos').select('parcela, entry_id').eq('nfe_id', nfeId)
       fail('parcelasLigadas', error)

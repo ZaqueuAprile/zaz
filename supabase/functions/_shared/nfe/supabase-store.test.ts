@@ -24,6 +24,15 @@ const lanc: NovoLancamentoNfe = {
 }
 
 describe('createSupabaseNfeStore', () => {
+  it('precosDosInsumos chama a rpc fin_insumos_da_nota; erro vira exceção', async () => {
+    const { db, store } = montar()
+    db.rpcHandlers.fin_insumos_da_nota = () => ({ data: 2, error: null })
+    await store.precosDosInsumos('nfe-1')
+    expect(db.rpcCalls).toEqual([{ fn: 'fin_insumos_da_nota', args: { p_nfe_id: 'nfe-1' } }])
+    db.rpcHandlers.fin_insumos_da_nota = () => ({ data: null, error: { message: 'boom' } })
+    await expect(store.precosDosInsumos('nfe-1')).rejects.toThrow('fin_insumos_da_nota')
+  })
+
   it('restaurante devolve o cnpj ou null', async () => {
     const { db, store } = montar()
     db.tables.restaurants = [{ id: R, cnpj: '12345678000195' }]

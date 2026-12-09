@@ -51,6 +51,35 @@ describe('importarDocumento', () => {
     expect(textoResultado(r)).toBe('Lançada (3 parcelas)')
   })
 
+  it('importar chama precosDosInsumos com o id da nota', async () => {
+    const r = await importar(fx('com-duplicatas.xml'))
+    expect(r.status).toBe('lancada')
+    if (r.status !== 'lancada') return
+    expect(store.precosChamados).toEqual([r.nfeId])
+  })
+
+  it('falha em precosDosInsumos não impede os lançamentos e só loga ids', async () => {
+    store.precosDosInsumos = async () => {
+      throw new Error('Distribuidora caiu')
+    }
+    const r = await importar(fx('com-duplicatas.xml'))
+    expect(r).toMatchObject({ status: 'lancada', parcelas: 3 })
+    expect(store.lancamentos).toHaveLength(3)
+    expect(nota(CHAVE_DUP)?.situacao).toBe('lancada')
+    expect(log).toHaveBeenCalledWith('nfe_precos_falhou', { restaurantId: RID, chave: CHAVE_DUP, nfeId: r.status === 'lancada' ? r.nfeId : '' })
+    expect(JSON.stringify(log.mock.calls)).not.toContain('Distribuidora')
+  })
+
+  it('resumo, nota sem itens e nota que já existia não chamam precosDosInsumos', async () => {
+    await importar(fx('resumo.xml'))
+    await importar(fx('pix-avista.xml').replace(/<det\b[\s\S]*?<\/det>/g, ''))
+    expect(store.precosChamados).toEqual([])
+    await importar(fx('com-duplicatas.xml'))
+    expect(store.precosChamados).toHaveLength(1)
+    await importar(fx('com-duplicatas.xml'))
+    expect(store.precosChamados).toHaveLength(1)
+  })
+
   it('não grava conteúdo da nota no log', async () => {
     await importar(fx('com-duplicatas.xml'))
     const texto = JSON.stringify(log.mock.calls)
