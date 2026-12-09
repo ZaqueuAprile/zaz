@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
-  aprovarLancamento, contas as carregarContas, excluirLancamento, lancamentosLivro, marcarPago, mensagemErro,
+  aprovarLancamento, contas as carregarContas, descartarLancamento, excluirLancamento, lancamentosLivro, marcarPago, mensagemErro,
   saldoCaixa, urlComprovante, vendasDias, type Entrada, type Situacao,
 } from '../../fin/api'
 import { saldoCorrido } from '../../fin/fluxo'
@@ -201,7 +201,7 @@ export default function LivroCaixa({ rid, timezone = PADRAO_FUSO, mesInicial, co
                         <div className="confirma" role="alertdialog" aria-label="Confirmar exclusão">
                           <p>{MSG_CONFIRMA}</p>
                           <div className="acoes">
-                            <button type="button" className="btn perigo" disabled={ocupado === e.id} onClick={() => void executar(e.id, () => excluirLancamento(e.id))}>Sim, excluir</button>
+                            <button type="button" className="btn perigo" disabled={ocupado === e.id} onClick={() => void executar(e.id, () => (e.origin === 'recorrencia' ? descartarLancamento(e.id) : excluirLancamento(e.id)))}>Sim, excluir</button>
                             <button type="button" className="btn-line" onClick={() => setConfirmando(null)}>Cancelar</button>
                           </div>
                         </div>

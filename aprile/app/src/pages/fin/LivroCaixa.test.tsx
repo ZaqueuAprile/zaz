@@ -233,4 +233,16 @@ describe('LivroCaixa', () => {
     expect(screen.queryByRole('columnheader', { name: 'Saldo' })).toBeNull()
     expect(screen.queryByText(/Saldo no início do mês/)).toBeNull()
   })
+
+  it('Excluir uma despesa fixa (recorrência) descarta em vez de apagar, para não voltar', async () => {
+    h.rows = [{ ...APAGAR, origin: 'recorrencia', recurring_id: 'r9' }]
+    render(<LivroCaixa rid="r1" timezone="America/Bahia" />)
+    await screen.findByText('Gás')
+    fireEvent.click(screen.getByRole('button', { name: 'Excluir' }))
+    expect(screen.getByText('Excluir este lançamento? Fica registrado no histórico.')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Sim, excluir' }))
+    await waitFor(() => expect(ops('update')).toContainEqual(['fin_entries', 'update', { status: 'descartado' }]))
+    expect(ops('eq')).toContainEqual(['fin_entries', 'eq', 'id', 'e4'])
+    expect(ops('delete')).toHaveLength(0)
+  })
 })

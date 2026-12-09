@@ -68,6 +68,7 @@ export interface Entrada {
   status: 'a_conferir' | 'confirmado' | 'descartado'
   receipt_path: string | null
   created_at: string
+  origin?: 'manual' | 'importacao' | 'bot' | 'sefaz' | 'recorrencia'
 }
 
 export type Situacao = 'todos' | 'pagos' | 'a_pagar' | 'a_conferir'
@@ -126,6 +127,9 @@ export const salvarLancamento = (input: LancamentoInput) =>
   })
 
 export const excluirLancamento = (id: string) => com((sb) => sb.from('fin_entries').delete().eq('id', id))
+
+/** Despesa fixa gerada pela recorrência não é apagada (voltaria na próxima geração): fica descartada. */
+export const descartarLancamento = (id: string) => com((sb) => sb.from('fin_entries').update({ status: 'descartado' }).eq('id', id))
 
 export const totaisMes = (rid: string, from: string, to: string) =>
   com((sb) => sb.rpc('fin_month_totals', { rid, p_from: from, p_to: to }))
