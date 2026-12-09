@@ -77,6 +77,22 @@ describe('Financeiro', () => {
     expect(links.indexOf('Notas')).toBeGreaterThan(0)
   })
 
+  it('a aba Insumos aparece para admin logo depois de Cardápio', async () => {
+    h.acesso = { ver: true, admin: true, socios: true }
+    render(<Com aba="painel" />)
+    const links = (await screen.findAllByRole('link')).map((a) => a.textContent)
+    expect(links.indexOf('Insumos')).toBe(links.indexOf('Cardápio') + 1)
+    expect(links.indexOf('Insumos')).toBeGreaterThan(0)
+  })
+
+  it('gerente não vê a aba Insumos', async () => {
+    h.role = 'gerente'
+    h.acesso = { ver: true, admin: false, socios: false }
+    render(<Com />)
+    await screen.findByRole('link', { name: 'Painel' })
+    expect(screen.queryByRole('link', { name: 'Insumos' })).toBeNull()
+  })
+
   it('gerente não vê a aba Notas', async () => {
     h.role = 'gerente'
     h.acesso = { ver: true, admin: false, socios: false }

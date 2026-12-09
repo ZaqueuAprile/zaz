@@ -1,0 +1,58 @@
+// @vitest-environment jsdom
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+
+const h = vi.hoisted(() => ({ calls: [] as unknown[][], rpc: vi.fn(), resp: {} as Record<string, unknown>, falha: {} as Record<string, unknown> }))
+
+function tabela(t: string) {
+  const b: Record<string, unknown> = {}
+  for (const m of ['select', 'eq', 'order', 'insert', 'update', 'upsert', 'delete', 'maybeSingle'])
+    b[m] = (...a: unknown[]) => { h.calls.push([t, m, ...a]); return b }
+  b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
+    Promise.resolve({ data: h.resp[t] ?? null, error: h.falha[t] ?? null }).then(res, rej)
+  return b
+}
+vi.mock('../lib/supabase', () => ({ getSupabase: () => ({ from: tabela, rpc: (...a: unknown[]) => h.rpc(...a) }) }))
+
+import { custos, itensSemInsumo, ligarItem, mensagemFicha, salvarLinhas, salvarPrecoManual } from './apiFicha'
+
+beforeEach(() => { h.calls = []; h.resp = {}; h.falha = {}; h.rpc.mockReset(); h.rpc.mockResolvedValue({ data: [], error: null }) })
+
+describe('apiFicha', () => {
+  it('salvarPrecoManual faz upsert com origem manual e conflito na chave', async () => {
+    await salvarPrecoManual('r1', 'i1', '2026-12-09', 4500)
+    const c = h.calls.find((x) => x[1] === 'upsert')!
+    expect(c[0]).toBe('fin_insumo_precos')
+    expect(c[2]).toEqual({ restaurant_id: 'r1', insumo_id: 'i1', desde: '2026-12-09', preco_cents: 4500, origem: 'manual' })
+    expect(c[3]).toEqual({ onConflict: 'insumo_id,desde,origem' })
+  })
+
+  it('salvarLinhas apaga e insere as linhas do dono', async () => {
+    await salvarLinhas('r1', { menuItemId: 'm1' }, [{ insumoId: 'i1', quantidade: 200, fatorCorrecao: 1.1, ordem: 0 }])
+    const ops = h.calls.map((x) => x[1])
+    expect(ops.indexOf('delete')).toBeLessThan(ops.indexOf('insert'))
+    expect(h.calls.find((x) => x[1] === 'eq' && x[2] === 'menu_item_id')![3]).toBe('m1')
+    expect(h.calls.find((x) => x[1] === 'insert')![2]).toEqual([
+      { restaurant_id: 'r1', menu_item_id: 'm1', preparo_id: null, insumo_id: 'i1', componente_preparo_id: null, quantidade: 200, fator_correcao: 1.1, ordem: 0 },
+    ])
+  })
+
+  it('salvarLinhas devolve o erro do insert', async () => {
+    h.falha.fin_receita_linhas = { message: 'ciclo_preparo' }
+    const r = await salvarLinhas('r1', { preparoId: 'p1' }, [{ preparoId: 'p1', quantidade: 1, fatorCorrecao: 1, ordem: 0 }])
+    expect(r.error?.message).toBe('ciclo_preparo')
+  })
+
+  it('custos, itensSemInsumo e ligarItem chamam as RPCs', async () => {
+    await custos('r1')
+    await itensSemInsumo('r1')
+    await ligarItem('r1', '111', 'A1', null, null)
+    expect(h.rpc).toHaveBeenCalledWith('fin_custo_fichas', { rid: 'r1' })
+    expect(h.rpc).toHaveBeenCalledWith('fin_itens_sem_insumo', { rid: 'r1' })
+    expect(h.rpc).toHaveBeenCalledWith('fin_ligar_item', { rid: 'r1', p_cnpj: '111', p_codigo: 'A1', p_insumo: null, p_fator: null })
+  })
+
+  it('mensagemFicha traduz o ciclo', () => {
+    expect(mensagemFicha({ message: 'ciclo_preparo' })).toBe('Um preparo não pode usar a si mesmo.')
+    expect(mensagemFicha({ message: 'x' })).toBe('Não foi possível salvar. Tente de novo.')
+  })
+})
