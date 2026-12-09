@@ -1,0 +1,158 @@
+// Cliente da Distribuição de DF-e (NFeDistribuicaoDFe 1.01, Ambiente Nacional) e constantes da SEFAZ.
+// Fontes: Nota Técnica 2014.002 (Web Service de Distribuição de DF-e de Interesse dos Atores da NF-e, v1.01+),
+// WSDL NFeDistribuicaoDFe.asmx, NT 2012.002 / Manual de Orientação do Contribuinte (eventos, NFeRecepcaoEvento4)
+// e a tabela de códigos de UF do IBGE. Conferidas de memória da documentação oficial (o portal não estava
+// acessível daqui); confirmar no primeiro teste real.
+// O transporte (TLS com certificado de cliente) fica atrás da porta `Transporte`.
+import { XMLParser } from 'fast-xml-parser'
+
+// --- constantes ------------------------------------------------------------------------------
+
+/** Produção, Ambiente Nacional. */
+export const URL_DISTRIBUICAO = 'https://www1.nfe.fazenda.gov.br/NFeDistribuicaoDFe/NFeDistribuicaoDFe.asmx'
+export const URL_EVENTO = 'https://www.nfe.fazenda.gov.br/NFeRecepcaoEvento4/NFeRecepcaoEvento4.asmx'
+
+export const NS_NFE = 'http://www.portalfiscal.inf.br/nfe'
+export const NS_WSDL_DISTRIBUICAO = 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeDistribuicaoDFe'
+export const NS_WSDL_EVENTO = 'http://www.portalfiscal.inf.br/nfe/wsdl/NFeRecepcaoEvento4'
+export const ACAO_DISTRIBUICAO = `${NS_WSDL_DISTRIBUICAO}/nfeDistDFeInteresse`
+export const ACAO_EVENTO = `${NS_WSDL_EVENTO}/nfeRecepcaoEvento`
+
+/** 1 = produção. */
+export const TP_AMB = 1
+/** Órgão do Ambiente Nacional (eventos do destinatário). */
+export const C_ORGAO_AN = 91
+
+/** Sigla da UF → código IBGE (cUF / cUFAutor). */
+export const UF_IBGE: Record<string, number> = {
+  RO: 11, AC: 12, AM: 13, RR: 14, PA: 15, AP: 16, TO: 17,
+  MA: 21, PI: 22, CE: 23, RN: 24, PB: 25, PE: 26, AL: 27, SE: 28, BA: 29,
+  MG: 31, ES: 32, RJ: 33, SP: 35,
+  PR: 41, SC: 42, RS: 43,
+  MS: 50, MT: 51, GO: 52, DF: 53,
+}
+
+const ENVELOPE_INI =
+  '<?xml version="1.0" encoding="utf-8"?>' +
+  '<soap12:Envelope xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:soap12="http://www.w3.org/2003/05/soap-envelope">' +
+  '<soap12:Body>'
+const ENVELOPE_FIM = '</soap12:Body></soap12:Envelope>'
+
+/** Embrulha o conteúdo do Body num envelope SOAP 1.2. */
+export const envelopeSoap = (corpo: string) => ENVELOPE_INI + corpo + ENVELOPE_FIM
+
+// --- transporte ------------------------------------------------------------------------------
+
+/** TLS com certificado de cliente fica no adaptador. Devolve o corpo da resposta (também em SOAP Fault). */
+export interface Transporte {
+  post(url: string, soapAction: string, envelope: string): Promise<string>
+}
+
+export class ErroTransporte extends Error {
+  constructor(public readonly status: number) {
+    super(`SEFAZ respondeu HTTP ${status}`)
+    this.name = 'ErroTransporte'
+  }
+}
+
+interface DenoHttp {
+  createHttpClient(o: { cert: string; key: string; caCerts?: string[] }): { close(): void }
+}
+
+/**
+ * Transporte do Deno: `Deno.createHttpClient({ cert, key })` + `fetch(..., { client })`.
+ * `caCerts`: cadeia ICP-Brasil, se o runtime não confiar no certificado do servidor da SEFAZ.
+ */
+export function criarTransporteDeno(cert: { certPem: string; keyPem: string }, opcoes: { caCerts?: string[] } = {}): Transporte {
+  return {
+    async post(url, soapAction, envelope) {
+      const deno = (globalThis as { Deno?: Partial<DenoHttp> }).Deno
+      if (typeof deno?.createHttpClient !== 'function') throw new Error('Transporte com certificado só roda no Deno')
+      const client = deno.createHttpClient({ cert: cert.certPem, key: cert.keyPem, ...(opcoes.caCerts ? { caCerts: opcoes.caCerts } : {}) })
+      try {
+        const r = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': `application/soap+xml; charset=utf-8; action="${soapAction}"` },
+          body: envelope,
+          client,
+        } as RequestInit)
+        const texto = await r.text()
+        // SOAP Fault vem com 500 e corpo XML; o resto (403 do TLS, 503) não tem o que ler.
+        if (!r.ok && !(r.status === 500 && texto.includes('Envelope'))) throw new ErroTransporte(r.status)
+        return texto
+      } finally {
+        client.close()
+      }
+    },
+  }
+}
+
+// --- consulta --------------------------------------------------------------------------------
+
+const NSU_TAM = 15
+
+function nsu15(nsu: string): string {
+  if (!/^\d{0,15}$/.test(nsu)) throw new Error('NSU inválido')
+  return nsu.padStart(NSU_TAM, '0')
+}
+
+/** Envelope da consulta `distNSU` (documentos depois do último NSU recebido). */
+export function envelopeDistNSU(p: { cnpj: string; cUF: number; ultNSU: string }): string {
+  if (!/^\d{14}$/.test(p.cnpj)) throw new Error('CNPJ inválido')
+  if (!Object.values(UF_IBGE).includes(p.cUF)) throw new Error('UF inválida')
+  const dist =
+    `<distDFeInt xmlns="${NS_NFE}" versao="1.01"><tpAmb>${TP_AMB}</tpAmb><cUFAutor>${p.cUF}</cUFAutor>` +
+    `<CNPJ>${p.cnpj}</CNPJ><distNSU><ultNSU>${nsu15(p.ultNSU)}</ultNSU></distNSU></distDFeInt>`
+  return envelopeSoap(`<nfeDistDFeInteresse xmlns="${NS_WSDL_DISTRIBUICAO}"><nfeDadosMsg>${dist}</nfeDadosMsg></nfeDistDFeInteresse>`)
+}
+
+export interface RetornoDistribuicao {
+  cStat: string
+  xMotivo: string
+  ultNSU: string
+  maxNSU: string
+  docs: { nsu: string; schema: string; xml: string }[]
+}
+
+export const parserSoap = new XMLParser({
+  ignoreAttributes: false,
+  attributeNamePrefix: '@_',
+  removeNSPrefix: true,
+  parseTagValue: false,
+  parseAttributeValue: false,
+  trimValues: true,
+  isArray: (nome) => nome === 'docZip',
+})
+
+// deno-lint-ignore no-explicit-any
+type No = any
+
+/** Primeiro nó com este nome, em profundidade (o envelope SOAP varia entre servidores). */
+export function acharNo(no: No, nome: string): No | undefined {
+  if (!no || typeof no !== 'object') return undefined
+  if (nome in no) return no[nome]
+  for (const v of Object.values(no)) {
+    const achado = acharNo(v, nome)
+    if (achado !== undefined) return achado
+  }
+  return undefined
+}
+
+const texto = (v: unknown): string => (v === undefined || v === null ? '' : String(v))
+
+async function gunzipB64(b64: string): Promise<string> {
+  const bytes = Uint8Array.from(atob(b64.replace(/\s/g, '')), (c) => c.charCodeAt(0))
+  const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))
+  return await new Response(stream).text()
+}
+
+/** Lê o `retDistDFeInt`; cada `docZip` vem em base64 + gzip e volta como texto XML. */
+export async function lerRetornoDistribuicao(xml: string): Promise<RetornoDistribuicao> {
+  const ret = acharNo(parserSoap.parse(xml), 'retDistDFeInt')
+  if (!ret || typeof ret !== 'object') throw new Error('Resposta da SEFAZ sem retDistDFeInt')
+  const zips: No[] = ret.loteDistDFeInt?.docZip ?? []
+  const docs = await Promise.all(
+    zips.map(async (z) => ({ nsu: texto(z['@_NSU']), schema: texto(z['@_schema']), xml: await gunzipB64(texto(z['#text'])) })),
+  )
+  return { cStat: texto(ret.cStat), xMotivo: texto(ret.xMotivo), ultNSU: texto(ret.ultNSU), maxNSU: texto(ret.maxNSU), docs }
+}

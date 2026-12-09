@@ -1,0 +1,86 @@
+// Evento "Ciência da operação" (210210), assinado (XMLDSig enveloped, RSA-SHA1, C14N 1.0), e leitura do retorno.
+// Layout: envEvento/evento 1.00 da Manifestação do Destinatário (NT 2012.002), enviado ao NFeRecepcaoEvento4
+// do Ambiente Nacional. Só este evento é emitido pelo Hub.
+// O XML é montado já na forma canônica (sem espaços, sem declaração, atributos em ordem, elementos vazios
+// abertos e fechados), então o texto digerido é o próprio texto do documento mais o namespace herdado.
+import forge from 'node-forge'
+import { acharNo, C_ORGAO_AN, envelopeSoap, NS_NFE, NS_WSDL_EVENTO, parserSoap, TP_AMB } from './dfe.ts'
+
+const TP_EVENTO_CIENCIA = '210210'
+const DESC_CIENCIA = 'Ciencia da Operacao'
+
+const NS_DSIG = 'http://www.w3.org/2000/09/xmldsig#'
+const ALG_C14N = 'http://www.w3.org/TR/2001/REC-xml-c14n-20010315'
+const ALG_RSA_SHA1 = 'http://www.w3.org/2000/09/xmldsig#rsa-sha1'
+const ALG_ENVELOPED = 'http://www.w3.org/2000/09/xmldsig#enveloped-signature'
+const ALG_SHA1 = 'http://www.w3.org/2000/09/xmldsig#sha1'
+
+/** AAAA-MM-DDThh:mm:ss-03:00 (horário de Brasília, sem horário de verão desde 2019, sem milissegundos). */
+function dataHoraBrasilia(d: Date): string {
+  return new Date(d.getTime() - 3 * 3600_000).toISOString().slice(0, 19) + '-03:00'
+}
+
+const b64 = (bytes: string) => forge.util.encode64(bytes)
+const sha1B64 = (s: string) => b64(forge.md.sha1.create().update(s, 'utf8').digest().getBytes())
+
+/** Conteúdo do infEvento a partir da abertura da tag (sem `xmlns`, que vem do evento). */
+function infEvento(id: string, p: { chave: string; cnpj: string; agora: Date }): { abre: string; resto: string } {
+  return {
+    abre: `<infEvento Id="${id}">`,
+    resto:
+      `<cOrgao>${C_ORGAO_AN}</cOrgao><tpAmb>${TP_AMB}</tpAmb><CNPJ>${p.cnpj}</CNPJ><chNFe>${p.chave}</chNFe>` +
+      `<dhEvento>${dataHoraBrasilia(p.agora)}</dhEvento><tpEvento>${TP_EVENTO_CIENCIA}</tpEvento><nSeqEvento>1</nSeqEvento>` +
+      `<verEvento>1.00</verEvento><detEvento versao="1.00"><descEvento>${DESC_CIENCIA}</descEvento></detEvento></infEvento>`,
+  }
+}
+
+function signedInfo(id: string, digest: string, xmlns: string): string {
+  return (
+    `<SignedInfo${xmlns}><CanonicalizationMethod Algorithm="${ALG_C14N}"></CanonicalizationMethod>` +
+    `<SignatureMethod Algorithm="${ALG_RSA_SHA1}"></SignatureMethod><Reference URI="#${id}"><Transforms>` +
+    `<Transform Algorithm="${ALG_ENVELOPED}"></Transform><Transform Algorithm="${ALG_C14N}"></Transform></Transforms>` +
+    `<DigestMethod Algorithm="${ALG_SHA1}"></DigestMethod><DigestValue>${digest}</DigestValue></Reference></SignedInfo>`
+  )
+}
+
+/** Lote (`envEvento`) com um evento de Ciência da operação assinado com o certificado A1. */
+export function eventoCiencia(p: { chave: string; cnpj: string; agora: Date; certPem: string; keyPem: string }): string {
+  if (!/^\d{44}$/.test(p.chave)) throw new Error('Chave de acesso inválida')
+  if (!/^\d{14}$/.test(p.cnpj)) throw new Error('CNPJ inválido')
+  const id = `ID${TP_EVENTO_CIENCIA}${p.chave}01` // 01 = nSeqEvento com 2 dígitos
+  const inf = infEvento(id, p)
+
+  // C14N de uma subárvore inclui o namespace padrão em escopo: o infEvento é digerido com o xmlns do evento.
+  const digest = sha1B64(inf.abre.replace('<infEvento ', `<infEvento xmlns="${NS_NFE}" `) + inf.resto)
+  const chave = forge.pki.privateKeyFromPem(p.keyPem)
+  const md = forge.md.sha1.create().update(signedInfo(id, digest, ` xmlns="${NS_DSIG}"`), 'utf8')
+  const assinatura = b64(chave.sign(md)) // RSASSA-PKCS1-v1_5
+  const certB64 = p.certPem.replace(/-----(BEGIN|END) CERTIFICATE-----|\s/g, '')
+
+  const signature =
+    `<Signature xmlns="${NS_DSIG}">${signedInfo(id, digest, '')}<SignatureValue>${assinatura}</SignatureValue>` +
+    `<KeyInfo><X509Data><X509Certificate>${certB64}</X509Certificate></X509Data></KeyInfo></Signature>`
+  // idLote: até 15 dígitos; o instante em ms basta (um evento por lote).
+  const idLote = String(p.agora.getTime()).slice(-15)
+  return (
+    `<envEvento xmlns="${NS_NFE}" versao="1.00"><idLote>${idLote}</idLote>` +
+    `<evento xmlns="${NS_NFE}" versao="1.00">${inf.abre}${inf.resto}${signature}</evento></envEvento>`
+  )
+}
+
+/** SOAP 1.2 do NFeRecepcaoEvento4 (enviar com a ação `ACAO_EVENTO` para `URL_EVENTO`). */
+export function envelopeEvento(envEvento: string): string {
+  return envelopeSoap(`<nfeDadosMsg xmlns="${NS_WSDL_EVENTO}">${envEvento}</nfeDadosMsg>`)
+}
+
+/** cStat/xMotivo do `retEvento`; sem ele (lote rejeitado), os do `retEnvEvento`. */
+export function lerRetornoEvento(xml: string): { cStat: string; xMotivo: string } {
+  const ret = acharNo(parserSoap.parse(xml), 'retEnvEvento')
+  if (!ret || typeof ret !== 'object') throw new Error('Resposta da SEFAZ sem retEnvEvento')
+  const evento = Array.isArray(ret.retEvento) ? ret.retEvento[0] : ret.retEvento
+  const fonte = evento?.infEvento ?? ret
+  return { cStat: String(fonte.cStat ?? ''), xMotivo: String(fonte.xMotivo ?? '') }
+}
+
+/** 135/136: evento registrado; 573: duplicidade de evento (já tinha sido registrado). */
+export const eventoRegistrado = (cStat: string) => cStat === '135' || cStat === '136' || cStat === '573'
