@@ -66,19 +66,37 @@ describe('bot de comprovantes (banco)', () => {
       expect(r.rows[0].status).toBe('confirmado')
     })
 
-    it('gerente liberada não aprova (FINB2)', async () => {
+    it('gerente liberada não aprova o do bot (não o vê: nenhuma linha muda)', async () => {
+      await t.as(U.gerente)
+      const r = await t.db.query(
+        `update fin_entries set account_id = $2, status = 'confirmado', reviewed_by = $3, reviewed_at = now() where id = $1`, [sem, carnes, U.gerente])
+      expect(r.affectedRows).toBe(0)
+      const d = await t.db.query(`update fin_entries set status = 'descartado' where id = $1`, [sem])
+      expect(d.affectedRows).toBe(0)
+      await t.asService()
+      expect((await t.db.query<{ status: string }>(`select status from fin_entries where id = $1`, [sem])).rows[0].status).toBe('a_conferir')
+    })
+
+    it('gerente liberada não aprova a_conferir de outra origem (FINB2), nem passando por descartado', async () => {
+      await t.asService()
+      const manual = (await t.db.query<{ id: string }>(
+        `insert into fin_entries (restaurant_id, kind, amount_cents, description, competence_on, status)
+         values ($1, 'saida', 300, 'Nota', '2026-07-12', 'a_conferir') returning id`, [a])).rows[0].id
       await t.as(U.gerente)
       await expect(t.db.query(
-        `update fin_entries set account_id = $2, status = 'confirmado', reviewed_by = $3, reviewed_at = now() where id = $1`, [sem, carnes, U.gerente]))
+        `update fin_entries set account_id = $2, status = 'confirmado', reviewed_by = $3, reviewed_at = now() where id = $1`, [manual, carnes, U.gerente]))
+        .rejects.toMatchObject(finb2)
+      await t.db.query(`update fin_entries set status = 'descartado' where id = $1`, [manual])
+      await expect(t.db.query(
+        `update fin_entries set account_id = $2, status = 'confirmado' where id = $1`, [manual, carnes]))
         .rejects.toMatchObject(finb2)
     })
 
-    it('gerente liberada não passa por descartado para confirmar (FINB2)', async () => {
+    it('gerente liberada não insere lançamento do bot a conferir', async () => {
       await t.as(U.gerente)
-      await t.db.query(`update fin_entries set status = 'descartado' where id = $1`, [sem])
       await expect(t.db.query(
-        `update fin_entries set account_id = $2, status = 'confirmado' where id = $1`, [sem, carnes]))
-        .rejects.toMatchObject(finb2)
+        `insert into fin_entries (restaurant_id, kind, amount_cents, competence_on, status, origin) values ($1, 'saida', 100, '2026-07-12', 'a_conferir', 'bot')`, [a]))
+        .rejects.toMatchObject(priv)
     })
 
     it('suporte aprova; service role não é barrada pelo gatilho', async () => {
@@ -97,12 +115,16 @@ describe('bot de comprovantes (banco)', () => {
         .rejects.toMatchObject({ code: '23514' })
     })
 
-    it('fin_is_partner_account(null) é falso e gerente vê o a_conferir sem conta no select', async () => {
+    it('fin_is_partner_account(null) é falso; gerente só vê o do bot depois que a dona aprova', async () => {
       await t.as(U.gerente)
       const f = await t.db.query<{ r: boolean }>(`select fin_is_partner_account(null) as r`)
       expect(f.rows[0].r).toBe(false)
-      const r = await t.db.query(`select id from fin_entries where id = $1`, [sem])
-      expect(r.rows).toHaveLength(1)
+      expect((await t.db.query(`select id from fin_entries where id = $1`, [sem])).rows).toHaveLength(0)
+      await t.as(U.dona)
+      expect((await t.db.query(`select id from fin_entries where id = $1`, [sem])).rows).toHaveLength(1)
+      await t.db.query(`update fin_entries set account_id = $2, status = 'confirmado' where id = $1`, [sem, carnes])
+      await t.as(U.gerente)
+      expect((await t.db.query(`select id from fin_entries where id = $1`, [sem])).rows).toHaveLength(1)
     })
 
     it('fin_open_payables e fin_month_totals não contam a_conferir', async () => {
@@ -245,6 +267,40 @@ describe('bot de comprovantes (banco)', () => {
       await expect(t.db.query(`select fin_bot_dismiss($1)`, [erro])).rejects.toMatchObject({ code: '42501' })
       await t.as(U.donaB)
       await expect(t.db.query(`select fin_bot_dismiss($1)`, [erro])).rejects.toMatchObject({ code: '42501' })
+    })
+  })
+
+  describe('comprovantes do bot no storage', () => {
+    const pode = async (path: string) => (await t.db.query<{ ler: boolean; gravar: boolean }>(
+      `select fin_can_see_receipt($1) as ler, fin_can_write_receipt($1) as gravar`, [path])).rows[0]
+
+    it('gerente liberada só lê o arquivo do bot de lançamento confirmado; ninguém do app grava em bot/', async () => {
+      const arq = `${a}/bot/2026/07/m1.jpg`
+      const solto = `${a}/bot/2026/07/m2.jpg`
+      const comum = `${a}/2026/07/x-nota.pdf`
+      await t.asService()
+      await t.db.query(`update fin_entries set receipt_path = $2 where id = $1`, [sem, arq])
+
+      await t.as(U.gerente)
+      expect(await pode(arq)).toEqual({ ler: false, gravar: false })
+      expect(await pode(solto)).toEqual({ ler: false, gravar: false })
+      expect(await pode(comum)).toEqual({ ler: true, gravar: true })
+
+      for (const u of [U.dona, U.suporte]) {
+        await t.as(u)
+        expect(await pode(arq)).toEqual({ ler: true, gravar: false })
+        expect(await pode(solto)).toEqual({ ler: true, gravar: false })
+        expect(await pode(comum)).toEqual({ ler: true, gravar: true })
+      }
+
+      await t.as(U.dona)
+      await t.db.query(`update fin_entries set account_id = $2, status = 'confirmado' where id = $1`, [sem, carnes])
+      await t.as(U.gerente)
+      expect(await pode(arq)).toEqual({ ler: true, gravar: false })
+      expect(await pode(solto)).toEqual({ ler: false, gravar: false })
+
+      await t.as(U.donaB)
+      expect(await pode(arq)).toEqual({ ler: false, gravar: false })
     })
   })
 })

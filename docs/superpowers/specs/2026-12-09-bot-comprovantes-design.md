@@ -59,7 +59,7 @@ Tabela `fin_bot_groups`: `group_jid` (chave), `name`, `restaurant_id` (nulo até
 
 Mensagens de grupo ligado e ativo, que não são do próprio número:
 
-- **Imagem** (jpeg/png/webp) e **documento PDF** (até 10 MB): sempre vão para a leitura. A legenda vai junto como dica ("pago no pix", "vence dia 15").
+- **Imagem** (jpeg/png/webp, até 5 MB) e **documento PDF** (até 10 MB): sempre vão para a leitura. A legenda vai junto como dica ("pago no pix", "vence dia 15").
 - **Texto** com cara de pagamento: tem um valor em dinheiro (`R$`, ou número com vírgula e duas casas) **e** uma palavra de pagamento (pago, paguei, pix, boleto, vence, nota, NF, transferência, depósito, recebido, entrada). Senão é conversa e é ignorado sem registro.
 - Todo o resto (áudio, vídeo, figurinha, documento que não é PDF) é ignorado sem registro.
 
@@ -130,7 +130,7 @@ Qualquer exceção depois do passo 3 vira `status = 'erro'` com a mensagem; nunc
 - Botões: **Aprovar** (desabilitado sem conta; mostra "Escolha a conta"), **Descartar**.
 - Abaixo, "Não lançados": mensagens com `erro` dos últimos 30 dias, com a foto, o motivo e "Lançar à mão" (abre `Lancar` vazio com o comprovante já anexado) ou "Dispensar" (marca como `ignorada`).
 
-O Livro Caixa continua mostrando os `a_conferir` com o selo e o filtro, como hoje; o botão "Aprovar" de lá some para a gerente.
+O Livro Caixa continua mostrando os `a_conferir` com o selo e o filtro, como hoje; o botão "Aprovar" de lá some para a gerente. Lançamento do bot que não está confirmado a gerente nem vê (RLS), nem o arquivo em `bot/`; ninguém do app grava em `bot/`.
 
 **Aprovação no banco:** passar um lançamento de `a_conferir` para `confirmado` exige `fin_can_admin` do restaurante e conta preenchida; vale também para a função de aprovação já existente. Aprovar em mês fechado continua barrado (decisão do projeto 1).
 
