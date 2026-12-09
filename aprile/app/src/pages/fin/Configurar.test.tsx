@@ -192,10 +192,12 @@ describe('Configurar', () => {
     fireEvent.change(screen.getByLabelText('Pedidos'), { target: { value: '800' } })
     fireEvent.change(screen.getByLabelText('Ticket médio do salão'), { target: { value: '45,50' } })
     fireEvent.click(screen.getByRole('button', { name: 'Salvar mês' }))
-    await waitFor(() => expect(gravou('fin_months', 'upsert')).toHaveLength(1))
-    expect(gravou('fin_months', 'upsert')[0].v).toMatchObject({
-      restaurant_id: 'r1', month: '2026-09-01', staff_count: 3, orders: 800, ticket_salao_cents: 4550, ticket_delivery_cents: null,
-    })
+    // Sem gravar restaurant_id/month num update (o app só pode alterar os dados do mês): cria se faltar, depois altera.
+    await waitFor(() => expect(gravou('fin_months', 'update')).toHaveLength(1))
+    expect(gravou('fin_months', 'upsert')).toHaveLength(1)
+    expect(gravou('fin_months', 'upsert')[0].opts).toMatchObject({ onConflict: 'restaurant_id,month', ignoreDuplicates: true })
+    expect(gravou('fin_months', 'update')[0].v).toEqual({ staff_count: 3, orders: 800, ticket_salao_cents: 4550, ticket_delivery_cents: null })
+    expect(gravou('fin_months', 'update')[0].f).toEqual([['restaurant_id', 'r1'], ['month', '2026-09-01']])
   })
 
   it('funcionários já salvo no mês não é sobrescrito pela contagem', async () => {

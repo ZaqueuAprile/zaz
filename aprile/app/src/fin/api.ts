@@ -257,8 +257,16 @@ export const atualizarRecorrencia = (
 
 export interface MesPatch { staff_count?: number | null; orders?: number | null; ticket_salao_cents?: number | null; ticket_delivery_cents?: number | null }
 
+/**
+ * Grava os dados do mês. O app só pode alterar estas colunas (fechar/reabrir é por função), então não usa
+ * upsert com update de restaurant_id/month: cria a linha se faltar e depois altera só os dados.
+ */
 export const salvarMes = (rid: string, month: string, patch: MesPatch) =>
-  com((sb) => sb.from('fin_months').upsert({ restaurant_id: rid, month, ...patch }, { onConflict: 'restaurant_id,month' }))
+  com(async (sb) => {
+    const criou = await sb.from('fin_months').upsert({ restaurant_id: rid, month, ...patch }, { onConflict: 'restaurant_id,month', ignoreDuplicates: true })
+    if (criou.error) return criou
+    return sb.from('fin_months').update(patch).eq('restaurant_id', rid).eq('month', month)
+  })
 
 export const membrosAtivos = (rid: string) =>
   com<Array<{ id: string }>>((sb) => sb.from('members_public').select('id').eq('restaurant_id', rid).eq('active', true))
