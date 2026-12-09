@@ -19,7 +19,7 @@ export interface LinhaCertificado {
 export interface CertStore {
   restaurante(id: string): Promise<{ cnpj: string | null; timezone: string } | null>
   salvar(l: LinhaCertificado): Promise<void>
-  /** Apaga o certificado e o estado da busca (fin_nfe_sync) do restaurante. */
+  /** Apaga o certificado; da busca (fin_nfe_sync) limpa só status, erro e próxima busca: o NSU fica (não regride). */
   remover(restaurantId: string): Promise<void>
 }
 
@@ -123,8 +123,9 @@ export function createSupabaseCertStore(db: SupabaseClient): CertStore {
     async remover(restaurantId) {
       const c = await db.from('fin_nfe_certificados').delete().eq('restaurant_id', restaurantId)
       falha('remover certificado', c.error)
-      const s = await db.from('fin_nfe_sync').delete().eq('restaurant_id', restaurantId)
-      falha('zerar busca', s.error)
+      // O NSU é do CNPJ, não do certificado: um certificado novo continua de onde parou.
+      const s = await db.from('fin_nfe_sync').update({ ultimo_status: null, ultimo_erro: null, proxima_em: null }).eq('restaurant_id', restaurantId)
+      falha('limpar busca', s.error)
     },
   }
 }

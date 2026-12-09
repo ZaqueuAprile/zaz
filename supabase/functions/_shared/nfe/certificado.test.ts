@@ -1,7 +1,8 @@
 import { beforeAll, describe, expect, it, vi } from 'vitest'
 import forge from 'node-forge'
 import { abrirPfx, cifrar, conferirCertificado, decifrar, ErroCertificado, lerChave, type Certificado } from './certificado.ts'
-import { handleCertificado, type CertStore, type LinhaCertificado } from './enviar-certificado.ts'
+import { FakeSupabase } from '../fake-supabase.ts'
+import { createSupabaseCertStore, handleCertificado, type CertStore, type LinhaCertificado } from './enviar-certificado.ts'
 
 const SENHA = 'senha-de-teste-123'
 const CNPJ = '12345678000199'
@@ -191,9 +192,25 @@ describe('handleCertificado', () => {
     expect(d.salvos).toHaveLength(0)
   })
 
-  it('remover apaga o certificado e o estado da busca', async () => {
+  it('remover apaga o certificado (o store guarda o NSU)', async () => {
     const d = deps()
     expect(await handleCertificado({ restaurantId: R, acao: 'remover' }, d)).toEqual({ status: 200, body: { ok: true } })
     expect(d.removidos).toEqual([R])
+  })
+})
+
+describe('createSupabaseCertStore', () => {
+  it('remover apaga o certificado e guarda o NSU, limpando só status, erro e próxima busca', async () => {
+    const db = new FakeSupabase()
+    db.tables.fin_nfe_certificados = [{ restaurant_id: R, cnpj: CNPJ }, { restaurant_id: 'outro', cnpj: CNPJ }]
+    db.tables.fin_nfe_sync = [{
+      restaurant_id: R, ult_nsu: '000000000000042', max_nsu: '000000000000050', ultima_em: '2026-12-09T10:00:00Z',
+      proxima_em: '2026-12-09T11:00:00Z', ultimo_status: '138', ultimo_erro: 'SEFAZ fora do ar', notas_ultima: 2,
+    }]
+    await createSupabaseCertStore(db as never).remover(R)
+    expect(db.tables.fin_nfe_certificados).toEqual([{ restaurant_id: 'outro', cnpj: CNPJ }])
+    expect(db.tables.fin_nfe_sync[0]).toMatchObject({
+      ult_nsu: '000000000000042', max_nsu: '000000000000050', proxima_em: null, ultimo_status: null, ultimo_erro: null,
+    })
   })
 })
