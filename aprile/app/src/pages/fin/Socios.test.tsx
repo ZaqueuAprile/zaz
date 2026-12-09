@@ -12,6 +12,8 @@ const h = vi.hoisted(() => ({
 const CONTAS = [
   { id: 'c-con', parent_id: null, level: 'conta', name: 'Deduções', dre_group: 'deducoes', partner_kind: null, sort: 1 },
   { id: 'f-con', parent_id: 'c-con', level: 'folha', name: 'Consumo dos sócios', dre_group: 'deducoes', partner_kind: 'consumo_socio', sort: 1 },
+  { id: 'c-ven', parent_id: null, level: 'conta', name: 'Vendas', dre_group: 'receita', partner_kind: null, sort: 3 },
+  { id: 'f-ven', parent_id: 'c-ven', level: 'folha', name: 'Vendas em dinheiro', dre_group: 'receita', partner_kind: null, sort: 1 },
   { id: 'f-apo', parent_id: 'c-con', level: 'folha', name: 'Aporte', dre_group: 'deducoes', partner_kind: 'aporte', sort: 2 },
 ]
 const SOCIOS = [
@@ -20,6 +22,8 @@ const SOCIOS = [
 ]
 const LANCS = [
   { id: 'e1', kind: 'entrada', amount_cents: 1000, description: 'Aporte inicial', account_id: 'f-apo', partner_id: 'p1', competence_on: '2026-09-03', status: 'confirmado', paid_on: '2026-09-03' },
+  { id: 'e2', kind: 'saida', amount_cents: 700, description: 'Notinha sem dono', account_id: 'f-con', partner_id: null, competence_on: '2026-09-04', status: 'confirmado', paid_on: null },
+  { id: 'e3', kind: 'entrada', amount_cents: 99000, description: 'Venda do salão', account_id: 'f-ven', partner_id: null, competence_on: '2026-09-05', status: 'confirmado', paid_on: '2026-09-05' },
 ]
 
 function tabela(t: string) {
@@ -93,6 +97,14 @@ describe('Socios', () => {
     const card = await screen.findByRole('region', { name: 'Ana' })
     fireEvent.click(within(card).getByRole('button', { name: 'Ver lançamentos' }))
     expect(await within(card).findByText('Aporte inicial')).toBeTruthy()
+  })
+
+  it('Sem sócio lista só lançamentos de conta de sócio', async () => {
+    render(<Socios rid="r1" timezone="America/Bahia" />)
+    const card = await screen.findByRole('region', { name: 'Sem sócio' })
+    fireEvent.click(within(card).getByRole('button', { name: 'Ver lançamentos' }))
+    expect(await within(card).findByText('Notinha sem dono')).toBeTruthy()
+    expect(within(card).queryByText('Venda do salão')).toBeNull()
   })
 
   it('falha ao carregar não mostra números', async () => {

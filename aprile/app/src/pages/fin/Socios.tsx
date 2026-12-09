@@ -8,7 +8,7 @@ import { formatBRL, parseBRL } from '../../fin/money'
 import { saldoSocio } from '../../fin/socios'
 
 interface Socio { id: string; name: string; active: boolean }
-interface Conta { id: string; level: string; partner_kind: string | null }
+interface Conta { id: string; name: string; parent_id: string | null; level: string; partner_kind: string | null; dre_group: string }
 interface Mov { partner_id: string | null; month: string; partner_kind: string; cents: number }
 interface Carga { chave: string; falhou: boolean; socios: Socio[]; contas: Conta[]; moves: Mov[]; lancs: Entrada[] }
 
@@ -48,17 +48,25 @@ export default function Socios({ rid, timezone = PADRAO_FUSO }: { rid: string; t
     if (!pronto || pronto.falhou) return []
     const grupos = pronto.socios.filter((s) => s.active).map((s) => ({ id: s.id, nome: s.name }))
     if (pronto.moves.some((m) => m.partner_id === null)) grupos.push({ id: SEM_SOCIO, nome: 'Sem sócio' })
+    const porId = new Map(pronto.contas.map((c) => [c.id, c]))
+    const ehSocio = (aid: string) => {
+      const a = porId.get(aid)
+      const p = a?.parent_id ? porId.get(a.parent_id) : undefined
+      return !!a && (a.partner_kind !== null || p?.partner_kind != null || a.dre_group === 'retirada' || p?.dre_group === 'retirada')
+    }
+    const lancsSocio = pronto.lancs.filter((e) => ehSocio(e.account_id))
     return grupos.map((g) => {
       const meus = pronto.moves.filter((m) => (g.id === SEM_SOCIO ? m.partner_id === null : m.partner_id === g.id))
       return {
         ...g,
         mes: saldoSocio(meus.filter((m) => m.month === mes)),
         acumulado: saldoSocio(meus).saldo,
-        lancs: pronto.lancs.filter((e) => (g.id === SEM_SOCIO ? e.partner_id === null : e.partner_id === g.id)),
+        lancs: lancsSocio.filter((e) => (g.id === SEM_SOCIO ? e.partner_id === null : e.partner_id === g.id)),
       }
     })
   }, [pronto, mes])
 
+  const nomeConta = new Map((pronto?.contas ?? []).map((c) => [c.id, c.name]))
   const folhaConsumo = pronto?.contas.find((c) => c.level === 'folha' && c.partner_kind === 'consumo_socio')
 
   return (
@@ -98,10 +106,10 @@ export default function Socios({ rid, timezone = PADRAO_FUSO }: { rid: string; t
             c.lancs.length === 0 ? <p className="muted">Nenhum lançamento no mês.</p> : (
               <div className="tabela-rolagem">
                 <table className="livro-tabela">
-                  <thead><tr><th>Dia</th><th>Descrição</th><th className="num">Valor</th></tr></thead>
+                  <thead><tr><th>Dia</th><th>Descrição</th><th>Conta</th><th className="num">Valor</th></tr></thead>
                   <tbody>
                     {c.lancs.map((e) => (
-                      <tr key={e.id}><td>{dia(e.competence_on)}</td><td>{e.description}</td><td className="num">{formatBRL(Number(e.amount_cents))}</td></tr>
+                      <tr key={e.id}><td>{dia(e.competence_on)}</td><td>{e.description}</td><td>{nomeConta.get(e.account_id) ?? ''}</td><td className="num">{e.kind === 'saida' ? '-' : '+'}{formatBRL(Number(e.amount_cents))}</td></tr>
                     ))}
                   </tbody>
                 </table>
