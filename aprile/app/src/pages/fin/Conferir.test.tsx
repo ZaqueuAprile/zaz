@@ -146,6 +146,21 @@ describe('Conferir', () => {
     expect((screen.getByRole('button', { name: 'Aprovar' }) as HTMLButtonElement).disabled).toBe(false)
   })
 
+  it('salvar um item não limpa a alteração pendente do outro', async () => {
+    h.fila = [ENTRADA, { ...ENTRADA, id: 'e3', description: 'Outro', receipt_path: null }]
+    h.mensagens = []
+    abrir()
+    await screen.findAllByRole('option', { name: /Conta de água/ })
+    const valores = screen.getAllByLabelText('Valor')
+    fireEvent.change(valores[1], { target: { value: '77,00' } })
+    fireEvent.click(screen.getAllByRole('button', { name: 'Salvar' })[0])
+    await waitFor(() => expect(h.updates.length).toBeGreaterThan(0))
+    await new Promise((r) => setTimeout(r, 30))
+    const aprovar = screen.getAllByRole('button', { name: 'Aprovar' }) as HTMLButtonElement[]
+    expect(aprovar[0].disabled).toBe(false)
+    expect(aprovar[1].disabled).toBe(true)
+  })
+
   it('lista Não lançados: erro e recebida antiga, sem a recebida recente', async () => {
     h.fila = []
     h.mensagens = [ERRO, TRAVADA, RECENTE]

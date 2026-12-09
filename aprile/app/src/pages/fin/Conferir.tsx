@@ -72,7 +72,8 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
       if (!vivo) return
       setDaFila(md?.data ?? [])
       setOriginaisFalhou(!!o?.error)
-      setSujos(new Set())
+      const vivos = new Set(idsFila)
+      setSujos((x) => new Set([...x].filter((id) => vivos.has(id))))
       setFalhou(!!f.error || !!m.error || !!md?.error)
       setFila(f.data ?? [])
       setMensagens(msgs)
@@ -84,7 +85,12 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rid, versao])
 
-  const porEntrada = useMemo(() => new Map(daFila.filter((m) => m.entry_id).map((m) => [m.entry_id as string, m])), [daFila])
+  const porEntrada = useMemo(() => {
+    // daFila vem do mais novo para o mais antigo: vale a primeira de cada lançamento.
+    const m = new Map<string, MensagemBot>()
+    for (const x of daFila) if (x.entry_id && !m.has(x.entry_id)) m.set(x.entry_id, x)
+    return m
+  }, [daFila])
   const naoLancados = useMemo(() => {
     const limite = agora().getTime() - DEZ_MIN_MS
     return mensagens

@@ -163,7 +163,7 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo, editar, o
       <div className="seg" role="group" aria-label="Tipo">
         {(['saida', 'entrada'] as const).map((k) => (
           <button key={k} type="button" className={kind === k ? 'on' : ''} aria-pressed={kind === k}
-            onClick={() => { setOk(null); onAlterado?.(true); setKind(k); if (k === 'entrada') setRepetir(false) }}>{k === 'saida' ? 'Saída' : 'Entrada'}</button>
+            onClick={() => { setOk(null); if (k !== kind) onAlterado?.(true); setKind(k); if (k === 'entrada') setRepetir(false) }}>{k === 'saida' ? 'Saída' : 'Entrada'}</button>
         ))}
       </div>
       <label>Valor<input inputMode="decimal" autoComplete="off" placeholder="0,00" value={valor} onChange={(e) => setValor(e.target.value)} /></label>
