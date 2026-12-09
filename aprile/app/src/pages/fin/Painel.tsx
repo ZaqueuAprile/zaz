@@ -1,21 +1,15 @@
 import { useEffect, useMemo, useState } from 'react'
 import Barras from '../../components/Barras'
 import { config as carregarConfig, contas as carregarContas, totaisMes, vendasDias } from '../../fin/api'
-import { buildDre, type Conta, type MesDados } from '../../fin/dre'
-import type { DreGroup } from '../../fin/grupos'
+import { contasDeDb, montarMes, ultimoDia, type ContaDb, type Total, type VendaLinha } from '../../fin/dados'
+import { buildDre, type Conta } from '../../fin/dre'
 import { mapaDoMes } from '../../fin/mapa'
 import { METAS_PADRAO, statusMeta, type Meta } from '../../fin/metas'
 import { formatBRL, formatPct } from '../../fin/money'
 import { mesAtual, PADRAO_FUSO } from '../../fin/mes'
 
-interface VendaLinha { day: string; payment_method: string; channel: string; cents: number | string; orders: number | null }
-interface ContaDb { id: string; parent_id: string | null; level: 'conta' | 'folha'; name: string; dre_group: string; partner_kind: string | null; sort: number }
-interface Total { account_id: string; cents: number | string }
-
 const DIAS = ['Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb', 'Dom']
 const ORD = ['1ª', '2ª', '3ª', '4ª', '5ª', '6ª']
-
-const ultimoDia = (mes: string) => new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).toISOString().slice(0, 10)
 
 function textoMeta(chave: string, m: Meta): string {
   const [min, max] = m
@@ -47,9 +41,7 @@ export default function Painel({ rid, timezone = PADRAO_FUSO, semRetirada = fals
         vendasDias(rid, mes, ultimoDia(mes)), carregarContas(rid), totaisMes(rid, mes, ultimoDia(mes)), carregarConfig(rid),
       ])
       if (!vivo) return
-      const contas: Conta[] = ((c.data as ContaDb[] | null) ?? []).map((x) => ({
-        id: x.id, parentId: x.parent_id, level: x.level, name: x.name, group: x.dre_group as DreGroup, partnerKind: x.partner_kind, sort: x.sort,
-      }))
+      const contas = contasDeDb((c.data as ContaDb[] | null) ?? [])
       setCarga({
         chave, contas, vendas: (v.data as VendaLinha[] | null) ?? [], totais: (t.data as Total[] | null) ?? [],
         metas: metasDe(cfg.data), falhou: !!(v.error || c.error || t.error),
@@ -63,28 +55,12 @@ export default function Painel({ rid, timezone = PADRAO_FUSO, semRetirada = fals
   const calc = useMemo(() => {
     if (!pronto) return null
     const porDia = new Map<string, number>()
-    const salesByMethod: Record<string, number> = {}
-    const salesByChannel: Record<string, number> = {}
-    const pedCanal: Record<string, number> = {}
-    let pedidos = 0
-    for (const l of pronto.vendas) {
-      const c = Number(l.cents)
-      porDia.set(l.day, (porDia.get(l.day) ?? 0) + c)
-      salesByMethod[l.payment_method] = (salesByMethod[l.payment_method] ?? 0) + c
-      salesByChannel[l.channel] = (salesByChannel[l.channel] ?? 0) + c
-      pedCanal[l.channel] = (pedCanal[l.channel] ?? 0) + (l.orders ?? 0)
-      pedidos += l.orders ?? 0
-    }
-    const ticket = (c: string) => (pedCanal[c] > 0 ? Math.round(salesByChannel[c] / pedCanal[c]) : null)
-    const totals = new Map<string, number>()
-    for (const t of pronto.totais) totals.set(t.account_id, (totals.get(t.account_id) ?? 0) + Number(t.cents))
-    const dados: MesDados = {
-      month: mes, totals, salesByMethod, salesByChannel, staffCount: null,
-      orders: pedidos || null, ticketSalao: ticket('salao'), ticketDelivery: ticket('delivery'),
-    }
+    for (const l of pronto.vendas) porDia.set(l.day, (porDia.get(l.day) ?? 0) + Number(l.cents))
+    const dados = montarMes(mes, pronto.vendas, pronto.totais)
+    const pedidos = dados.orders ?? 0
     const { resultado } = buildDre(pronto.contas, dados, { semRetirada })
     const vendas = [...porDia].map(([day, cents]) => ({ day, cents }))
-    const bruta = Object.values(salesByMethod).reduce((s, v) => s + v, 0)
+    const bruta = Object.values(dados.salesByMethod).reduce((s, v) => s + v, 0)
     return { mapa: mapaDoMes(mes, vendas), porDia, resultado, ticketMedio: pedidos > 0 ? Math.round(bruta / pedidos) : null }
   }, [pronto, mes, semRetirada])
 

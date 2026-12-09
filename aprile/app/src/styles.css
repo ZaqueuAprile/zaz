@@ -135,3 +135,32 @@ input,select{padding:10px 12px;border:1px solid var(--line);border-radius:8px;ba
 .ind.verde .dot{background:var(--ok)}
 .ind.amarelo .dot{background:var(--warn)}
 .ind.vermelho .dot{background:var(--bad)}
+
+.dre-cab{display:none}
+.dre-estado{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.dre-tabela th,.dre-tabela td{white-space:nowrap}
+.dre-tabela .dre-c1{white-space:normal;min-width:130px;max-width:130px;position:sticky;left:0;background:var(--bg);z-index:1;text-align:left}
+.dre-tabela .dre-c2{min-width:96px;position:sticky;left:130px;background:var(--bg);z-index:1}
+.dre-tabela .dre-c3{min-width:62px;position:sticky;left:226px;background:var(--bg);z-index:1;border-right:1px solid var(--line)}
+.dre-tabela .dre-comp{min-width:112px;white-space:normal}
+.dre-total th,.dre-total td{font-weight:700}
+.dre-exp{width:20px;height:20px;margin-right:4px;border:1px solid var(--line);border-radius:4px;line-height:1;font-size:14px;background:#fff}
+.dre-folha{text-align:left;text-decoration:underline;text-decoration-color:var(--line);text-underline-offset:3px;font-weight:inherit}
+.dre-folha[aria-pressed="true"]{text-decoration-color:var(--fg)}
+.dre-drill{border:1px solid var(--line);border-radius:8px;padding:12px;background:var(--panel);display:flex;flex-direction:column;gap:8px}
+.dre-drill h3{font-size:16px}
+.dre-drill ul{list-style:none;display:flex;flex-direction:column;gap:4px}
+.dre-drill li{display:grid;grid-template-columns:48px 1fr auto;gap:8px;font-size:14px}
+.dre-drill .btn-line{align-self:flex-start}
+
+@media print{
+  .side,.bottom,.head,.fin-tabs,.no-print,.mobile-only,.dre-comp{display:none!important}
+  .app{display:block}
+  main{padding:0}
+  body{background:#fff;font-size:12px}
+  .dre-cab{display:flex;justify-content:space-between;gap:12px;margin-bottom:10px;font-family:var(--serif);font-size:16px}
+  .dre-tabela tr[hidden]{display:table-row!important}
+  .dre-tabela .dre-c1,.dre-tabela .dre-c2,.dre-tabela .dre-c3{position:static;max-width:none;background:none}
+  .tabela-rolagem{overflow:visible}
+  .dre-tabela tr{break-inside:avoid}
+}

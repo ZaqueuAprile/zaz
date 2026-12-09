@@ -50,7 +50,7 @@ function Icone({ d }: { d: string }) {
   return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>
 }
 
-function Casca({ rota, aba }: { rota: string; aba?: string }) {
+function Casca({ rota, aba, params }: { rota: string; aba?: string; params: string[] }) {
   const { members, current, setCurrent, logout } = useSession()
   const role = current?.role ?? null
   const fin = useFinAcesso(current?.restaurantId ?? null, role)
@@ -67,7 +67,7 @@ function Casca({ rota, aba }: { rota: string; aba?: string }) {
     if (!ativa && !aguardando) ir('inicio')
   }, [ativa, aguardando])
 
-  const pagina = aguardando ? <p className="muted">Carregando...</p> : ativa?.id === 'equipe' ? <Equipe /> : ativa?.id === 'financeiro' ? <Financeiro aba={aba} acesso={fin} /> : <Inicio />
+  const pagina = aguardando ? <p className="muted">Carregando...</p> : ativa?.id === 'equipe' ? <Equipe /> : ativa?.id === 'financeiro' ? <Financeiro aba={aba} acesso={fin} params={params} /> : <Inicio />
   return (
     <div className="app">
       <aside className="side">
@@ -106,7 +106,7 @@ function Casca({ rota, aba }: { rota: string; aba?: string }) {
 function Rotas() {
   const hash = useHash()
   const { loading, error, reload, precisaNovaSenha, senhaDefinida, user, members, logout } = useSession()
-  const [rota, aba] = hash.split('/')
+  const [rota, aba, ...params] = hash.split('/')
 
   useEffect(() => {
     if (loading) return
@@ -132,7 +132,7 @@ function Rotas() {
         <button type="button" className="btn" onClick={() => void logout()}>Sair</button>
       </Aviso>
     )
-  return <Casca rota={rota} aba={aba} />
+  return <Casca rota={rota} aba={aba} params={params} />
 }
 
 export default function App() {

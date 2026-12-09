@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { garantirRecorrencias } from '../fin/api'
 import { mesAtual, PADRAO_FUSO } from '../fin/mes'
 import type { FinAcesso } from '../fin/useFinAcesso'
+import Dre from './fin/Dre'
 import Lancar from './fin/Lancar'
 import LivroCaixa from './fin/LivroCaixa'
 import Painel from './fin/Painel'
@@ -31,8 +32,9 @@ async function fusoDoRestaurante(rid: string): Promise<string> {
   }
 }
 
-export default function Financeiro({ aba, acesso }: { aba?: string; acesso: FinAcesso }) {
-  const { current } = useSession()
+export default function Financeiro({ aba, acesso, params = [] }: { aba?: string; acesso: FinAcesso; params?: string[] }) {
+  const { current, members } = useSession()
+  const nomeRestaurante = members?.find((m) => m.restaurantId === current?.restaurantId)?.name ?? ''
   const rid = current?.restaurantId ?? null
   const feitos = useRef(new Set<string>())
   const [carregado, setCarregado] = useState<{ rid: string; tz: string } | null>(null)
@@ -76,11 +78,12 @@ export default function Financeiro({ aba, acesso }: { aba?: string; acesso: FinA
         ))}
       </nav>
       <section aria-label={ativa.label}>
-        {(ativa.id === 'lancar' || ativa.id === 'livro' || ativa.id === 'vendas' || ativa.id === 'painel') && rid ? (
+        {(ativa.id === 'lancar' || ativa.id === 'livro' || ativa.id === 'vendas' || ativa.id === 'painel' || ativa.id === 'dre') && rid ? (
           fuso ? (
             ativa.id === 'lancar' ? <Lancar key={rid} rid={rid} timezone={fuso} />
-              : ativa.id === 'livro' ? <LivroCaixa key={rid} rid={rid} timezone={fuso} />
+              : ativa.id === 'livro' ? <LivroCaixa key={`${rid}|${params.join('/')}`} rid={rid} timezone={fuso} mesInicial={params[0]} contaInicial={params[1]} />
               : ativa.id === 'vendas' ? <Vendas key={rid} rid={rid} timezone={fuso} />
+              : ativa.id === 'dre' ? <Dre key={rid} rid={rid} timezone={fuso} semRetirada={current?.role === 'gerente'} admin={acesso.admin} nomeRestaurante={nomeRestaurante} />
               : <Painel key={rid} rid={rid} timezone={fuso} semRetirada={current?.role === 'gerente'} />
           ) : <p className="muted">Carregando...</p>
         ) : <p className="muted">Em construção</p>}

@@ -33,10 +33,12 @@ function ultimoDia(mes: string): string {
 const dataDe = (e: Linha) => e.paid_on ?? e.competence_on
 const dia = (iso: string) => `${iso.slice(8, 10)}/${iso.slice(5, 7)}`
 
-export default function LivroCaixa({ rid, timezone = PADRAO_FUSO }: { rid: string; timezone?: string }) {
+export default function LivroCaixa({ rid, timezone = PADRAO_FUSO, mesInicial, contaInicial }: {
+  rid: string; timezone?: string; mesInicial?: string; contaInicial?: string
+}) {
   const { user } = useSession()
-  const [mes, setMes] = useState(() => mesAtual(timezone))
-  const [contaId, setContaId] = useState('')
+  const [mes, setMes] = useState(() => (mesInicial && /^\d{4}-\d{2}-01$/.test(mesInicial) ? mesInicial : mesAtual(timezone)))
+  const [contaId, setContaId] = useState(contaInicial ?? '')
   const [situacao, setSituacao] = useState<Situacao>('todos')
   const [listaContas, setListaContas] = useState<Conta[]>([])
   const [linhas, setLinhas] = useState<Linha[]>([])
