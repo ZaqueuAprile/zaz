@@ -2,12 +2,13 @@ import { useEffect, useState } from 'react'
 import {
   atualizarConta, atualizarRecorrencia, atualizarSocio, config as carregarConfig, contas as carregarContas, mensagemErro,
   membrosAtivos, meses as carregarMeses, novaFolha, novoSocio, recorrencias as carregarRecorrencias, salvarConfig, salvarMes,
-  socios as carregarSocios, type ErroApi,
+  socios as carregarSocios, desligarGrupo, gruposBot, ligarGrupo, type ErroApi, type GrupoBot,
 } from '../../fin/api'
 import { DRE_GROUP_LABEL } from '../../fin/grupos'
-import { mesAtual, PADRAO_FUSO } from '../../fin/mes'
+import { hojeNoFuso, mesAtual, PADRAO_FUSO } from '../../fin/mes'
 import { METAS_PADRAO, type Meta } from '../../fin/metas'
 import { formatBRL, parseBRL } from '../../fin/money'
+import { useSession } from '../../lib/session-context'
 
 interface Socio { id: string; name: string; active: boolean }
 interface Conta { id: string; parent_id: string | null; level: string; name: string; dre_group: string; affects_cash: boolean; sort: number; active: boolean }
@@ -33,6 +34,7 @@ const falha = (e: ErroApi | null) => ({ ok: false, texto: mensagemErro(e) })
 export default function Configurar({ rid, timezone = PADRAO_FUSO }: { rid: string; timezone?: string }) {
   const [carga, setCarga] = useState<Carga | null>(null)
   const [recarga, setRecarga] = useState(0)
+  const { current } = useSession()
   const chave = `${rid}|${recarga}`
 
   useEffect(() => {
@@ -63,6 +65,7 @@ export default function Configurar({ rid, timezone = PADRAO_FUSO }: { rid: strin
       <SecaoSaldo rid={rid} cfg={carga.cfg} />
       <SecaoMes rid={rid} timezone={timezone} />
       <SecaoGerente rid={rid} cfg={carga.cfg} />
+      {current?.role === 'suporte' && <SecaoGrupo rid={rid} timezone={timezone} />}
     </div>
   )
 }
@@ -401,6 +404,77 @@ function SecaoGerente({ rid, cfg }: { rid: string; cfg: Cfg | null }) {
       <h2>Gerente</h2>
       <label className="cfg-check"><input type="checkbox" checked={liberada} onChange={(e) => setLiberada(e.target.checked)} />Liberar o financeiro para a gerente</label>
       <button type="button" onClick={() => void salvar()}>Salvar acesso da gerente</button>
+      <MostraAviso aviso={aviso} />
+    </section>
+  )
+}
+
+function SecaoGrupo({ rid, timezone }: { rid: string; timezone: string }) {
+  const [grupos, setGrupos] = useState<GrupoBot[] | null>(null)
+  const [recarga, setRecarga] = useState(0)
+  const [aviso, setAviso] = useState<Aviso>(null)
+  const [ocupado, setOcupado] = useState(false)
+
+  useEffect(() => {
+    let vivo = true
+    void (async () => {
+      const r = await gruposBot()
+      if (!vivo) return
+      setGrupos(r.data ?? [])
+      if (r.error) setAviso({ ok: false, texto: 'Não foi possível carregar os grupos.' })
+    })()
+    return () => { vivo = false }
+  }, [rid, recarga])
+
+  async function agir(acao: Promise<{ error: ErroApi | null }>) {
+    setOcupado(true)
+    const r = await acao
+    setOcupado(false)
+    setAviso(r.error ? falha(r.error) : null)
+    if (!r.error) setRecarga((n) => n + 1)
+  }
+  const desde = (iso: string | null) => {
+    if (!iso) return ''
+    const [a, m, d] = hojeNoFuso(timezone, new Date(iso)).split('-')
+    return `desde ${d}/${m}/${a}`
+  }
+  function desligar(g: GrupoBot) {
+    if (window.confirm(`Desligar o grupo ${g.name} deste restaurante?`)) void agir(desligarGrupo(g.group_jid))
+  }
+
+  const ligados = (grupos ?? []).filter((g) => g.restaurant_id === rid)
+  const livres = (grupos ?? []).filter((g) => g.restaurant_id === null)
+  return (
+    <section aria-label="Grupo do WhatsApp" className="cfg-secao">
+      <h2>Grupo do WhatsApp</h2>
+      {grupos && ligados.length === 0 && livres.length === 0 &&
+        <p className="muted">Nenhum grupo ainda. Adicione o número da Aprile ao grupo do financeiro e mande uma mensagem.</p>}
+      {ligados.length > 0 && (
+        <>
+          <h3>Ligados a este restaurante</h3>
+          <ul className="cfg-lista">
+            {ligados.map((g) => (
+              <li key={g.group_jid}>
+                <span>{g.name}</span> <span className="muted">{desde(g.linked_at)}</span>{' '}
+                <button type="button" disabled={ocupado} onClick={() => desligar(g)}>Desligar</button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      {livres.length > 0 && (
+        <>
+          <h3>Sem restaurante</h3>
+          <ul className="cfg-lista">
+            {livres.map((g) => (
+              <li key={g.group_jid}>
+                <span>{g.name}</span>{' '}
+                <button type="button" disabled={ocupado} onClick={() => void agir(ligarGrupo(g.group_jid, rid))}>Ligar a este restaurante</button>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
       <MostraAviso aviso={aviso} />
     </section>
   )

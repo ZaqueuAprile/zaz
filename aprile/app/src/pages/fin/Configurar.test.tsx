@@ -11,6 +11,9 @@ const h = vi.hoisted(() => ({
   membros: [] as { id: string }[],
   contas: [] as Record<string, unknown>[],
   socios: [] as Record<string, unknown>[],
+  grupos: [] as Record<string, unknown>[],
+  papel: 'dona',
+  rpc: vi.fn(),
 }))
 
 const CONTAS = [
@@ -30,7 +33,7 @@ function tabela(t: string) {
   b.eq = (c: string, v: unknown) => { op.f.push([c, v]); return b }
   const dados = () =>
     t === 'fin_accounts' ? h.contas : t === 'fin_partners' ? h.socios : t === 'fin_recurring' ? FIXAS
-      : t === 'fin_settings' ? h.settings : t === 'fin_months' ? h.meses : t === 'members_public' ? h.membros : null
+      : t === 'fin_settings' ? h.settings : t === 'fin_months' ? h.meses : t === 'members_public' ? h.membros : t === 'fin_bot_groups' ? h.grupos : null
   const resolve = () => {
     if (op.op !== 'select') h.ops.push(op)
     const error = op.op === 'select' ? null : (h.erro[`${t}.${op.op}`] ?? null)
@@ -44,7 +47,10 @@ function tabela(t: string) {
   b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) => resolve().then(res, rej)
   return b
 }
-vi.mock('../../lib/supabase', () => ({ getSupabase: () => ({ from: (t: string) => tabela(t), rpc: async () => ({ data: null, error: null }) }) }))
+vi.mock('../../lib/supabase', () => ({ getSupabase: () => ({ from: (t: string) => tabela(t), rpc: (...a: unknown[]) => h.rpc(...a) }) }))
+vi.mock('../../lib/session-context', () => ({
+  useSession: () => ({ user: { id: 'u1' }, current: { restaurantId: 'r1', role: h.papel } }),
+}))
 
 import Configurar from './Configurar'
 
@@ -58,6 +64,9 @@ beforeEach(() => {
   h.contas = [...CONTAS, FOLHA_ANA]
   h.socios = [...SOCIOS_BASE]
   h.erro = {}
+  h.papel = 'dona'
+  h.grupos = []
+  h.rpc.mockReset().mockResolvedValue({ data: null, error: null })
   h.settings = { restaurant_id: 'r1', gerente_liberada: false, metas: { cmv: [28, 32] }, opening_balance_cents: 0, opening_balance_on: null }
   h.meses = []
   h.membros = [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }]
@@ -223,5 +232,73 @@ describe('Configurar', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Salvar metas' }))
     const sec = screen.getByRole('region', { name: 'Metas' })
     expect(await within(sec).findByText('Esse mês está fechado. Peça à dona para reabrir.')).toBeTruthy()
+  })
+})
+
+describe('Grupo do WhatsApp', () => {
+  const GRUPOS = [
+    { group_jid: 'g1@g.us', name: 'Financeiro Centro', restaurant_id: 'r1', linked_at: '2026-09-03T15:00:00Z' },
+    { group_jid: 'g2@g.us', name: 'Grupo novo', restaurant_id: null, linked_at: null },
+    { group_jid: 'g3@g.us', name: 'Outra casa', restaurant_id: 'r2', linked_at: '2026-08-01T15:00:00Z' },
+  ]
+  const abrirSuporte = async () => {
+    h.papel = 'suporte'
+    h.grupos = GRUPOS
+    await abrir()
+    return await screen.findByRole('region', { name: 'Grupo do WhatsApp' })
+  }
+
+  it('não aparece para a dona', async () => {
+    h.grupos = GRUPOS
+    await abrir()
+    expect(screen.queryByRole('region', { name: 'Grupo do WhatsApp' })).toBeNull()
+    expect(screen.queryByText('Financeiro Centro')).toBeNull()
+  })
+
+  it('suporte vê ligados a este restaurante e sem restaurante, sem os de outras casas', async () => {
+    const sec = await abrirSuporte()
+    await within(sec).findByText('Financeiro Centro')
+    expect(within(sec).getByText('desde 03/09/2026')).toBeTruthy()
+    expect(within(sec).getByText('Grupo novo')).toBeTruthy()
+    expect(within(sec).queryByText('Outra casa')).toBeNull()
+    expect(within(sec).getByText('Ligados a este restaurante')).toBeTruthy()
+    expect(within(sec).getByText('Sem restaurante')).toBeTruthy()
+  })
+
+  it('liga com o rid atual e recarrega', async () => {
+    const sec = await abrirSuporte()
+    h.rpc.mockImplementationOnce(async () => {
+      h.grupos = GRUPOS.map((g) => (g.group_jid === 'g2@g.us' ? { ...g, restaurant_id: 'r1', linked_at: '2026-09-15T15:00:00Z' } : g))
+      return { data: null, error: null }
+    })
+    fireEvent.click(await within(sec).findByRole('button', { name: 'Ligar a este restaurante' }))
+    expect(h.rpc).toHaveBeenCalledWith('fin_bot_link_group', { p_group_jid: 'g2@g.us', rid: 'r1' })
+    expect(await within(sec).findByText('desde 15/09/2026')).toBeTruthy()
+    expect(within(sec).queryByText('Sem restaurante')).toBeNull()
+  })
+
+  it('desligar pede confirmação', async () => {
+    const sec = await abrirSuporte()
+    const conf = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    fireEvent.click(await within(sec).findByRole('button', { name: 'Desligar' }))
+    expect(h.rpc).not.toHaveBeenCalled()
+    fireEvent.click(within(sec).getByRole('button', { name: 'Desligar' }))
+    await waitFor(() => expect(h.rpc).toHaveBeenCalledWith('fin_bot_unlink_group', { p_group_jid: 'g1@g.us' }))
+    expect(conf).toHaveBeenCalledTimes(2)
+    conf.mockRestore()
+  })
+
+  it('FINB1 mostra a mensagem do grupo de outro restaurante', async () => {
+    const sec = await abrirSuporte()
+    h.rpc.mockResolvedValueOnce({ data: null, error: { code: 'FINB1', message: 'x' } })
+    fireEvent.click(await within(sec).findByRole('button', { name: 'Ligar a este restaurante' }))
+    expect((await within(sec).findByRole('alert')).textContent).toBe('Esse grupo já é de outro restaurante.')
+  })
+
+  it('sem grupos mostra a orientação', async () => {
+    h.papel = 'suporte'
+    await abrir()
+    const sec = await screen.findByRole('region', { name: 'Grupo do WhatsApp' })
+    expect(await within(sec).findByText('Nenhum grupo ainda. Adicione o número da Aprile ao grupo do financeiro e mande uma mensagem.')).toBeTruthy()
   })
 })

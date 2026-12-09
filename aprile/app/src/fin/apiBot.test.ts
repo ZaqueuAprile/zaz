@@ -10,7 +10,7 @@ function cadeia(nome: string) {
 }
 vi.mock('../lib/supabase', () => ({ getSupabase: () => ({ from: (n: string) => cadeia(n), rpc: (...a: unknown[]) => h.rpc(...a) }) }))
 
-import { contarConferir, dispensarMensagem, filaConferir, mensagensBot } from './api'
+import { desligarGrupo, gruposBot, ligarGrupo, mensagemErro, contarConferir, dispensarMensagem, filaConferir, mensagensBot } from './api'
 
 beforeEach(() => {
   h.log = []
@@ -34,5 +34,21 @@ describe('fila do bot', () => {
   it('dispensarMensagem chama fin_bot_dismiss', async () => {
     await dispensarMensagem('m1')
     expect(h.rpc).toHaveBeenCalledWith('fin_bot_dismiss', { p_id: 'm1' })
+  })
+})
+
+describe('grupos do bot', () => {
+  it('gruposBot lê fin_bot_groups', async () => {
+    await gruposBot()
+    expect(h.log).toContainEqual(['fin_bot_groups', 'select', 'group_jid, name, restaurant_id, linked_at'])
+  })
+  it('ligarGrupo e desligarGrupo chamam as rpcs', async () => {
+    await ligarGrupo('g1@g.us', 'r1')
+    expect(h.rpc).toHaveBeenCalledWith('fin_bot_link_group', { p_group_jid: 'g1@g.us', rid: 'r1' })
+    await desligarGrupo('g1@g.us')
+    expect(h.rpc).toHaveBeenCalledWith('fin_bot_unlink_group', { p_group_jid: 'g1@g.us' })
+  })
+  it('FINB1 vira mensagem própria', () => {
+    expect(mensagemErro({ code: 'FINB1', message: 'x' })).toBe('Esse grupo já é de outro restaurante.')
   })
 })

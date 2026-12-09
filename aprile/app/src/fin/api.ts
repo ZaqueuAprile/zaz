@@ -8,9 +8,12 @@ export const MSG_MES_FECHADO = 'Esse mês está fechado. Peça à dona para reab
 export const MSG_SOCIO = 'Escolha o sócio desse lançamento.'
 export const MSG_ERRO = 'Não foi possível salvar. Tente de novo.'
 
+export const MSG_GRUPO_OUTRO = 'Esse grupo já é de outro restaurante.'
+
 export function mensagemErro(error: ErroApi | null | undefined): string {
   if (error?.code === 'FIN01') return MSG_MES_FECHADO
   if (error?.code === 'FIN02') return MSG_SOCIO
+  if (error?.code === 'FINB1') return MSG_GRUPO_OUTRO
   return MSG_ERRO
 }
 
@@ -313,3 +316,13 @@ export const contarConferir = (rid: string) =>
     const r = await sb.from('fin_entries').select('id', { count: 'exact', head: true }).eq('restaurant_id', rid).eq('status', 'a_conferir')
     return { data: r.count ?? 0, error: r.error }
   })
+
+export interface GrupoBot { group_jid: string; name: string; restaurant_id: string | null; linked_at: string | null }
+
+/** Grupos do WhatsApp que a RLS deixa ver: ligados aos restaurantes do suporte e os sem restaurante. */
+export const gruposBot = () =>
+  com<GrupoBot[]>((sb) => sb.from('fin_bot_groups').select('group_jid, name, restaurant_id, linked_at').order('created_at', { ascending: true }))
+export const ligarGrupo = (groupJid: string, rid: string) =>
+  com((sb) => sb.rpc('fin_bot_link_group', { p_group_jid: groupJid, rid }))
+export const desligarGrupo = (groupJid: string) =>
+  com((sb) => sb.rpc('fin_bot_unlink_group', { p_group_jid: groupJid }))
