@@ -487,6 +487,294 @@ describe('Saipos (banco)', () => {
     })
   })
 
+  describe('fin_saipos_itens', () => {
+    type Item = { nome: string; quantidade: number; cents: number; prato_id: string | null; criar: boolean }
+    const itensP = (inicio: string, fim: string, itens: Item[], arquivo = 'itens.xlsx') =>
+      ({ arquivo, inicio, fim, linhas_lidas: itens.length + 4, itens })
+    const gravarItens = (p: unknown, rid = a) =>
+      t.db.query<{ r: { import_id: string; pratos: number; criados: number } }>(
+        `select fin_saipos_itens($1, $2::jsonb) as r`, [rid, JSON.stringify(p)])
+    const prato = (nome: string, rid = a, active = true) => semRls(async () => (await t.db.query<{ id: string }>(
+      `insert into menu_items (restaurant_id, name, category, active) values ($1, $2, 'Pratos', $3) returning id`, [rid, nome, active])).rows[0].id)
+    const usar = (nome: string, prato_id: string, quantidade = 1, cents = 1000): Item => ({ nome, quantidade, cents, prato_id, criar: false })
+    const vendasMenu = () => semRls(async () => (await t.db.query<{
+      item: string; inicio: string; fim: string; quantity: number; cents: number; kind: string | null
+    }>(
+      `select m.name as item, to_char(s.period_start, 'YYYY-MM-DD') as inicio, to_char(s.period_end, 'YYYY-MM-DD') as fim,
+         s.quantity, s.amount_cents::int as cents, i.kind
+       from menu_sales s join menu_items m on m.id = s.item_id left join fin_imports i on i.id = s.import_id
+       where s.restaurant_id = $1 order by s.period_start, m.name`, [a])).rows)
+    const apelidos = () => semRls(async () => (await t.db.query<{ name_norm: string; item_id: string }>(
+      `select name_norm, item_id from menu_aliases where restaurant_id = $1 order by name_norm`, [a])).rows)
+    const previa = (p: unknown, rid = a) =>
+      t.db.query<{ r: Record<string, unknown> }>(`select fin_saipos_previa($1, $2::jsonb) as r`, [rid, JSON.stringify(p)])
+    const falha = (pr: Promise<unknown>) => pr.then(() => null, (e: unknown) => e as { code: string; message: string; detail: string })
+
+    beforeEach(async () => {
+      await t.as(U.dona)
+    })
+
+    it('itens gravam menu_sales do período', async () => {
+      const lasanha = await prato('Lasagna alla Bolognese')
+      const r = await gravarItens(itensP('2026-12-01', '2026-12-31', [usar('Lasagna alla Bolognese ', lasanha, 10, 70000)]))
+      expect(await vendasMenu()).toEqual([
+        { item: 'Lasagna alla Bolognese', inicio: '2026-12-01', fim: '2026-12-31', quantity: 10, cents: 70000, kind: 'saipos_itens' },
+      ])
+      const imp = await semRls(async () => (await t.db.query<{ id: string; kind: string; file_name: string; period_start: string; period_end: string; rows_read: number; rows_written: number }>(
+        `select id, kind, file_name, to_char(period_start, 'YYYY-MM-DD') as period_start, to_char(period_end, 'YYYY-MM-DD') as period_end,
+           rows_read, rows_written from fin_imports`)).rows)
+      expect(imp).toEqual([{ id: r.rows[0].r.import_id, kind: 'saipos_itens', file_name: 'itens.xlsx', period_start: '2026-12-01', period_end: '2026-12-31', rows_read: 5, rows_written: 1 }])
+      expect(r.rows[0].r).toEqual({ import_id: imp[0].id, pratos: 1, criados: 0 })
+      expect(await apelidos()).toEqual([])
+    })
+
+    it('criar prato', async () => {
+      const r = await gravarItens(itensP('2026-12-01', '2026-12-31', [{ nome: 'Coca cola zero ', quantidade: 12, cents: 10800, prato_id: null, criar: true }]))
+      const ms = await semRls(async () => (await t.db.query<{ id: string; name: string; category: string; active: boolean }>(
+        `select id, name, category, active from menu_items where restaurant_id = $1`, [a])).rows)
+      expect(ms).toMatchObject([{ name: 'Coca cola zero', category: 'Saipos', active: true }])
+      const precos = await semRls(async () => (await t.db.query<{ since: string; price_cents: number; cost_cents: number | null }>(
+        `select to_char(since, 'YYYY-MM-DD') as since, price_cents::int, cost_cents from menu_item_prices where item_id = $1`, [ms[0].id])).rows)
+      expect(precos).toEqual([{ since: '2026-12-01', price_cents: 900, cost_cents: null }])
+      expect(await vendasMenu()).toMatchObject([{ item: 'Coca cola zero', quantity: 12, cents: 10800 }])
+      expect(r.rows[0].r).toMatchObject({ pratos: 1, criados: 1 })
+    })
+
+    it('criar prato com quantidade zero tem preço zero', async () => {
+      await gravarItens(itensP('2026-12-01', '2026-12-31', [{ nome: 'Brinde', quantidade: 0, cents: 0, prato_id: null, criar: true }]))
+      const precos = await semRls(async () => (await t.db.query<{ price_cents: number }>(`select price_cents::int from menu_item_prices`)).rows)
+      expect(precos).toEqual([{ price_cents: 0 }])
+    })
+
+    it('nomes diferentes do mesmo prato são somados', async () => {
+      const coca = await prato('Coca cola')
+      const r = await gravarItens(itensP('2026-12-01', '2026-12-31', [usar('Coca cola', coca, 2, 1000), usar('Coca lata', coca, 3, 1500)]))
+      expect(await vendasMenu()).toMatchObject([{ item: 'Coca cola', quantity: 5, cents: 2500 }])
+      expect(r.rows[0].r).toMatchObject({ pratos: 1 })
+    })
+
+    it('apelido casa nome com acento e espaços', async () => {
+      const agua = await prato('Água sem gás')
+      const coca = await prato('Coca cola zero')
+      await gravarItens(itensP('2026-12-01', '2026-12-31', [usar('Agua  sem GAS', agua), usar('Coca zero', coca)]))
+      expect(await apelidos()).toEqual([{ name_norm: 'coca zero', item_id: coca }])
+      const r = await previa({ itens: { inicio: '2027-01-01', fim: '2027-01-31', nomes: ['COCA ZERO', 'água SEM gás', 'Pizza'] } })
+      expect(r.rows[0].r.pratos).toEqual([
+        { nome: 'COCA ZERO', prato_id: coca, prato_nome: 'Coca cola zero' },
+        { nome: 'água SEM gás', prato_id: agua, prato_nome: 'Água sem gás' },
+        { nome: 'Pizza', prato_id: null, prato_nome: null },
+      ])
+    })
+
+    it('apelido é regravado pela PK', async () => {
+      const x = await prato('Coca cola zero')
+      const y = await prato('Coca cola')
+      await gravarItens(itensP('2026-11-01', '2026-11-30', [usar('Coca zero', x)]))
+      await gravarItens(itensP('2026-12-01', '2026-12-31', [usar('Coca zero', y)]))
+      expect(await apelidos()).toEqual([{ name_norm: 'coca zero', item_id: y }])
+    })
+
+    it('prévia casa por nome só se único entre os ativos', async () => {
+      await prato('Pizza')
+      await prato('PIZZA ')
+      const ativo = await prato('Risoto')
+      await prato('risoto', a, false)
+      await prato('Pudim', b)
+      const r = await previa({ itens: { inicio: '2026-12-01', fim: '2026-12-31', nomes: ['pizza', 'Risoto', 'Pudim'] } })
+      expect(r.rows[0].r.pratos).toEqual([
+        { nome: 'pizza', prato_id: null, prato_nome: null },
+        { nome: 'Risoto', prato_id: ativo, prato_nome: 'Risoto' },
+        { nome: 'Pudim', prato_id: null, prato_nome: null },
+      ])
+    })
+
+    it('reimportar período igual substitui', async () => {
+      const lasanha = await prato('Lasanha')
+      const risoto = await prato('Risoto')
+      await gravarItens(itensP('2026-12-01', '2026-12-31', [usar('Lasanha', lasanha, 10, 70000), usar('Risoto', risoto, 1, 100)]))
+      await gravarItens(itensP('2026-12-01', '2026-12-31', [usar('Lasanha', lasanha, 11, 77000)]))
+      expect(await vendasMenu()).toMatchObject([{ item: 'Lasanha', inicio: '2026-12-01', fim: '2026-12-31', quantity: 11, cents: 77000 }])
+      expect(await contar('menu_sales')).toBe(1)
+    })
+
+    it('período contido substitui, cruzado recusa', async () => {
+      const lasanha = await prato('Lasanha')
+      await gravarItens(itensP('2026-12-01', '2026-12-31', [usar('Lasanha', lasanha, 10, 70000)]))
+      const err = await falha(gravarItens(itensP('2026-12-01', '2026-12-15', [usar('Lasanha', lasanha, 5, 35000)])))
+      expect(err).toMatchObject(erro('periodo_em_conflito'))
+      expect(JSON.parse(err!.detail)).toEqual({ periodos: [{ inicio: '2026-12-01', fim: '2026-12-31' }] })
+      expect(await contar('fin_imports')).toBe(1)
+      const pv = await previa({ itens: { inicio: '2026-12-01', fim: '2026-12-15', nomes: [] } })
+      expect(pv.rows[0].r.conflitos_itens).toEqual([{ inicio: '2026-12-01', fim: '2026-12-31' }])
+
+      await gravarItens(itensP('2026-11-01', '2026-12-31', [usar('Lasanha', lasanha, 20, 140000)]))
+      expect(await vendasMenu()).toMatchObject([{ inicio: '2026-11-01', fim: '2026-12-31', quantity: 20 }])
+      expect(await contar('menu_sales')).toBe(1)
+    })
+
+    it('conflito com histórico', async () => {
+      const lasanha = await prato('Lasanha')
+      await semRls(async () => {
+        const hist = (await t.db.query<{ id: string }>(
+          `insert into fin_imports (restaurant_id, kind, file_name, period_start, period_end) values ($1, 'historico', 'hist.xlsx', '2026-12-01', '2026-12-31') returning id`, [a])).rows[0].id
+        await t.db.query(
+          `insert into menu_sales (restaurant_id, item_id, period_start, period_end, quantity, amount_cents, import_id) values ($1, $2, '2026-12-01', '2026-12-31', 3, 300, $3)`,
+          [a, lasanha, hist])
+      })
+      const err = await falha(gravarItens(itensP('2026-12-01', '2026-12-31', [usar('Lasanha', lasanha)])))
+      expect(err).toMatchObject(erro('periodo_em_conflito'))
+      expect(JSON.parse(err!.detail)).toEqual({ periodos: [{ inicio: '2026-12-01', fim: '2026-12-31' }] })
+      expect(await vendasMenu()).toMatchObject([{ quantity: 3, kind: 'historico' }])
+      expect(await contar('fin_imports')).toBe(1)
+    })
+
+    it('conflito com venda digitada', async () => {
+      const lasanha = await prato('Lasanha')
+      await semRls(() => t.db.query(
+        `insert into menu_sales (restaurant_id, item_id, period_start, period_end, quantity, amount_cents) values ($1, $2, '2026-12-10', '2026-12-10', 1, 100)`,
+        [a, lasanha]))
+      const err = await falha(gravarItens(itensP('2026-12-01', '2026-12-31', [usar('Lasanha', lasanha)])))
+      expect(JSON.parse(err!.detail)).toEqual({ periodos: [{ inicio: '2026-12-10', fim: '2026-12-10' }] })
+    })
+
+    it('outro restaurante não conflita', async () => {
+      const pudim = await prato('Pudim', b)
+      await semRls(() => t.db.query(
+        `insert into menu_sales (restaurant_id, item_id, period_start, period_end, quantity, amount_cents) values ($1, $2, '2026-12-01', '2026-12-31', 1, 100)`,
+        [b, pudim]))
+      const lasanha = await prato('Lasanha')
+      await gravarItens(itensP('2026-12-01', '2026-12-31', [usar('Lasanha', lasanha)]))
+      expect(await contar('menu_sales')).toBe(2)
+    })
+
+    it('prato de outro restaurante recusado', async () => {
+      const pudim = await prato('Pudim', b)
+      await expect(gravarItens(itensP('2026-12-01', '2026-12-31', [usar('Pudim', pudim)]))).rejects.toMatchObject(erro('formato_invalido'))
+      expect(await contar('menu_sales')).toBe(0)
+      expect(await contar('menu_aliases')).toBe(0)
+      expect(await contar('fin_imports')).toBe(0)
+    })
+
+    it('gerente recusado', async () => {
+      const lasanha = await prato('Lasanha')
+      await t.as(U.gerente)
+      await expect(gravarItens(itensP('2026-12-01', '2026-12-31', [usar('Lasanha', lasanha)]))).rejects.toMatchObject(priv)
+      await expect(previa({})).rejects.toMatchObject(priv)
+      await t.as(U.donaB)
+      await expect(gravarItens(itensP('2026-12-01', '2026-12-31', [usar('Lasanha', lasanha)]))).rejects.toMatchObject(priv)
+      await expect(previa({})).rejects.toMatchObject(priv)
+      await t.as(U.dona)
+      expect(await contar('menu_sales')).toBe(0)
+      expect(await contar('fin_imports')).toBe(0)
+    })
+
+    it('payload inválido', async () => {
+      const lasanha = await prato('Lasanha')
+      const ok = usar('Lasanha', lasanha)
+      const casos: unknown[] = [
+        itensP('2026-12-01', '2026-12-31', [{ ...ok, criar: true }]),
+        itensP('2026-12-01', '2026-12-31', [{ ...ok, prato_id: null }]),
+        itensP('2026-12-01', '2026-12-31', [{ ...ok, prato_id: 'x' }]),
+        itensP('2026-12-01', '2026-12-31', [{ ...ok, prato_id: '00000000-0000-0000-0000-000000000099' }]),
+        itensP('2026-12-01', '2026-12-31', [{ ...ok, criar: 'sim' as unknown as boolean }]),
+        itensP('2026-12-01', '2026-12-31', [{ ...ok, nome: '  ' }]),
+        itensP('2026-12-01', '2026-12-31', [{ ...ok, quantidade: 1.5 }]),
+        itensP('2026-12-01', '2026-12-31', [{ ...ok, quantidade: -1 }]),
+        itensP('2026-12-01', '2026-12-31', [{ ...ok, cents: -1 }]),
+        itensP('2026-12-01', '2026-12-31', [ok, { ...ok, nome: ' LASANHA' }]),
+        itensP('2026-12-01', '2026-12-31', ['x' as unknown as Item]),
+        itensP('2026-12-31', '2026-12-01', [ok]),
+        itensP('2026-12-01', '2026-12-31', [ok], ''),
+        { ...itensP('2026-12-01', '2026-12-31', [ok]), itens: 'x' },
+        { ...itensP('2026-12-01', '2026-12-31', [ok]), linhas_lidas: null },
+      ]
+      for (const p of casos) {
+        await expect(gravarItens(p), JSON.stringify(p)).rejects.toMatchObject(erro('formato_invalido'))
+      }
+      expect(await contar('menu_sales')).toBe(0)
+      expect(await contar('menu_items')).toBe(1)
+      expect(await contar('fin_imports')).toBe(0)
+    })
+
+    it('mês fechado não bloqueia itens', async () => {
+      await semRls(() => t.db.query(`insert into fin_months (restaurant_id, month, closed_at) values ($1, '2026-12-01', now())`, [a]))
+      const lasanha = await prato('Lasanha')
+      await gravarItens(itensP('2026-12-01', '2026-12-31', [usar('Lasanha', lasanha)]))
+      expect(await contar('menu_sales')).toBe(1)
+    })
+
+    it('previa', async () => {
+      // Taxa Saipos de dezembro, paga; um lançamento manual de Serviço 10% em dezembro; uma venda digitada no dia 03.
+      await semRls(() => t.db.query(`select fin_saipos_periodo($1, $2::jsonb)`,
+        [a, JSON.stringify(periodo('2026-12-01', '2026-12-31', [dia('2026-12-05', 1490)]))]))
+      await semRls(async () => {
+        const conta = (await t.db.query<{ id: string }>(
+          `select id from fin_accounts where restaurant_id = $1 and level = 'folha' and name = 'Serviço 10%'`, [a])).rows[0].id
+        await t.db.query(`update fin_entries set paid_on = '2027-01-05' where restaurant_id = $1 and description = $2`, [a, DESCRICAO])
+        await t.db.query(
+          `insert into fin_entries (restaurant_id, kind, amount_cents, description, account_id, competence_on, origin)
+           values ($1, 'saida', 5000, 'Serviço manual', $2, '2026-12-10', 'manual')`, [a, conta])
+        // Fora dos meses do período: não aparece.
+        await t.db.query(
+          `insert into fin_entries (restaurant_id, kind, amount_cents, description, account_id, competence_on, origin)
+           values ($1, 'saida', 700, 'Serviço manual', $2, '2026-10-10', 'manual')`, [a, conta])
+        await t.db.query(
+          `insert into fin_sales_daily (restaurant_id, day, payment_method, channel, amount_cents, orders) values ($1, '2026-12-03', 'pix', 'salao', 500, 1)`, [a])
+        await t.db.query(`insert into fin_months (restaurant_id, month, closed_at) values ($1, '2026-12-01', now())`, [a])
+      })
+      const r = await previa({
+        pagamentos: { inicio: '2026-12-01', fim: '2026-12-31' },
+        periodo: { inicio: '2026-12-01', fim: '2026-12-31' },
+        itens: { inicio: '2026-12-01', fim: '2026-12-31', nomes: [] },
+      })
+      expect(r.rows[0].r).toEqual({
+        digitadas: ['2026-12-03'],
+        meses_fechados: ['2026-12-01'],
+        servico_outros: [{ mes: '2026-12-01', cents: 5000 }],
+        taxa_paga: [{ mes: '2026-12-01', cents: 1490 }],
+        conflitos_itens: [],
+        pratos: [],
+      })
+    })
+
+    it('prévia vazia e meses fechados de pagamentos e período', async () => {
+      expect((await previa({})).rows[0].r).toEqual({
+        digitadas: [], meses_fechados: [], servico_outros: [], taxa_paga: [], conflitos_itens: [], pratos: [],
+      })
+      await semRls(() => t.db.query(
+        `insert into fin_months (restaurant_id, month, closed_at) values ($1, '2026-10-01', now()), ($1, '2026-11-01', now()), ($1, '2027-01-01', now())`, [a]))
+      const r = await previa({
+        pagamentos: { inicio: '2026-10-15', fim: '2026-10-20' },
+        periodo: { inicio: '2026-11-30', fim: '2026-12-02' },
+        itens: { inicio: '2027-01-01', fim: '2027-01-31', nomes: [] },
+      })
+      expect(r.rows[0].r.meses_fechados).toEqual(['2026-10-01', '2026-11-01'])
+      // Taxa não paga não aparece.
+      await semRls(() => t.db.query(`delete from fin_months where restaurant_id = $1`, [a]))
+      await semRls(() => t.db.query(`select fin_saipos_periodo($1, $2::jsonb)`,
+        [a, JSON.stringify(periodo('2026-12-01', '2026-12-31', [dia('2026-12-05', 1490)]))]))
+      expect((await previa({ periodo: { inicio: '2026-12-01', fim: '2026-12-31' } })).rows[0].r).toMatchObject({ servico_outros: [], taxa_paga: [] })
+    })
+
+    it('prévia com payload inválido', async () => {
+      const casos: unknown[] = [
+        'x',
+        { pagamentos: { inicio: '2026-12-31', fim: '2026-12-01' } },
+        { periodo: { inicio: 'x', fim: '2026-12-01' } },
+        { itens: { inicio: '2026-12-01', fim: '2026-12-31' } },
+        { itens: { inicio: '2026-12-01', fim: '2026-12-31', nomes: [1] } },
+      ]
+      for (const p of casos) {
+        await expect(previa(p), JSON.stringify(p)).rejects.toMatchObject(erro('formato_invalido'))
+      }
+    })
+
+    it('helpers internos não são chamáveis pelo app', async () => {
+      await expect(t.db.query(`select fin_saipos_conflitos_itens($1, '2026-12-01', '2026-12-31')`, [a])).rejects.toMatchObject(priv)
+      await expect(t.db.query(`select fin_saipos_taxa_do_mes($1, '2026-12-01')`, [a])).rejects.toMatchObject(priv)
+    })
+  })
+
   describe('menu_aliases', () => {
     it('só admin lê; ninguém do app grava; apagar o prato apaga o apelido', async () => {
       const prato = (await t.db.query<{ id: string }>(
