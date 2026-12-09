@@ -65,8 +65,8 @@ afterEach(() => {
 })
 
 const hoje = () => '2026-12-09'
-const abrir = async (onSalvo?: () => void) => {
-  render(<Lancar rid="r1" timezone="America/Bahia" onSalvo={onSalvo} />)
+const abrir = async (onSalvo?: () => void, admin = true) => {
+  render(<Lancar rid="r1" timezone="America/Bahia" onSalvo={onSalvo} admin={admin} />)
   await screen.findByRole('option', { name: /Conta de água/ })
 }
 const set = (label: RegExp | string, v: string) => fireEvent.change(screen.getByLabelText(label), { target: { value: v } })
@@ -274,5 +274,25 @@ describe('Lancar', () => {
     expect(u).toMatchObject({ amount_cents: 20000, account_id: 'f-ag', paid_on: '2026-12-04', competence_on: '2026-12-03', receipt_path: 'r1/a.pdf' })
     expect(u).not.toHaveProperty('status')
     expect(u).not.toHaveProperty('id')
+  })
+
+  it('gerente (não admin) não vê Repetir todo mês', async () => {
+    await abrir(undefined, false)
+    expect(screen.queryByLabelText('Repetir todo mês')).toBeNull()
+  })
+
+  it('edição de lançamento pago no mesmo dia: mudar a data muda também o dia do pagamento', async () => {
+    const base = {
+      id: 'e9', restaurant_id: 'r1', kind: 'saida' as const, amount_cents: 12345, description: 'Gás', supplier: null, account_id: 'f-ag',
+      partner_id: null, competence_on: '2026-12-03', due_on: '2026-12-03', paid_on: '2026-12-03', payment_method: 'boleto',
+      status: 'confirmado' as const, receipt_path: null, created_at: '2026-12-03T10:00:00Z',
+    }
+    const onSalvo = vi.fn()
+    render(<Lancar rid="r1" timezone="America/Bahia" editar={base} onSalvo={onSalvo} />)
+    await screen.findByRole('option', { name: /Conta de água/ })
+    set('Data', '2026-12-05')
+    fireEvent.click(screen.getByRole('button', { name: 'Salvar' }))
+    await waitFor(() => expect(onSalvo).toHaveBeenCalled())
+    expect(h.updates.find((x) => x.t === 'fin_entries')!.row).toMatchObject({ competence_on: '2026-12-05', paid_on: '2026-12-05' })
   })
 })

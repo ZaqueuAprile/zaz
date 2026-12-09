@@ -84,7 +84,7 @@ export default function Financeiro({ aba, acesso, params = [] }: { aba?: string;
       <section aria-label={ativa.label}>
         {(ativa.id === 'lancar' || ativa.id === 'livro' || ativa.id === 'vendas' || ativa.id === 'painel' || ativa.id === 'dre' || ativa.id === 'fluxo' || ativa.id === 'cardapio' || ativa.id === 'socios' || ativa.id === 'configurar') && rid ? (
           fuso ? (
-            ativa.id === 'lancar' ? <Lancar key={rid} rid={rid} timezone={fuso} />
+            ativa.id === 'lancar' ? <Lancar key={rid} rid={rid} timezone={fuso} admin={acesso.admin} />
               : ativa.id === 'livro' ? <LivroCaixa key={`${rid}|${params.join('/')}`} rid={rid} timezone={fuso} mesInicial={params[0]} contaInicial={params[1]} />
               : ativa.id === 'vendas' ? <Vendas key={rid} rid={rid} timezone={fuso} />
               : ativa.id === 'dre' ? <Dre key={rid} rid={rid} timezone={fuso} semRetirada={current?.role === 'gerente'} admin={acesso.admin} nomeRestaurante={nomeRestaurante} />

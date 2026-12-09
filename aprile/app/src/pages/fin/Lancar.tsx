@@ -27,8 +27,10 @@ function proximoMes(data: string): string {
   return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`
 }
 
-export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo, editar, onCancelar }: {
+export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo, editar, onCancelar, admin = false }: {
   rid: string; timezone?: string; onSalvo?: () => void; editar?: Entrada; onCancelar?: () => void
+  /** Dona/suporte: só elas criam despesa fixa ("Repetir todo mês"). */
+  admin?: boolean
 }) {
   const [folhas, setFolhas] = useState<Folha[]>([])
   const [listaSocios, setListaSocios] = useState<Socio[]>([])
@@ -95,6 +97,12 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo, editar, o
     if (arquivoRef.current) arquivoRef.current.value = ''
   }
 
+  // Pago no mesmo dia da competência: mudar a data leva o pagamento junto. Pago em outro dia: fica como estava.
+  function pagoEm(): string {
+    if (!editar?.paid_on) return data
+    return editar.paid_on === editar.competence_on ? data : editar.paid_on
+  }
+
   async function enviar(e: React.FormEvent) {
     e.preventDefault()
     setOk(null)
@@ -116,7 +124,7 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo, editar, o
       const r = await salvarLancamento({
         id: editar?.id, restaurant_id: rid, kind, amount_cents: cents, description: texto, account_id: folha.id,
         partner_id: folha.socio ? socio : null, competence_on: data,
-        due_on: pago ? (editar?.due_on ?? data) : venc, paid_on: pago ? (editar?.paid_on ?? data) : null,
+        due_on: pago ? (editar?.due_on ?? data) : venc, paid_on: pago ? pagoEm() : null,
         payment_method: forma, receipt_path: recibo ?? editar?.receipt_path ?? null,
       })
       if (r.error) return setErro(mensagemErro(r.error))
@@ -125,7 +133,7 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo, editar, o
         return
       }
       let parcial = false
-      if (kind === 'saida' && repetir) {
+      if (kind === 'saida' && repetir && admin) {
         const dia = Number((pago ? data : venc).slice(8, 10))
         const rec = await salvarRecorrencia({
           restaurant_id: rid, description: texto || folha.rotulo, account_id: folha.id,
@@ -189,7 +197,7 @@ export default function Lancar({ rid, timezone = PADRAO_FUSO, onSalvo, editar, o
       <label>Comprovante (opcional)
         <input ref={arquivoRef} type="file" accept="image/*,application/pdf" onChange={(e) => setArquivo(e.target.files?.[0] ?? null)} />
       </label>
-      {kind === 'saida' && !editar && (
+      {kind === 'saida' && !editar && admin && (
         <label className="inline"><input type="checkbox" checked={repetir} onChange={(e) => setRepetir(e.target.checked)} />Repetir todo mês</label>
       )}
       {erro && <p className="erro" role="alert">{erro}</p>}
