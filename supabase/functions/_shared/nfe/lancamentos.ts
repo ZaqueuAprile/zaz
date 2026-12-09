@@ -7,9 +7,9 @@ export interface Parcela {
 }
 
 // tPag que indicam pagamento na hora; 15 (boleto) fica a pagar.
-const PAGO_NA_HORA: Record<string, NonNullable<Parcela['paymentMethod']>> = {
-  '01': 'dinheiro', '03': 'cartao_pj', '04': 'debito', '17': 'pix', '16': 'transferencia', '18': 'transferencia',
-}
+const PAGO_NA_HORA = new Map<string, NonNullable<Parcela['paymentMethod']>>([
+  ['01', 'dinheiro'], ['03', 'cartao_pj'], ['04', 'debito'], ['17', 'pix'], ['16', 'transferencia'], ['18', 'transferencia'],
+])
 
 /** Lançamentos que uma nota gera (regras do spec, "Da nota para lançamentos"). */
 export function parcelasDaNota(nota: Nota): Parcela[] {
@@ -30,7 +30,7 @@ export function parcelasDaNota(nota: Nota): Parcela[] {
   }
 
   const tPag = nota.pagamentos.find((t) => t !== '90')
-  const metodo = tPag ? PAGO_NA_HORA[tPag] : undefined
+  const metodo = tPag ? PAGO_NA_HORA.get(tPag) : undefined
   return [{
     parcela: 1,
     amountCents: nota.valorCents,

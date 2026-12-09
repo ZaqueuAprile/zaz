@@ -78,7 +78,7 @@ function lerNota(nfe: No): Documento {
     numero: texto(ide.nNF),
     serie: texto(ide.serie),
     emitidaEm: dia(ide.dhEmi ?? ide.dEmi),
-    emitenteCnpj: texto(emit.CNPJ),
+    emitenteCnpj: texto(emit.CNPJ) || texto(emit.CPF), // produtor rural: CPF
     emitenteNome: texto(emit.xFant) || texto(emit.xNome),
     destCnpj: texto(dest.CNPJ) || null,
     valorCents: centavos(texto(inf.total?.ICMSTot?.vNF)),

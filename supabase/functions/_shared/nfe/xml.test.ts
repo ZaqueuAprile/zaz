@@ -10,6 +10,8 @@ describe('centavos', () => {
     expect(centavos('0.07')).toBe(7)
     expect(centavos('10')).toBe(1000)
     expect(centavos('1234.5')).toBe(123450)
+    expect(centavos('10.5')).toBe(1050)
+    expect(centavos('0.01')).toBe(1)
     expect(centavos('19.99')).toBe(1999)
     expect(centavos('0.29')).toBe(29) // 0.29 * 100 em float dá 28.999...
   })
@@ -74,6 +76,12 @@ describe('lerDocumento', () => {
     expect(d.nota.emitidaEm).toBe('2026-11-24')
     expect(d.nota.destCnpj).toBeNull()
     expect(d.nota.pagamentos).toEqual([])
+  })
+
+  it('emitente com CPF (produtor rural)', () => {
+    const xml = fx('pix-avista.xml').replace('<CNPJ>11222333000181</CNPJ><xNome>Distribuidora', '<CPF>12345678909</CPF><xNome>Distribuidora')
+    const d = lerDocumento(xml)
+    expect(d.tipo === 'nfe' && d.nota.emitenteCnpj).toBe('12345678909')
   })
 
   it('lê com prefixo de namespace', () => {

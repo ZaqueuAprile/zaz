@@ -19,6 +19,19 @@ describe('parcelasDaNota', () => {
     ])
   })
 
+  it('uma só duplicata: descrição sem (1/1)', () => {
+    const base = nota('com-duplicatas.xml')
+    const [p, ...resto] = parcelasDaNota({ ...base, duplicatas: [base.duplicatas[0]] })
+    expect(resto).toEqual([])
+    expect(p.description).toBe('NF 1234 — Distribuidora Teste')
+  })
+
+  it('tPag como constructor/toString não casa', () => {
+    const base = nota('pix-avista.xml')
+    expect(parcelasDaNota({ ...base, pagamentos: ['constructor'] })[0]).toMatchObject({ paymentMethod: null, paidOn: null })
+    expect(parcelasDaNota({ ...base, pagamentos: ['toString'] })[0]).toMatchObject({ paymentMethod: null, paidOn: null })
+  })
+
   it('pix: uma parcela paga na emissão, descrição sem (i/n)', () => {
     expect(parcelasDaNota(nota('pix-avista.xml'))).toEqual([
       { parcela: 1, amountCents: 30000, dueOn: '2026-11-21', paidOn: '2026-11-21', paymentMethod: 'pix', description: 'NF 1235 — Distribuidora Teste LTDA', competenceOn: '2026-11-21' },
