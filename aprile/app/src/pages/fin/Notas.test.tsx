@@ -10,6 +10,8 @@ const h = vi.hoisted(() => ({
   links: [] as Array<Record<string, unknown>>,
   entradas: [] as Array<Record<string, unknown>>,
   filtros: [] as Array<[string, unknown, unknown?]>,
+  ors: [] as string[],
+  cnpjErro: false,
   rpc: vi.fn(),
   invoke: vi.fn(),
 }))
@@ -20,11 +22,12 @@ function builder(t: string) {
   let unico = false
   for (const m of ['select', 'order', 'in']) b[m] = () => b
   b.eq = (c: string, v: unknown) => { if (c === 'situacao') situacao = String(v); if (c === 'id') unico = true; return b }
+  b.or = (v: string) => { h.ors.push(v); return b }
   b.gte = (c: string, v: unknown) => { h.filtros.push(['gte', c, v]); return b }
   b.lte = (c: string, v: unknown) => { h.filtros.push(['lte', c, v]); return b }
   const resolve = () => {
     let data: unknown = []
-    if (t === 'restaurants') data = { cnpj: h.cnpj }
+    if (t === 'restaurants') return Promise.resolve(h.cnpjErro ? { data: null, error: { message: 'x' } } : { data: { cnpj: h.cnpj }, error: null })
     else if (t === 'fin_nfe') data = situacao === 'cancelada' ? h.alertas : unico ? (h.notas[0] ?? null) : h.notas
     else if (t === 'fin_nfe_itens') data = h.itens
     else if (t === 'fin_nfe_lancamentos') data = h.links
@@ -64,6 +67,9 @@ beforeEach(() => {
   h.links = []
   h.entradas = []
   h.filtros = []
+  h.ors = []
+  h.cnpjErro = false
+  window.location.hash = ''
   h.rpc.mockReset().mockResolvedValue({ data: null, error: null })
   h.invoke.mockReset()
 })
@@ -88,8 +94,9 @@ describe('Notas', () => {
     const rec = screen.getByRole('button', { name: /Outro/ })
     expect(rec.textContent).toContain('Recusada')
     expect(rec.textContent).toContain('Nota de outro CNPJ')
-    expect(h.filtros).toContainEqual(['gte', 'emitida_em', '2026-12-01'])
-    expect(h.filtros).toContainEqual(['lte', 'emitida_em', '2026-12-31'])
+    expect(h.ors[0]).toContain('and(emitida_em.gte.2026-12-01,emitida_em.lte.2026-12-31)')
+    // Sem data de emissão, vale a data em que a nota chegou ao Hub.
+    expect(h.ors[0]).toContain('and(emitida_em.is.null,created_at.gte.2026-12-01,created_at.lt.2027-01-01)')
   })
 
   it('mês sem notas mostra mensagem vazia', async () => {
@@ -102,7 +109,7 @@ describe('Notas', () => {
     abrir()
     await screen.findByRole('button', { name: /Peixaria Mar/ })
     fireEvent.change(screen.getByLabelText('Mês'), { target: { value: '2026-02' } })
-    await waitFor(() => expect(h.filtros).toContainEqual(['lte', 'emitida_em', '2026-02-28']))
+    await waitFor(() => expect(h.ors.some((o) => o.includes('emitida_em.lte.2026-02-28'))).toBe(true))
   })
 
   it('envia os XMLs e mostra o texto de cada arquivo', async () => {
@@ -173,5 +180,22 @@ describe('Notas', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Dispensar' }))
     expect(await screen.findByText('Não foi possível dispensar. Tente de novo.')).toBeTruthy()
     expect(within(document.body).getByText(/Nota cancelada depois de aprovada/)).toBeTruthy()
+  })
+
+  it('falha ao carregar o CNPJ não vira "cadastre o CNPJ"', async () => {
+    h.cnpjErro = true
+    abrir()
+    expect((await screen.findByRole('alert')).textContent).toBe('Não foi possível carregar.')
+    expect(screen.queryByText('Cadastre o CNPJ do restaurante em Configurar.')).toBeNull()
+    h.cnpjErro = false
+    fireEvent.click(screen.getByRole('button', { name: 'Tentar de novo' }))
+    expect(await screen.findByRole('button', { name: /Peixaria Mar/ })).toBeTruthy()
+  })
+
+  it('Voltar leva o endereço de volta para a aba, para o Ver nota funcionar de novo', async () => {
+    window.location.hash = '#/financeiro/notas/n1'
+    abrir({ notaInicial: 'n1' })
+    fireEvent.click(await screen.findByRole('button', { name: 'Voltar' }))
+    expect(window.location.hash).toBe('#/financeiro/notas')
   })
 })

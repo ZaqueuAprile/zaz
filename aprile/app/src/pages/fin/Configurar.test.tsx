@@ -17,6 +17,8 @@ const h = vi.hoisted(() => ({
   invoke: vi.fn(),
   restaurante: { cnpj: '11222333000181' } as Record<string, unknown> | null,
   status: null as Record<string, unknown> | null,
+  falhaCnpj: false,
+  falhaStatus: false,
 }))
 
 const CONTAS = [
@@ -39,7 +41,7 @@ function tabela(t: string) {
       : t === 'fin_settings' ? h.settings : t === 'fin_months' ? h.meses : t === 'members_public' ? h.membros : t === 'fin_bot_groups' ? h.grupos : t === 'restaurants' ? h.restaurante : null
   const resolve = () => {
     if (op.op !== 'select') h.ops.push(op)
-    const error = op.op === 'select' ? null : (h.erro[`${t}.${op.op}`] ?? null)
+    const error = op.op === 'select' ? (t === 'restaurants' && h.falhaCnpj ? { message: 'x' } : null) : (h.erro[`${t}.${op.op}`] ?? null)
     return Promise.resolve({ data: op.op === 'select' ? dados() : (op.op === 'insert' && t === 'fin_partners' ? { id: 'novo' } : null), error })
   }
   b.insert = (v: unknown) => { op.op = 'insert'; op.v = v; return b }
@@ -71,9 +73,11 @@ beforeEach(() => {
   h.grupos = []
   h.restaurante = { cnpj: '11222333000181' }
   h.status = null
+  h.falhaCnpj = false
+  h.falhaStatus = false
   h.invoke.mockReset().mockResolvedValue({ data: null, error: null })
   h.rpc.mockReset().mockImplementation(async (nome: string) =>
-    nome === 'fin_nfe_cert_status' ? { data: [{ cnpj: null, titular: null, valido_ate: null, ultima_em: null, proxima_em: null, ultimo_status: null, ultimo_erro: null, notas_ultima: 0, ...h.status }], error: null } : { data: null, error: null })
+    nome === 'fin_nfe_cert_status' ? h.falhaStatus ? { data: null, error: { message: 'x' } } : { data: [{ cnpj: null, titular: null, valido_ate: null, ultima_em: null, proxima_em: null, ultimo_status: null, ultimo_erro: null, notas_ultima: 0, ...h.status }], error: null } : { data: null, error: null })
   h.settings = { restaurant_id: 'r1', gerente_liberada: false, metas: { cmv: [28, 32] }, opening_balance_cents: 0, opening_balance_on: null }
   h.meses = []
   h.membros = [{ id: 'm1' }, { id: 'm2' }, { id: 'm3' }]
@@ -428,6 +432,23 @@ describe('Grupo do WhatsApp', () => {
       await waitFor(() => expect(h.invoke).toHaveBeenCalledWith('fin-nfe-certificado', { body: { restaurantId: 'r1', acao: 'remover' } }))
       expect(conf).toHaveBeenCalledTimes(2)
       await waitFor(() => expect(s.queryByText('Titular: Casa Teste Ltda')).toBeNull())
+    })
+
+    it('falha ao ler o CNPJ ou o certificado mostra erro, não o estado vazio, e dá para tentar de novo', async () => {
+      h.falhaCnpj = true
+      await abrir()
+      let s = await secao()
+      expect((await s.findByRole('alert')).textContent).toBe('Não foi possível carregar.')
+      expect(s.queryByText('Cadastre o CNPJ do restaurante em Configurar.')).toBeNull()
+      h.falhaCnpj = false
+      fireEvent.click(s.getByRole('button', { name: 'Tentar de novo' }))
+      expect(await (await secao()).findByText('CNPJ 11.222.333/0001-81 · UF BA')).toBeTruthy()
+      cleanup()
+      h.falhaStatus = true
+      await abrir()
+      s = await secao()
+      expect((await s.findByRole('alert')).textContent).toBe('Não foi possível carregar.')
+      expect(s.queryByLabelText('Certificado (.pfx ou .p12)')).toBeNull()
     })
 
     it('estado da busca: nunca rodou, rodou, e erro como veio', async () => {

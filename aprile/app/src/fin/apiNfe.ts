@@ -17,6 +17,7 @@ export interface Nota {
   motivo: string | null
   origem: 'xml' | 'sefaz'
   alerta_dispensado: boolean
+  created_at?: string
 }
 
 export interface ItemNota {
@@ -56,16 +57,20 @@ export interface DadosCertificado { cnpj: string; titular: string; validoAte: st
 
 export interface LigacaoNota { entry_id: string; nfe_id: string; numero: string | null; emitente_nome: string | null }
 
-const COLUNAS_NOTA = 'id, restaurant_id, chave, numero, emitida_em, emitente_nome, valor_cents, situacao, motivo, origem, alerta_dispensado'
+const COLUNAS_NOTA = 'id, restaurant_id, chave, numero, emitida_em, emitente_nome, valor_cents, situacao, motivo, origem, alerta_dispensado, created_at'
 export const MAX_XMLS = 50
 export const MSG_MUITOS_ARQUIVOS = `No máximo ${MAX_XMLS} arquivos por vez.`
 export const MSG_ERRO_ENVIO = 'Não foi possível enviar. Tente de novo.'
 
-export const notas = (rid: string, from: string, to: string) =>
-  com<Nota[]>((sb) =>
-    sb.from('fin_nfe').select(COLUNAS_NOTA).eq('restaurant_id', rid).gte('emitida_em', from).lte('emitida_em', to)
-      .order('emitida_em', { ascending: false }),
+/** Notas do mês [from, to]: pela data de emissão; sem emissão, pela data em que chegaram ao Hub. */
+export const notas = (rid: string, from: string, to: string) => {
+  const depois = new Date(Date.parse(`${to}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
+  return com<Nota[]>((sb) =>
+    sb.from('fin_nfe').select(COLUNAS_NOTA).eq('restaurant_id', rid)
+      .or(`and(emitida_em.gte.${from},emitida_em.lte.${to}),and(emitida_em.is.null,created_at.gte.${from},created_at.lt.${depois})`)
+      .order('emitida_em', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }),
   )
+}
 
 export async function nota(id: string): Promise<Resposta<NotaDetalhe>> {
   const n = await com<Nota>((sb) => sb.from('fin_nfe').select(COLUNAS_NOTA).eq('id', id).maybeSingle())

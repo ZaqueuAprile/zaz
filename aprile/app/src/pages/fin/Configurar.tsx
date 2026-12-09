@@ -510,12 +510,14 @@ function SecaoNotas({ rid, timezone, suporte }: { rid: string; timezone: string;
   const [aviso, setAviso] = useState<Aviso>(null)
   const [ocupado, setOcupado] = useState(false)
   const [recarga, setRecarga] = useState(0)
+  const [falhou, setFalhou] = useState(false)
 
   useEffect(() => {
     let vivo = true
     void (async () => {
       const [r, c, st] = await Promise.all([cnpjDoRestaurante(rid), carregarConfig(rid), statusCertificado(rid)])
       if (!vivo) return
+      setFalhou(!!r.error || !!st.error)
       const digitos = (r.data?.cnpj ?? '').replace(/\D/g, '')
       const ufAtual = (c.data as { uf?: string } | null)?.uf || 'BA'
       setCnpj(digitos || null)
@@ -529,6 +531,15 @@ function SecaoNotas({ rid, timezone, suporte }: { rid: string; timezone: string;
 
   const recarregar = () => setRecarga((n) => n + 1)
   if (cnpj === undefined) return null
+  if (falhou) {
+    return (
+      <section aria-label="Notas da SEFAZ" className="cfg-secao">
+        <h2>Notas da SEFAZ</h2>
+        <p className="erro" role="alert">Não foi possível carregar.</p>
+        <button type="button" className="btn-line" onClick={() => { setCnpj(undefined); recarregar() }}>Tentar de novo</button>
+      </section>
+    )
+  }
 
   async function gravarCnpj() {
     setOcupado(true)

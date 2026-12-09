@@ -80,6 +80,8 @@ export default function Notas({ rid, timezone = PADRAO_FUSO, notaInicial, agora 
   agora?: () => Date
 }) {
   const [cnpj, setCnpj] = useState<string | null | undefined>(undefined)
+  const [falhaCnpj, setFalhaCnpj] = useState(false)
+  const [tentativa, setTentativa] = useState(0)
   const [mes, setMes] = useState(() => mesAtual(timezone, agora()))
   const [lista, setLista] = useState<Nota[] | null>(null)
   const [falhou, setFalhou] = useState(false)
@@ -97,10 +99,12 @@ export default function Notas({ rid, timezone = PADRAO_FUSO, notaInicial, agora 
   useEffect(() => {
     let vivo = true
     void cnpjDoRestaurante(rid).then((r) => {
-      if (vivo) setCnpj((r.data?.cnpj ?? '').replace(/\D/g, '') || null)
+      if (!vivo) return
+      setFalhaCnpj(!!r.error)
+      setCnpj((r.data?.cnpj ?? '').replace(/\D/g, '') || null)
     })
     return () => { vivo = false }
-  }, [rid])
+  }, [rid, tentativa])
 
   useEffect(() => {
     if (!cnpj) return
@@ -138,8 +142,16 @@ export default function Notas({ rid, timezone = PADRAO_FUSO, notaInicial, agora 
   }
 
   if (cnpj === undefined) return <p className="muted">Carregando...</p>
+  if (falhaCnpj) {
+    return (
+      <>
+        <p className="erro" role="alert">Não foi possível carregar.</p>
+        <button type="button" className="btn-line" onClick={() => { setCnpj(undefined); setTentativa((n) => n + 1) }}>Tentar de novo</button>
+      </>
+    )
+  }
   if (!cnpj) return <p className="muted">{MSG_SEM_CNPJ}</p>
-  if (aberta) return <Detalhe id={aberta} onVoltar={() => setAberta(null)} />
+  if (aberta) return <Detalhe id={aberta} onVoltar={() => { window.location.hash = '#/financeiro/notas'; setAberta(null) }} />
 
   return (
     <div className="notas">
