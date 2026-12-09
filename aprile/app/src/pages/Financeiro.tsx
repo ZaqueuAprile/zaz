@@ -4,6 +4,8 @@ import { mesAtual, PADRAO_FUSO } from '../fin/mes'
 import type { FinAcesso } from '../fin/useFinAcesso'
 import Lancar from './fin/Lancar'
 import LivroCaixa from './fin/LivroCaixa'
+import Painel from './fin/Painel'
+import Vendas from './fin/Vendas'
 import { useSession } from '../lib/session-context'
 import { getSupabase } from '../lib/supabase'
 
@@ -74,9 +76,12 @@ export default function Financeiro({ aba, acesso }: { aba?: string; acesso: FinA
         ))}
       </nav>
       <section aria-label={ativa.label}>
-        {(ativa.id === 'lancar' || ativa.id === 'livro') && rid ? (
+        {(ativa.id === 'lancar' || ativa.id === 'livro' || ativa.id === 'vendas' || ativa.id === 'painel') && rid ? (
           fuso ? (
-            ativa.id === 'lancar' ? <Lancar key={rid} rid={rid} timezone={fuso} /> : <LivroCaixa key={rid} rid={rid} timezone={fuso} />
+            ativa.id === 'lancar' ? <Lancar key={rid} rid={rid} timezone={fuso} />
+              : ativa.id === 'livro' ? <LivroCaixa key={rid} rid={rid} timezone={fuso} />
+              : ativa.id === 'vendas' ? <Vendas key={rid} rid={rid} timezone={fuso} />
+              : <Painel key={rid} rid={rid} timezone={fuso} semRetirada={current?.role === 'gerente'} />
           ) : <p className="muted">Carregando...</p>
         ) : <p className="muted">Em construção</p>}
       </section>

@@ -118,3 +118,20 @@ input,select{padding:10px 12px;border:1px solid var(--line);border-radius:8px;ba
 .livro-tabela .saida{color:var(--bad)}
 .livro-tabela tr.a-conferir{background:var(--sand)}
 .livro-editar{margin-top:10px;min-width:260px}
+.vendas{display:flex;flex-direction:column;gap:12px;min-width:0}
+.vendas-form{display:flex;flex-direction:column;gap:12px}
+.vendas-form label{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:var(--muted);min-width:0}
+.vendas-form fieldset{border:1px solid var(--line);border-radius:8px;padding:10px;min-width:0}
+.vendas-form legend{font-weight:600;padding:0 6px}
+.vendas-grade{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));gap:10px}
+.ok{color:var(--ok);font-size:14px}
+.painel h2{font-family:var(--serif);font-size:18px;margin-top:8px}
+.barras{display:block;max-width:100%}
+.ind-grade{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+.ind{position:relative;display:flex;flex-direction:column;gap:2px;padding:12px;border:1px solid var(--line);border-radius:8px;background:var(--panel);font-size:13px}
+.ind-rotulo{color:var(--muted);font-weight:600}
+.ind-valor{font-size:20px}
+.ind .dot{position:absolute;top:12px;right:12px;width:10px;height:10px;border-radius:50%}
+.ind.verde .dot{background:var(--ok)}
+.ind.amarelo .dot{background:var(--warn)}
+.ind.vermelho .dot{background:var(--bad)}
