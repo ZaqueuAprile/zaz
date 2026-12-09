@@ -1,4 +1,5 @@
 import { getSupabase } from '../lib/supabase'
+import { mesAtual, PADRAO_FUSO } from './mes'
 
 export interface ErroApi { code?: string; message?: string }
 export interface Resposta<T = unknown> { data: T | null; error: ErroApi | null }
@@ -81,13 +82,16 @@ export const totaisMes = (rid: string, from: string, to: string) =>
 export const vendasDias = (rid: string, from: string, to: string) =>
   com((sb) => sb.rpc('fin_sales_days', { rid, p_from: from, p_to: to }))
 
+/**
+ * Substitui as vendas do dia: apaga as linhas do dia e grava as informadas.
+ * Não é atômico: se a gravação falhar depois de apagar, o dia fica sem linhas até salvar de novo.
+ */
 export const salvarVendaDia = (rid: string, day: string, linhas: LinhaVenda[]) =>
-  com((sb) =>
-    sb.from('fin_sales_daily').upsert(
-      linhas.map((l) => ({ restaurant_id: rid, day, ...l })),
-      { onConflict: 'restaurant_id,day,payment_method,channel' },
-    ),
-  )
+  com(async (sb) => {
+    const apagou = await sb.from('fin_sales_daily').delete().eq('restaurant_id', rid).eq('day', day)
+    if (apagou.error || !linhas.length) return apagou
+    return sb.from('fin_sales_daily').insert(linhas.map((l) => ({ restaurant_id: rid, day, ...l })))
+  })
 
 export const caixaDias = (rid: string, from: string, to: string) =>
   com((sb) => sb.rpc('fin_cash_days', { rid, p_from: from, p_to: to }))
@@ -124,12 +128,11 @@ export const salvarPreco = (itemId: string, since: string, priceCents: number, c
   )
 
 /** Envia o comprovante e devolve o nome (sem o bucket), que é o que vai em fin_entries.receipt_path. */
-export async function enviarComprovante(rid: string, file: File, agora: Date = new Date()): Promise<Resposta<string>> {
+export async function enviarComprovante(rid: string, file: File, timezone: string = PADRAO_FUSO, agora: Date = new Date()): Promise<Resposta<string>> {
   const sb = getSupabase()
   if (!sb) return SEM_CONFIG
   const nome = file.name.replace(/[^A-Za-z0-9._-]/g, '-')
-  const yyyy = String(agora.getFullYear())
-  const mm = String(agora.getMonth() + 1).padStart(2, '0')
+  const [yyyy, mm] = mesAtual(timezone, agora).split('-')
   const path = `${rid}/${yyyy}/${mm}/${crypto.randomUUID()}-${nome}`
   try {
     const { error } = await sb.storage.from('fin-comprovantes').upload(path, file, { contentType: file.type || undefined })

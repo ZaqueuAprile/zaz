@@ -146,6 +146,7 @@ describe('App', () => {
     h.members = vi.fn().mockResolvedValue(comRole('atendente'))
     render(<App />)
     await act(() => h.cb!('SIGNED_IN', { user: { id: 'u2' } }))
+    await screen.findAllByText(/Aprile Centro/)
     await waitFor(() => expect(screen.queryByText('Financeiro')).toBeNull())
   })
 })

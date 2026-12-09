@@ -25,6 +25,14 @@ vi.mock('../lib/session-context', () => ({
 }))
 
 import Financeiro from './Financeiro'
+import { useFinAcesso } from '../fin/useFinAcesso'
+import { useSession } from '../lib/session-context'
+
+function Com({ aba }: { aba?: string }) {
+  const { current } = useSession()
+  const acesso = useFinAcesso(current?.restaurantId ?? null, current?.role ?? null)
+  return <Financeiro aba={aba} acesso={acesso} />
+}
 
 beforeEach(() => {
   h.role = 'dona'
@@ -39,7 +47,7 @@ afterEach(() => {
 
 describe('Financeiro', () => {
   it('a dona vê todas as abas', async () => {
-    render(<Financeiro aba="painel" />)
+    render(<Com aba="painel" />)
     for (const t of ['Lançar', 'Livro caixa', 'Vendas', 'Painel', 'DRE', 'Fluxo de caixa', 'Sócios', 'Cardápio', 'Configurar'])
       expect(await screen.findByRole('link', { name: t })).toBeTruthy()
   })
@@ -47,7 +55,7 @@ describe('Financeiro', () => {
   it('gerente não liberada vê o aviso', async () => {
     h.role = 'gerente'
     h.acesso = { ver: false, admin: false, socios: false }
-    render(<Financeiro />)
+    render(<Com />)
     expect(await screen.findByText('O financeiro não foi liberado para a sua função. Fale com a dona.')).toBeTruthy()
     expect(screen.queryByRole('link', { name: 'Painel' })).toBeNull()
   })
@@ -55,21 +63,21 @@ describe('Financeiro', () => {
   it('gerente liberada não vê Sócios nem Configurar', async () => {
     h.role = 'gerente'
     h.acesso = { ver: true, admin: false, socios: false }
-    render(<Financeiro />)
+    render(<Com />)
     await screen.findByRole('link', { name: 'Painel' })
     expect(screen.queryByRole('link', { name: 'Sócios' })).toBeNull()
     expect(screen.queryByRole('link', { name: 'Configurar' })).toBeNull()
   })
 
   it('aba não construída mostra Em construção', async () => {
-    render(<Financeiro aba="dre" />)
+    render(<Com aba="dre" />)
     expect(await screen.findByText('Em construção')).toBeTruthy()
   })
 
   it('chama fin_ensure_recurring uma vez', async () => {
-    const { rerender } = render(<Financeiro aba="painel" />)
+    const { rerender } = render(<Com aba="painel" />)
     await waitFor(() => expect(h.rpc.mock.calls.filter((c) => c[0] === 'fin_ensure_recurring')).toHaveLength(1))
-    rerender(<Financeiro aba="dre" />)
+    rerender(<Com aba="dre" />)
     await new Promise((r) => setTimeout(r, 20))
     const c = h.rpc.mock.calls.filter((x) => x[0] === 'fin_ensure_recurring')
     expect(c).toHaveLength(1)

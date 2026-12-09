@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { garantirRecorrencias } from '../fin/api'
 import { mesAtual, PADRAO_FUSO } from '../fin/mes'
-import { useFinAcesso } from '../fin/useFinAcesso'
+import type { FinAcesso } from '../fin/useFinAcesso'
 import { useSession } from '../lib/session-context'
 import { getSupabase } from '../lib/supabase'
 
@@ -27,10 +27,9 @@ async function fusoDoRestaurante(rid: string): Promise<string> {
   }
 }
 
-export default function Financeiro({ aba }: { aba?: string }) {
+export default function Financeiro({ aba, acesso }: { aba?: string; acesso: FinAcesso }) {
   const { current } = useSession()
   const rid = current?.restaurantId ?? null
-  const acesso = useFinAcesso(rid, current?.role ?? null)
   const feitos = useRef(new Set<string>())
 
   useEffect(() => {

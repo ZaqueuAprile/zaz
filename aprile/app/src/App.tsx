@@ -67,7 +67,7 @@ function Casca({ rota, aba }: { rota: string; aba?: string }) {
     if (!ativa && !aguardando) ir('inicio')
   }, [ativa, aguardando])
 
-  const pagina = aguardando ? <p className="muted">Carregando...</p> : ativa?.id === 'equipe' ? <Equipe /> : ativa?.id === 'financeiro' ? <Financeiro aba={aba} /> : <Inicio />
+  const pagina = aguardando ? <p className="muted">Carregando...</p> : ativa?.id === 'equipe' ? <Equipe /> : ativa?.id === 'financeiro' ? <Financeiro aba={aba} acesso={fin} /> : <Inicio />
   return (
     <div className="app">
       <aside className="side">
