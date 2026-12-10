@@ -123,7 +123,7 @@ describe('Notas', () => {
     expect((await screen.findByRole('button', { name: /Peixaria Mar/ })).textContent).toContain('3 parcelas')
     expect(screen.getByRole('button', { name: /Outro/ }).textContent).toContain('1 parcela')
     expect(screen.getByRole('button', { name: /Gás Sul/ }).textContent).not.toMatch(/parcela/)
-    expect(h.selects.find(([t]) => t === 'fin_nfe')?.[1]).toContain('fin_nfe_lancamentos(fin_entries(status))')
+    expect(h.selects.find(([t]) => t === 'fin_nfe')?.[1]).toContain('fin_nfe_lancamentos(fin_entries!fin_nfe_lancamentos_entry_id_fkey(status))')
   })
 
   it('lista mostra o status dos lançamentos sem abrir a nota', async () => {
