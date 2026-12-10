@@ -35,14 +35,18 @@ export interface LeituraItens {
   fim: string
   linhasLidas: number
   itens: { nome: string; quantidade: number; cents: number }[]
+  /** Itens cuja quantidade não era inteira e foi arredondada (o app avisa). */
+  quantidadesArredondadas: string[]
 }
 
 export type Leitura = LeituraPagamentos | LeituraPeriodo | LeituraItens
 
+export type CodigoErroSaipos = 'formato_desconhecido' | 'arquivo_vazio' | 'valor_negativo'
+
 export class ErroSaipos extends Error {
-  codigo: 'formato_desconhecido' | 'arquivo_vazio'
+  codigo: CodigoErroSaipos
   arquivo: string
-  constructor(codigo: 'formato_desconhecido' | 'arquivo_vazio', arquivo: string) {
+  constructor(codigo: CodigoErroSaipos, arquivo: string) {
     super(`${codigo}: ${arquivo}`)
     this.name = 'ErroSaipos'
     this.codigo = codigo
@@ -56,7 +60,11 @@ const TRADUZ = new Map([...COM_ACENTO].map((c, i) => [c, SEM_ACENTO[i]]))
 // O que o \s do Postgres casa (diferente do \s do JS: sem U+00A0, U+1680, U+2007, U+202F, U+FEFF; com U+0085).
 const ESPACOS = /[\t\n\v\f\r \u0085\u2000-\u2006\u2008-\u200a\u2028\u2029\u205f\u3000]+/g
 
-/** Mesma regra de public.fin_norm_nome: tira acentos, minúsculas, junta espaços e apara. */
+/**
+ * Mesma regra de public.fin_norm_nome: tira acentos, minúsculas, junta espaços e apara.
+ * Diferença conhecida: toLowerCase do JS e lower() do Postgres divergem em alguns caracteres fora do
+ * português (ex.: 'İ' vira 'i̇' no JS e 'i' no Postgres); para nomes em pt-BR o resultado é o mesmo.
+ */
 export function normNome(s: string): string {
   const semAcento = [...s].map((c) => TRADUZ.get(c) ?? c).join('')
   return semAcento.toLowerCase().replace(ESPACOS, ' ').replace(/^ +| +$/g, '')
@@ -109,11 +117,11 @@ export function dataIso(v: unknown): string | null {
   return `${String(a).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`
 }
 
-/** Quantidade de um item: número, ou texto '12' / '1,5'. */
+/** Quantidade de um item: número, ou texto '12' / '1,5' / '-1'. */
 function quantidade(v: unknown): number | null {
   const c = cru(v)
   if (typeof c === 'number') return Number.isFinite(c) ? c : null
-  if (typeof c === 'string' && /^\d+(?:[.,]\d+)?$/.test(c.trim())) return Number(c.trim().replace(',', '.'))
+  if (typeof c === 'string' && /^-?\d+(?:[.,]\d+)?$/.test(c.trim())) return Number(c.trim().replace(',', '.'))
   return null
 }
 
@@ -140,11 +148,12 @@ function linhaVazia(ws: Worksheet, linha: number): boolean {
   return vazia
 }
 
-/** Valor da célula em centavos; vazio vale null; texto que não é valor torna o arquivo inválido. */
+/** Valor da célula em centavos; vazio vale null; texto que não é valor torna o arquivo inválido; negativo é recusado. */
 function centavosDaCelula(v: unknown, arquivo: string): number | null {
   if (vazio(v)) return null
   const c = centavos(v)
   if (c === null) throw new ErroSaipos('formato_desconhecido', arquivo)
+  if (c < 0) throw new ErroSaipos('valor_negativo', arquivo)
   return c
 }
 
@@ -179,7 +188,8 @@ function lerPagamentos(ws: Worksheet, arquivo: string): LeituraPagamentos {
   for (let r = 2; r <= ws.rowCount; r++) {
     const row = ws.getRow(r)
     const nome = texto(row.getCell(colForma).value)
-    if (normNome(nome) === '') continue
+    // Linha de total do relatório: não é uma forma.
+    if (normNome(nome) === '' || normNome(nome) === 'total') continue
     linhasLidas++
     let forma = FORMAS[normNome(nome)]
     if (!forma) {
@@ -196,7 +206,8 @@ function lerPagamentos(ws: Worksheet, arquivo: string): LeituraPagamentos {
     }
   }
   if (linhasLidas === 0) throw new ErroSaipos('arquivo_vazio', arquivo)
-  const vendas = [...somas.values()].filter((v) => v.cents !== 0).sort((a, b) => a.dia.localeCompare(b.dia))
+  // Células vazias ou zero já ficaram de fora e não há negativos: toda soma é positiva.
+  const vendas = [...somas.values()].sort((a, b) => a.dia.localeCompare(b.dia))
   return { tipo: 'pagamentos', arquivo, inicio: ordenados[0], fim: ordenados[ordenados.length - 1], linhasLidas, vendas, formasDesconhecidas }
 }
 
@@ -286,6 +297,7 @@ function lerItens(ws: Worksheet, arquivo: string, linhaItens: number): LeituraIt
     const qtd = quantidade(row.getCell(colQtd).value)
     const cents = centavosDaCelula(row.getCell(colValor).value, arquivo) ?? 0
     if (qtd === null) throw new ErroSaipos('formato_desconhecido', arquivo)
+    if (qtd < 0) throw new ErroSaipos('valor_negativo', arquivo)
     linhasLidas++
     const s = somas.get(n)
     if (s) {
@@ -296,7 +308,14 @@ function lerItens(ws: Worksheet, arquivo: string, linhaItens: number): LeituraIt
     }
   }
   if (linhasLidas === 0) throw new ErroSaipos('arquivo_vazio', arquivo)
-  return { tipo: 'itens', arquivo, inicio, fim, linhasLidas, itens: [...somas.values()] }
+  // O banco guarda quantidade inteira: a fracionária (já somada) vai ao inteiro mais próximo, no mínimo 1 se > 0.
+  const quantidadesArredondadas: string[] = []
+  for (const it of somas.values()) {
+    if (Number.isInteger(it.quantidade)) continue
+    it.quantidade = Math.max(Math.round(it.quantidade), it.quantidade > 0 ? 1 : 0)
+    quantidadesArredondadas.push(it.nome)
+  }
+  return { tipo: 'itens', arquivo, inicio, fim, linhasLidas, itens: [...somas.values()], quantidadesArredondadas }
 }
 
 /** Reconhece o relatório pelo cabeçalho e o lê. Lança ErroSaipos se não reconhecer ou se não houver linhas. */

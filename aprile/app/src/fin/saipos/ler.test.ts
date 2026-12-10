@@ -133,6 +133,17 @@ describe('pagamentos', () => {
     ])
   })
 
+  it('pagamentos com valor negativo lança valor_negativo', () => {
+    expect(erro(() => lerPlanilha(pagamentos(['02/12/2026'], [['Pix', 0, 1, 0, '-10']]), 'p.xlsx')).codigo).toBe('valor_negativo')
+  })
+
+  it('linha Total é ignorada, sem aviso', () => {
+    const l = lerPlanilha(pagamentos(['02/12/2026'], [['Pix', 0, 1, 0, '10'], [' TOTAL ', 0, 1, 0, '10']]), 'p.xlsx') as LeituraPagamentos
+    expect(l.vendas).toEqual([{ dia: '2026-12-02', forma: 'pix', cents: 1000 }])
+    expect(l.formasDesconhecidas).toEqual([])
+    expect(l.linhasLidas).toBe(1)
+  })
+
   it('valor que não é número lança formato_desconhecido', () => {
     expect(erro(() => lerPlanilha(pagamentos(['02/12/2026'], [['Pix', 0, 1, 0, 'abc']]), 'p.xlsx')).codigo).toBe('formato_desconhecido')
   })
@@ -191,6 +202,12 @@ describe('período', () => {
     ).toBe('formato_desconhecido')
   })
 
+  it('período com valor negativo lança valor_negativo', () => {
+    expect(
+      erro(() => lerPlanilha(periodo([{ pedido: 'Salão', data: '02/12/2026 10:00', cancelado: 'N', total: '10', taxa: -1 }]), 'p.xlsx')).codigo,
+    ).toBe('valor_negativo')
+  })
+
   it('sem pedidos lança arquivo_vazio', () => {
     expect(erro(() => lerPlanilha(periodo([]), 'p.xlsx')).codigo).toBe('arquivo_vazio')
   })
@@ -199,7 +216,7 @@ describe('período', () => {
 describe('itens', () => {
   it('itens lê só a seção Itens', () => {
     const l = lerPlanilha(itens([['Risoto ', 3, '150', '60'], ['Água', 4, 20.5, '40']]), 'it.xlsx') as LeituraItens
-    expect(l).toMatchObject({ tipo: 'itens', arquivo: 'it.xlsx', inicio: '2026-12-01', fim: '2026-12-31', linhasLidas: 2 })
+    expect(l).toMatchObject({ tipo: 'itens', arquivo: 'it.xlsx', inicio: '2026-12-01', fim: '2026-12-31', linhasLidas: 2, quantidadesArredondadas: [] })
     expect(l.itens).toEqual([
       { nome: 'Risoto', quantidade: 3, cents: 15000 },
       { nome: 'Água', quantidade: 4, cents: 2050 },
@@ -210,6 +227,22 @@ describe('itens', () => {
   it('itens com nome igual normalizado são somados', () => {
     const l = lerPlanilha(itens([['Coca cola zero ', 12, '108', '90'], ['coca  cola zero', 1, '9', '10']]), 'it.xlsx') as LeituraItens
     expect(l.itens).toEqual([{ nome: 'Coca cola zero', quantidade: 13, cents: 11700 }])
+  })
+
+  it('quantidade fracionária é arredondada e listada', () => {
+    const l = lerPlanilha(itens([['Queijo', '1,5', '30', '50'], ['Azeitona', 0.4, '4', '10'], ['Pão', 3, '9', '40']]), 'it.xlsx') as LeituraItens
+    expect(l.itens).toEqual([
+      { nome: 'Queijo', quantidade: 2, cents: 3000 },
+      { nome: 'Azeitona', quantidade: 1, cents: 400 },
+      { nome: 'Pão', quantidade: 3, cents: 900 },
+    ])
+    expect(l.quantidadesArredondadas).toEqual(['Queijo', 'Azeitona'])
+  })
+
+  it('itens com valor ou quantidade negativa lança valor_negativo', () => {
+    expect(erro(() => lerPlanilha(itens([['Pão', 1, '-9', '40']]), 'it.xlsx')).codigo).toBe('valor_negativo')
+    expect(erro(() => lerPlanilha(itens([['Pão', -1, '9', '40']]), 'it.xlsx')).codigo).toBe('valor_negativo')
+    expect(erro(() => lerPlanilha(itens([['Pão', '-1', '9', '40']]), 'it.xlsx')).codigo).toBe('valor_negativo')
   })
 
   it('sem itens lança arquivo_vazio', () => {
