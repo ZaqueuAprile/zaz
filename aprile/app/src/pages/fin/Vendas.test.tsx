@@ -78,11 +78,36 @@ describe('Vendas', () => {
     expect(soma('delivery')).toBe(3000)
   })
 
-  it('mostra o Saipos desabilitado e a lista dos dias do mês', async () => {
+  it('mostra a lista dos dias do mês', async () => {
     h.days = [{ day: '2026-12-02', payment_method: 'pix', channel: 'salao', cents: 1000, orders: 0 }]
     render(<Vendas rid="r1" timezone="America/Bahia" />)
-    expect(screen.getByText('Importar do Saipos: em breve')).toBeTruthy()
     await waitFor(() => expect(screen.getByText('02/12')).toBeTruthy())
+  })
+
+  it('Vendas não mostra o importador para gerente', () => {
+    render(<Vendas rid="r1" timezone="America/Bahia" />)
+    expect(screen.queryByLabelText('Importar do Saipos')).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Importar do Saipos' })).toBeNull()
+  })
+
+  it('dona vê o importador acima do formulário', () => {
+    const { container } = render(<Vendas rid="r1" timezone="America/Bahia" admin nomeRestaurante="BOSSA" />)
+    const botao = screen.getByRole('button', { name: 'Importar do Saipos' })
+    expect(screen.getByLabelText('Importar do Saipos')).toBeTruthy()
+    const form = container.querySelector('form')!
+    expect(botao.compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('esconde as linhas de 0 centavos (pedidos do Saipos)', async () => {
+    h.days = [
+      { day: '2026-12-02', payment_method: 'nao_informado', channel: 'salao', cents: 0, orders: 12 },
+      { day: '2026-12-03', payment_method: 'pix', channel: 'salao', cents: 1000, orders: null },
+      { day: '2026-12-03', payment_method: 'nao_informado', channel: 'delivery', cents: '0', orders: 3 },
+    ]
+    render(<Vendas rid="r1" timezone="America/Bahia" />)
+    await waitFor(() => expect(screen.getByText('03/12')).toBeTruthy())
+    expect(screen.queryByText('02/12')).toBeNull()
+    expect(screen.getAllByRole('button', { name: 'Editar' })).toHaveLength(1)
   })
 
   it('dia importado: mostra Não informado só leitura e mantém essas linhas ao salvar', async () => {

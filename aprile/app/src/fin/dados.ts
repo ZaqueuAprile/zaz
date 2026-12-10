@@ -41,12 +41,15 @@ export function montarMes(mes: string, vendas: VendaLinha[], totais: Total[], me
   for (const l of vendas) {
     if (l.day.slice(0, 7) !== prefixo) continue
     const c = Number(l.cents)
-    salesByMethod[l.payment_method] = (salesByMethod[l.payment_method] ?? 0) + c
-    salesByChannel[l.channel] = (salesByChannel[l.channel] ?? 0) + c
+    // Linhas de 0 centavos (pedidos do Saipos em fin_sales_days) só trazem pedidos: não viram forma nem origem.
+    if (c !== 0) {
+      salesByMethod[l.payment_method] = (salesByMethod[l.payment_method] ?? 0) + c
+      salesByChannel[l.channel] = (salesByChannel[l.channel] ?? 0) + c
+    }
     pedCanal[l.channel] = (pedCanal[l.channel] ?? 0) + (l.orders ?? 0)
     pedidos += l.orders ?? 0
   }
-  const ticket = (c: string) => (pedCanal[c] > 0 ? Math.round(salesByChannel[c] / pedCanal[c]) : null)
+  const ticket = (c: string) => (pedCanal[c] > 0 ? Math.round((salesByChannel[c] ?? 0) / pedCanal[c]) : null)
   const num = (v: number | string | null | undefined) => (v === null || v === undefined ? null : Number(v))
   return {
     month: mes, totals, salesByMethod, salesByChannel, staffCount: num(mesDb?.staff_count),

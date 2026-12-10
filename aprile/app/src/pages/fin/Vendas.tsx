@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { mensagemErro, salvarVendaDia, vendasDias, type LinhaVenda } from '../../fin/api'
 import { formatBRL, parseBRL } from '../../fin/money'
 import { hojeNoFuso, PADRAO_FUSO } from '../../fin/mes'
+import ImportarSaipos from '../../components/fin/ImportarSaipos'
 
 const FORMAS = [
   ['dinheiro', 'Dinheiro'], ['pix', 'Pix'], ['debito', 'Débito'], ['credito', 'Crédito'],
@@ -52,7 +53,9 @@ function repartir(formas: [string, number][], origens: [string, number][]): { pa
   return saida
 }
 
-export default function Vendas({ rid, timezone = PADRAO_FUSO }: { rid: string; timezone?: string }) {
+export default function Vendas({ rid, timezone = PADRAO_FUSO, admin = false, nomeRestaurante = '' }: {
+  rid: string; timezone?: string; admin?: boolean; nomeRestaurante?: string
+}) {
   const [dia, setDia] = useState(() => ontem(timezone))
   const [formas, setFormas] = useState<Record<string, string>>({})
   const [origens, setOrigens] = useState<Record<string, string>>({})
@@ -71,7 +74,8 @@ export default function Vendas({ rid, timezone = PADRAO_FUSO }: { rid: string; t
     void vendasDias(rid, mes, ultimoDia(mes)).then((r) => {
       if (!vivo) return
       setFalhouLista(!!r.error)
-      setLinhas((r.data as VendaLinha[] | null) ?? [])
+      // Linhas de 0 centavos de fin_sales_days só trazem os pedidos do Saipos: não são vendas do dia.
+      setLinhas(((r.data as VendaLinha[] | null) ?? []).filter((l) => Number(l.cents) !== 0))
     })
     return () => { vivo = false }
   }, [rid, mes, versao])
@@ -154,6 +158,7 @@ export default function Vendas({ rid, timezone = PADRAO_FUSO }: { rid: string; t
 
   return (
     <div className="vendas">
+      {admin && <ImportarSaipos rid={rid} nomeRestaurante={nomeRestaurante} onImportado={() => setVersao((v) => v + 1)} />}
       <form className="vendas-form" onSubmit={(e) => { e.preventDefault(); void salvar() }}>
         <label>Dia<input type="date" value={dia} onChange={(e) => { setDia(e.target.value); setOk(false); setConfirmaApagar(false) }} /></label>
         <fieldset>
@@ -196,7 +201,6 @@ export default function Vendas({ rid, timezone = PADRAO_FUSO }: { rid: string; t
         )}
         <div className="acoes">
           <button type="submit" className="btn" disabled={salvando}>Salvar vendas</button>
-          <button type="button" className="btn-line" disabled>Importar do Saipos: em breve</button>
         </div>
       </form>
 

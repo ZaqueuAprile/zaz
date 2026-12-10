@@ -35,6 +35,20 @@ describe('dados do DRE', () => {
     expect(m.staffCount).toBeNull()
   })
 
+  it('linhas de 0 centavos (pedidos do Saipos) contam pedidos mas não viram forma nem origem', () => {
+    const vendas = [
+      { day: '2026-09-01', payment_method: 'pix', channel: 'salao', cents: 1000, orders: null },
+      { day: '2026-09-01', payment_method: 'nao_informado', channel: 'salao', cents: 0, orders: 4 },
+      { day: '2026-09-02', payment_method: 'nao_informado', channel: 'delivery', cents: '0', orders: 2 },
+    ]
+    const m = montarMes('2026-09-01', vendas, [])
+    expect(m.salesByMethod).toEqual({ pix: 1000 })
+    expect(m.salesByChannel).toEqual({ salao: 1000 })
+    expect(m.orders).toBe(6)
+    expect(m.ticketSalao).toBe(250)
+    expect(m.ticketDelivery).toBe(0)
+  })
+
   it('mês sem vendas tem pedidos e tickets nulos', () => {
     const m = montarMes('2026-08-01', VENDAS, TOTAIS)
     expect(m.orders).toBeNull()
