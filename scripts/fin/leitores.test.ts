@@ -296,6 +296,16 @@ describe('lerConsumo', () => {
     })
     expect(pendencias).toEqual([{ aba: 'Consumo Ana', linha: 4, motivo: 'Valor inválido', texto: 'x' }])
   })
+
+  it('notinhas antes da virada para janeiro são do ano anterior (data digitada sem ano)', () => {
+    const ws = nova('Consumo Ana')
+    ws.addRow(['Data', 'Valor'])
+    ws.addRow([d(2026, 11, 29), 10])
+    ws.addRow([d(2026, 12, 31), 20])
+    ws.addRow([d(2026, 1, 2), 30])
+    ws.addRow([d(2026, 3, 9), 40])
+    expect(lerConsumo(ws).itens.itens.map((i) => i.day)).toEqual(['2025-11-29', '2025-12-31', '2026-01-02', '2026-03-09'])
+  })
 })
 
 describe('lerCardapio', () => {

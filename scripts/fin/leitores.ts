@@ -490,6 +490,10 @@ export function lerConsumo(ws: Worksheet): Leitura<Consumo> {
     }
     vazioConsumo.itens.push({ day, cents, obs: colObs ? celulaTexto(ws, r, colObs) : null, linha: r })
   }
+  // Notinhas digitadas sem ano: as que vêm antes da virada (dezembro → janeiro, na ordem da aba) são do ano anterior.
+  const its = vazioConsumo.itens
+  const virada = its.findIndex((x, i) => i > 0 && x.day.slice(0, 4) === its[i - 1].day.slice(0, 4) && x.day.slice(5) < its[i - 1].day.slice(5) && x.day.slice(5, 7) === '01' && its[i - 1].day.slice(5, 7) === '12')
+  for (let i = 0; i < virada; i++) its[i] = { ...its[i], day: `${Number(its[i].day.slice(0, 4)) - 1}${its[i].day.slice(4)}` }
   return { itens: vazioConsumo, pendencias }
 }
 

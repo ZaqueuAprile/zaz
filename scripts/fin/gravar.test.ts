@@ -150,6 +150,40 @@ describe('planejar', () => {
     expect(p.livroNoResumo).toBe(1)
   })
 
+  it('datas depois de hoje: livro vira conta a pagar; venda e consumo do futuro não entram', () => {
+    const dados: DadosPlanilha = {
+      ...dadosVazios(),
+      livro: [
+        linha(4, 'Insumos', { data: '2026-12-09', pagoEm: '2026-12-09' }),
+        linha(5, 'Insumos', { data: '2026-12-01', pagoEm: '2026-12-17', descricao: 'Pagamento boleto' }),
+        linha(6, 'Insumos', { data: '2026-12-24', pagoEm: null }),
+      ],
+      mapa: [{ month: '2026-12-01', dias: [
+        { day: '2026-12-06', cents: 186482 }, { day: '2026-12-07', cents: 100 }, { day: '2026-12-11', cents: 100 }, { day: '2026-12-12', cents: 50000 },
+      ], pedidos: null, ticket: null }],
+      consumos: [{ aba: 'Consumo Ana', itens: [{ linha: 3, day: '2026-12-05', cents: 1000, obs: null }, { linha: 4, day: '2026-12-24', cents: 2000, obs: 'Natal' }] }],
+    }
+    const l = ligacaoDe(dados, (x) => {
+      mapeia(x, 'Insumos', 'Insumos')
+      x.abas.consumos = [{ aba: 'Consumo Ana', socio: 'Ana' }]
+    }, { ...abas, consumos: [{ aba: 'Consumo Ana', socio: 'Ana' }] })
+    const p = planejar({ dados, ligacao: l, contas, hoje: '2026-12-10' })
+    const livro = p.entries.filter((e) => e.account_id === idFolha('Insumos'))
+    expect(livro.map((e) => [e.competence_on, e.paid_on, e.due_on ?? null])).toEqual([
+      ['2026-12-09', '2026-12-09', null],
+      ['2026-12-01', null, '2026-12-17'],
+      ['2026-12-24', null, '2026-12-24'],
+    ])
+    expect(p.entries.filter((e) => e.socio === 'Ana').map((e) => e.competence_on)).toEqual(['2026-12-05'])
+    expect(p.vendas).toEqual([{ day: '2026-12-06', amount_cents: 186482 }])
+    expect(p.pendencias.map((x) => [x.motivo, x.texto])).toEqual(expect.arrayContaining([
+      ['Consumo com data futura', '2026-12-24'],
+      ['Venda de R$ 1,00 ou menos (marcador)', '2026-12-07'],
+      ['Venda em dia futuro', '2026-12-11'],
+      ['Venda em dia futuro', '2026-12-12'],
+    ]))
+  })
+
   it('pendências do consumo levam a linha da planilha', () => {
     const dados: DadosPlanilha = {
       ...dadosVazios(),
