@@ -1,4 +1,5 @@
 import { createClient, type SupabaseClient } from '@supabase/supabase-js'
+import { fetchComSalvamento, salvamento } from './salvamento'
 
 export function supabaseConfig(): { url: string; anonKey: string } | null {
   const url = import.meta.env.VITE_SUPABASE_URL as string | undefined
@@ -12,7 +13,7 @@ let client: SupabaseClient | null = null
 export function getSupabase(): SupabaseClient | null {
   const cfg = supabaseConfig()
   if (!cfg) return null
-  client ??= createClient(cfg.url, cfg.anonKey)
+  client ??= createClient(cfg.url, cfg.anonKey, { global: { fetch: fetchComSalvamento((...a) => fetch(...a), salvamento) } })
   return client
 }
 

@@ -235,3 +235,14 @@ input,select{padding:10px 12px;border:1px solid var(--line);border-radius:8px;ba
 .status-lanc.descartado{background:#f8e3e0;color:var(--bad)}
 .sugestao{flex-basis:100%;font-size:13px;color:var(--fg);background:var(--sand);border-radius:6px;padding:4px 8px}
 .revenda{display:flex;flex-direction:column;align-items:flex-end;gap:4px;margin-top:6px;text-align:left}
+
+/* Indicador de gravação (canto inferior; acima da barra no celular) */
+.selo-salvo{position:fixed;right:16px;bottom:16px;z-index:50;display:flex;align-items:center;gap:8px;max-width:calc(100vw - 32px);padding:7px 12px;border:1px solid var(--line);border-radius:999px;background:var(--panel);box-shadow:0 2px 8px rgba(26,24,20,.08);font-size:13px;color:var(--muted)}
+.selo-salvo .ponto{width:8px;height:8px;border-radius:50%;background:var(--ok);flex:none}
+.selo-salvo.salvando .ponto{background:var(--warn);animation:pulsar 1s ease-in-out infinite}
+.selo-salvo.erro{border-color:var(--bad);color:var(--bad)}
+.selo-salvo.erro .ponto{background:var(--bad)}
+@keyframes pulsar{50%{opacity:.3}}
+@media (prefers-reduced-motion:reduce){.selo-salvo.salvando .ponto{animation:none}}
+@media (max-width:1000px){.selo-salvo{bottom:calc(72px + env(safe-area-inset-bottom))}}
+@media print{.selo-salvo{display:none}}
