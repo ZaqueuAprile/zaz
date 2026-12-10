@@ -272,19 +272,23 @@ export default function Dre({ rid, timezone = PADRAO_FUSO, semRetirada = false, 
             </div>
           )}
 
+          <section className="bloco">
           <h2>Indicadores</h2>
           <div className="ind-grade">
             {cartoes.map(([rotulo, valor]) => (
               <div key={rotulo} className="ind"><span className="ind-rotulo">{rotulo}</span><strong className="ind-valor">{valor}</strong></div>
             ))}
           </div>
+          </section>
 
+          <section className="bloco">
           <h2>Informações não operacionais</h2>
           <div className="tabela-rolagem">
             <table className="livro-tabela dre-tabela">
               <tbody>{linhasTabela(naoOp, false)}</tbody>
             </table>
           </div>
+          </section>
         </>
       )}
     </div>
