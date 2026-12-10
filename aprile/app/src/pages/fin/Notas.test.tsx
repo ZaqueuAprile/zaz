@@ -64,9 +64,10 @@ import Notas from './Notas'
 const NOTA = {
   id: 'n1', restaurant_id: 'r1', chave: '1'.repeat(44), numero: '1234', emitida_em: '2026-12-05', emitente_nome: 'Peixaria Mar',
   valor_cents: 150000, situacao: 'lancada', motivo: null, origem: 'xml', alerta_dispensado: false,
-  fin_nfe_lancamentos: [{ count: 3 }],
+  fin_nfe_lancamentos: [1, 2, 3].map(() => ({ fin_entries: { status: 'confirmado' } })),
 }
-const AGUARDANDO = { ...NOTA, id: 'n2', numero: '55', emitente_nome: 'Gás Sul', valor_cents: 9000, situacao: 'resumo', emitida_em: '2026-12-03', fin_nfe_lancamentos: [{ count: 0 }] }
+const lig = (...st: string[]) => st.map((status) => ({ fin_entries: { status } }))
+const AGUARDANDO = { ...NOTA, id: 'n2', numero: '55', emitente_nome: 'Gás Sul', valor_cents: 9000, situacao: 'resumo', emitida_em: '2026-12-03', fin_nfe_lancamentos: [] }
 const RECUSADA = { ...NOTA, id: 'n3', numero: '77', emitente_nome: 'Outro', situacao: 'recusada', motivo: 'Nota de outro CNPJ', emitida_em: '2026-12-02' }
 const CANCELADA = { ...NOTA, id: 'n4', numero: '88', emitente_nome: 'Frios Ltda', situacao: 'cancelada', emitida_em: '2026-12-01' }
 
@@ -117,12 +118,34 @@ describe('Notas', () => {
   })
 
   it('lista mostra as parcelas de cada nota', async () => {
-    h.notas = [NOTA, AGUARDANDO, { ...RECUSADA, fin_nfe_lancamentos: [{ count: 1 }] }]
+    h.notas = [NOTA, AGUARDANDO, { ...RECUSADA, fin_nfe_lancamentos: lig('a_conferir') }]
     abrir()
     expect((await screen.findByRole('button', { name: /Peixaria Mar/ })).textContent).toContain('3 parcelas')
     expect(screen.getByRole('button', { name: /Outro/ }).textContent).toContain('1 parcela')
     expect(screen.getByRole('button', { name: /Gás Sul/ }).textContent).not.toMatch(/parcela/)
-    expect(h.selects.find(([t]) => t === 'fin_nfe')?.[1]).toContain('fin_nfe_lancamentos(count)')
+    expect(h.selects.find(([t]) => t === 'fin_nfe')?.[1]).toContain('fin_nfe_lancamentos(fin_entries(status))')
+  })
+
+  it('lista mostra o status dos lançamentos sem abrir a nota', async () => {
+    h.notas = [
+      { ...NOTA, fin_nfe_lancamentos: lig('descartado') },
+      { ...AGUARDANDO, situacao: 'lancada', fin_nfe_lancamentos: lig('a_conferir') },
+      { ...RECUSADA, situacao: 'lancada', fin_nfe_lancamentos: lig('confirmado', 'confirmado', 'a_conferir') },
+    ]
+    abrir()
+    const status = (nome: RegExp) => screen.getByRole('button', { name: nome }).querySelector('.status-lanc') as HTMLElement
+    await screen.findByRole('button', { name: /Peixaria Mar/ })
+    expect(status(/Peixaria Mar/).textContent).toBe('Descartado')
+    expect(status(/Peixaria Mar/).className).toContain('descartado')
+    expect(status(/Gás Sul/).textContent).toBe('A conferir')
+    expect(status(/Outro/).textContent).toBe('2 confirmados · 1 a conferir')
+    expect(status(/Outro/).className).toContain('a_conferir')
+  })
+
+  it('nota sem lançamento não mostra status de lançamento', async () => {
+    abrir()
+    await screen.findByRole('button', { name: /Gás Sul/ })
+    expect(screen.getByRole('button', { name: /Gás Sul/ }).querySelector('.status-lanc')).toBeNull()
   })
 
   it('mês sem notas mostra mensagem vazia', async () => {

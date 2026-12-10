@@ -20,6 +20,8 @@ export interface Nota {
   created_at?: string
   /** Quantos lançamentos (parcelas) a nota gerou; só na lista do mês. */
   parcelas?: number
+  /** Status de cada lançamento ligado à nota; só na lista do mês. */
+  statusLancamentos?: string[]
 }
 
 export interface ItemNota {
@@ -73,19 +75,22 @@ export const MAX_XMLS = 50
 export const MSG_MUITOS_ARQUIVOS = `No máximo ${MAX_XMLS} arquivos por vez.`
 export const MSG_ERRO_ENVIO = 'Não foi possível enviar. Tente de novo.'
 
-type NotaComContagem = Nota & { fin_nfe_lancamentos?: Array<{ count: number }> | null }
+type NotaComContagem = Nota & { fin_nfe_lancamentos?: Array<{ fin_entries: { status: string } | null }> | null }
 
 /** Notas do mês [from, to]: pela data de emissão; sem emissão, pela data em que chegaram ao Hub. Com as parcelas. */
 export async function notas(rid: string, from: string, to: string): Promise<Resposta<Nota[]>> {
   const depois = new Date(Date.parse(`${to}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
   const r = await com<NotaComContagem[]>((sb) =>
-    sb.from('fin_nfe').select(`${COLUNAS_NOTA}, fin_nfe_lancamentos(count)`).eq('restaurant_id', rid)
+    sb.from('fin_nfe').select(`${COLUNAS_NOTA}, fin_nfe_lancamentos(fin_entries(status))`).eq('restaurant_id', rid)
       .or(`and(emitida_em.gte.${from},emitida_em.lte.${to}),and(emitida_em.is.null,created_at.gte.${from},created_at.lt.${depois})`)
       .order('emitida_em', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }),
   )
   if (r.error) return { data: null, error: r.error }
   return {
-    data: (r.data ?? []).map(({ fin_nfe_lancamentos: l, ...n }) => ({ ...n, parcelas: Number(l?.[0]?.count ?? 0) })),
+    data: (r.data ?? []).map(({ fin_nfe_lancamentos: l, ...n }) => {
+      const statusLancamentos = (l ?? []).flatMap((x) => (x.fin_entries ? [x.fin_entries.status] : []))
+      return { ...n, parcelas: (l ?? []).length, statusLancamentos }
+    }),
     error: null,
   }
 }
