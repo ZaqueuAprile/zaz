@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { custoUnitarioBase, normalizar, precoPorFator, sugerirInsumo, sugerirLigacao, textoConta, unidadeBase } from './unidades'
+import { custoUnitarioBase, normalizar, precoPorFator, sugerirInsumo, sugerirLigacao, sugerirRevenda, textoConta, unidadeBase } from './unidades'
 
 describe('unidades', () => {
   it('unidade base de cada insumo', () => {
@@ -86,8 +86,54 @@ describe('sugerirLigacao', () => {
     expect(s.insumoId).toBeNull()
   })
 
-  it('nome do insumo novo sai da descrição sem o tamanho, com só a primeira letra maiúscula', () => {
-    expect(sugerirLigacao(item('AZEITE OLIVA EXT VIRG 5,05L LA PASTINA', 'UN', '15092000'), []).nomeNovo).toBe('Azeite oliva ext virg la pastina')
-    expect(sugerirLigacao(item('REFRIG COLA 12X350ML', 'FD', '22021000'), []).nomeNovo).toBe('Refrig cola')
+  it('nome do insumo novo é a descrição com só a primeira letra maiúscula, mantendo o tamanho (garrafas diferentes não se confundem)', () => {
+    expect(sugerirLigacao(item('AZEITE OLIVA EXT VIRG 5,05L LA PASTINA', 'UN', '15092000'), []).nomeNovo).toBe('Azeite oliva ext virg 5,05l la pastina')
+    expect(sugerirLigacao(item('CERVEJA HEINEKEN 600ML', 'UN', '22030000'), []).nomeNovo).toBe('Cerveja heineken 600ml')
+    expect(sugerirLigacao(item('CERVEJA HEINEKEN LN 330ML', 'UN', '22030000'), []).nomeNovo).toBe('Cerveja heineken ln 330ml')
+  })
+})
+
+describe('sugerirRevenda', () => {
+  const ins = (id: string, nome: string, unidade: 'kg' | 'L' | 'un', ativo = true) => ({ id, nome, unidade, ativo })
+  const INSUMOS = [
+    ins('h600', 'Cerveja heineken 600ml', 'L'),
+    ins('hln', 'Cerveja heineken ln 330ml', 'L'),
+    ins('cgas', 'Agua mineral com gas 500ml', 'un'),
+    ins('sgas', 'Agua mineral sem gas 500ml', 'un'),
+    ins('coz', 'Refrig coca cola zero lata', 'un'),
+    ins('miolo', 'Miolo selecao branco 750ml', 'L'),
+    ins('tom', 'Tomate b7', 'kg'),
+  ]
+
+  it('cerveja: casa pelo nome e pelo tamanho; insumo em L vira os mL da garrafa', () => {
+    expect(sugerirRevenda('Heineken 600ml', INSUMOS)).toEqual({ insumoId: 'h600', insumoNome: 'Cerveja heineken 600ml', quantidade: 600, unidadeBase: 'mL' })
+  })
+
+  it('água com gás e sem gás não se confundem; insumo em un vira 1 un', () => {
+    expect(sugerirRevenda('Água com gás', INSUMOS)).toMatchObject({ insumoId: 'cgas', quantidade: 1, unidadeBase: 'un' })
+    expect(sugerirRevenda('Água sem gás', INSUMOS)).toMatchObject({ insumoId: 'sgas' })
+  })
+
+  it('garrafa de vinho: sem tamanho no cardápio, usa o tamanho do nome do insumo', () => {
+    expect(sugerirRevenda('Miolo seleção branco', INSUMOS)).toMatchObject({ insumoId: 'miolo', quantidade: 750, unidadeBase: 'mL' })
+  })
+
+  it('toda palavra do cardápio precisa estar no insumo: "Coca cola normal" não vira a zero', () => {
+    expect(sugerirRevenda('Coca cola zero', INSUMOS)).toMatchObject({ insumoId: 'coz' })
+    expect(sugerirRevenda('Coca cola normal', INSUMOS)).toBeNull()
+  })
+
+  it('taça é dose, não garrafa: não sugere', () => {
+    expect(sugerirRevenda('Miolo seleção branco TAÇA', INSUMOS)).toBeNull()
+  })
+
+  it('empate entre dois insumos não sugere', () => {
+    expect(sugerirRevenda('Heineken', INSUMOS)).toBeNull()
+  })
+
+  it('ignora insumo inativo, em kg, ou em L sem tamanho conhecido', () => {
+    expect(sugerirRevenda('Tomate', INSUMOS)).toBeNull()
+    expect(sugerirRevenda('Heineken 600ml', [ins('h', 'Cerveja heineken 600ml', 'L', false)])).toBeNull()
+    expect(sugerirRevenda('Suco laranja', [ins('s', 'Suco laranja', 'L')])).toBeNull()
   })
 })

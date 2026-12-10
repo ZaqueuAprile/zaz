@@ -8,6 +8,7 @@ import {
 import { matriz, precoVigente, type Classe } from '../../fin/cardapio'
 import { hojeNoFuso, PADRAO_FUSO } from '../../fin/mes'
 import { formatBRL, formatPct, parseBRL } from '../../fin/money'
+import { sugerirRevenda } from '../../fin/unidades'
 
 interface Preco { since: string; price_cents: number; cost_cents: number | null }
 interface Item { id: string; name: string; category: string; active?: boolean; menu_item_prices: Preco[] | null }
@@ -153,6 +154,26 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
     } finally { setSalvandoFicha(false) }
   }
 
+  type Revenda = NonNullable<ReturnType<typeof sugerirRevenda>>
+  const linhaRevenda = (r: Revenda): LinhaReceita[] => [{ insumoId: r.insumoId, quantidade: r.quantidade, fatorCorrecao: 1, ordem: 0 }]
+  const textoRevenda = (r: Revenda) => `Revenda: ${r.quantidade} ${r.unidadeBase} de ${r.insumoNome}`
+
+  /** Grava a ficha de revenda (1 garrafa do insumo) de cada prato; uma falha não impede as demais. */
+  async function gravarRevendas(lista: [string, Revenda][]) {
+    if (salvandoFicha || lista.length === 0) return
+    setErro(null)
+    setSalvandoFicha(true)
+    let falhas = 0
+    try {
+      for (const [id, r] of lista) {
+        const res = await salvarLinhas(rid, { menuItemId: id }, linhaRevenda(r))
+        if (res.error) falhas++
+      }
+    } finally { setSalvandoFicha(false) }
+    if (falhas) setErro(`${falhas} ${falhas === 1 ? 'ficha de revenda não foi gravada' : 'fichas de revenda não foram gravadas'}. Tente de novo.`)
+    setRecarga((n) => n + 1)
+  }
+
   async function criarPrato() {
     if (!novo || salvandoFicha) return
     const nome = novo.nome.trim()
@@ -195,9 +216,26 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
     const ativos = carga.itens.filter((i) => i.active !== false)
     const cats = [...new Set(ativos.map((i) => i.category))].sort()
     const aItem = aberta ? carga.itens.find((i) => i.id === aberta.id) : null
+    // Revenda: só para prato ainda sem ficha, quando um único insumo bate com o nome.
+    const revendas = new Map<string, Revenda>()
+    if (ficha && !ficha.falhou) {
+      for (const i of ativos) {
+        if (custoPrato.has(i.id)) continue
+        const r = sugerirRevenda(i.name, ficha.insumos)
+        if (r) revendas.set(i.id, r)
+      }
+    }
     return (
       <section aria-label="Fichas técnicas">
         <h2>Fichas técnicas</h2>
+        {revendas.size > 0 && (
+          <div className="acoes">
+            <button type="button" className="btn" disabled={salvandoFicha} onClick={() => {
+              if (window.confirm(`Criar a ficha de revenda (1 garrafa/unidade do insumo) de ${revendas.size} ${revendas.size === 1 ? 'item' : 'itens'}? Dá para editar depois em Ficha técnica.`)) void gravarRevendas([...revendas])
+            }}>{`Aplicar revendas sugeridas (${revendas.size})`}</button>
+            <span className="muted">Água, refrigerante, cerveja e vinho em garrafa: o custo é o da compra na nota.</span>
+          </div>
+        )}
         {ficha?.falhou && <p className="erro" role="alert">Não foi possível carregar as fichas técnicas.</p>}
         {erro && <p className="erro" role="alert">{erro}</p>}
         {ativos.length === 0 && <p className="muted">Nenhum prato cadastrado ainda.</p>}
@@ -214,7 +252,15 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
                       <tr key={i.id}>
                         <td>{i.name}</td>
                         <td className="num">{vig?.cost_cents == null ? '—' : formatBRL(Number(vig.cost_cents))}</td>
-                        <td className="num">{ficha && !ficha.falhou ? celulaFicha(i.id, i.name, vig, i.menu_item_prices ?? []) : null}</td>
+                        <td className="num">
+                          {ficha && !ficha.falhou ? celulaFicha(i.id, i.name, vig, i.menu_item_prices ?? []) : null}
+                          {revendas.has(i.id) && (
+                            <div className="revenda">
+                              <span className="sugestao">{textoRevenda(revendas.get(i.id)!)}</span>
+                              <button type="button" className="btn-line" disabled={salvandoFicha} aria-label={`É revenda: ${i.name}`} onClick={() => void gravarRevendas([[i.id, revendas.get(i.id)!]])}>É revenda</button>
+                            </div>
+                          )}
+                        </td>
                         <td><button type="button" disabled={salvandoFicha} aria-label={`Ficha técnica de ${i.name}`} onClick={() => void abrirFicha(i.id)}>Ficha técnica</button></td>
                       </tr>
                     )

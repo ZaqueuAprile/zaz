@@ -96,10 +96,44 @@ export function sugerirLigacao<T extends { id: string; nome: string; unidade: Un
     certa = true
   }
 
-  const semTamanho = (tam ? descricao.replace(tam[0], ' ') : descricao).replace(/\s+/g, ' ').trim().toLowerCase()
-  const nomeNovo = semTamanho.charAt(0).toUpperCase() + semTamanho.slice(1)
+  // O tamanho fica no nome: "Heineken 600ml" e "Heineken ln 330ml" são insumos diferentes.
+  const texto = descricao.replace(/\s+/g, ' ').toLowerCase()
+  const nomeNovo = texto.charAt(0).toUpperCase() + texto.slice(1)
   const existente = sugerirInsumo(nomeNovo, insumos.filter((i) => i.unidade === unidade))
 
   if (ncm && !ehComida(ncm)) return { acao: 'ignorar', insumoId: null, nomeNovo, unidade, fator: certa ? fator : null, segura: true }
   return { acao: 'ligar', insumoId: existente?.id ?? null, nomeNovo, unidade, fator: certa ? fator : null, segura: certa && !!ncm }
+}
+
+const PALAVRA_VAZIA = new Set(['de', 'da', 'do', 'das', 'dos', 'e', 'a', 'o'])
+const VOLUME = /(\d+(?:[.,]\d+)?)\s*(ML|L)(?![A-Z])/i
+
+function mlDe(texto: string): number | null {
+  const m = VOLUME.exec(texto)
+  if (!m) return null
+  const v = Number(m[1].replace(',', '.'))
+  return Math.round(m[2].toUpperCase() === 'L' ? v * 1000 : v)
+}
+
+/**
+ * Item de cardápio que é revenda (água, refrigerante, cerveja, vinho em garrafa): a ficha é 1 garrafa do insumo.
+ * Só sugere quando um único insumo ativo (un ou L) tem todas as palavras do nome do cardápio; taça/dose não é garrafa.
+ */
+export function sugerirRevenda<T extends { id: string; nome: string; unidade: UnidadeInsumo; ativo: boolean }>(
+  nome: string,
+  insumos: T[],
+): { insumoId: string; insumoNome: string; quantidade: number; unidadeBase: UnidadeBase } | null {
+  const palavras = (t: string) => normalizar(t).split(' ').filter((p) => p && !PALAVRA_VAZIA.has(p))
+  const doItem = palavras(nome)
+  if (doItem.length === 0 || doItem.includes('taca') || doItem.includes('dose')) return null
+  const candidatos = insumos.filter((i) => {
+    if (!i.ativo || i.unidade === 'kg') return false
+    const doInsumo = new Set(palavras(i.nome))
+    return doItem.every((p) => doInsumo.has(p))
+  })
+  if (candidatos.length !== 1) return null
+  const i = candidatos[0]
+  if (i.unidade === 'un') return { insumoId: i.id, insumoNome: i.nome, quantidade: 1, unidadeBase: 'un' }
+  const ml = mlDe(nome) ?? mlDe(i.nome)
+  return ml ? { insumoId: i.id, insumoNome: i.nome, quantidade: ml, unidadeBase: 'mL' } : null
 }

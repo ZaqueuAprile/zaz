@@ -12,7 +12,9 @@ const h = vi.hoisted(() => ({
   insert: vi.fn(),
   insertErro: false,
   semPreco: false,
+  insumos: [] as Record<string, unknown>[],
 }))
+const FARINHA = { id: 'i1', nome: 'Farinha', unidade: 'kg', ativo: true, precos: [{ desde: '2026-01-01', preco_cents: 500, origem: 'manual', nfe_item_id: null, fornecedor: null }] }
 
 const P = (price: number, cost: number | null) => [{ item_id: 'x', since: '2026-01-01', price_cents: price, cost_cents: cost }]
 const ITENS = [
@@ -44,7 +46,7 @@ vi.mock('../../lib/supabase', () => ({ getSupabase: () => ({ from: (t: string) =
 vi.mock('../../fin/apiFicha', async (orig) => ({
   ...(await orig<typeof import('../../fin/apiFicha')>()),
   custos: async () => (h.custosErro ? { data: null, error: { message: 'x' } } : { data: h.custos, error: null }),
-  insumos: async () => ({ data: [{ id: 'i1', nome: 'Farinha', unidade: 'kg', ativo: true, precos: [{ desde: '2026-01-01', preco_cents: 500, origem: 'manual', nfe_item_id: null, fornecedor: null }] }], error: null }),
+  insumos: async () => ({ data: h.insumos, error: null }),
   preparos: async () => ({ data: [], error: null }),
   linhas: async () => ({ data: [{ insumoId: 'i1', quantidade: 100, fatorCorrecao: 1, ordem: 0 }], error: null }),
   salvarLinhas: (...a: unknown[]) => { h.salvarLinhas(...a); return Promise.resolve({ data: null, error: null }) },
@@ -60,6 +62,7 @@ beforeEach(() => {
   h.erro = false
   h.insertErro = false
   h.custosErro = false
+  h.insumos = [FARINHA]
   h.custos = [
     { tipo: 'prato', id: 'a', nome: 'Estrela1', custo: 1120, completo: true, faltando: null },
     { tipo: 'prato', id: 'b', nome: 'Burro1', custo: 1500, completo: false, faltando: ['Sal'] },
@@ -307,5 +310,46 @@ describe('Cardapio', () => {
       expect(screen.queryByRole('button', { name: 'Novo prato' })).toBeNull()
       expect(screen.queryByText('sem ficha')).toBeNull()
     })
+  })
+})
+
+describe('Cardapio — revenda', () => {
+  const SUCO = { id: 's1', nome: 'Suco garrafa 300ml', unidade: 'un', ativo: true, precos: [] }
+  const ESTRELA = { id: 'e1', nome: 'Estrela1 garrafa', unidade: 'un', ativo: true, precos: [] }
+
+  it('prato sem ficha que bate com um insumo mostra a revenda e grava 1 un ao confirmar', async () => {
+    h.insumos = [FARINHA, SUCO]
+    render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+    const fichas = within(await screen.findByRole('region', { name: 'Fichas técnicas' }))
+    expect(await fichas.findByText('Revenda: 1 un de Suco garrafa 300ml')).toBeTruthy()
+    fireEvent.click(fichas.getByRole('button', { name: 'É revenda: Suco' }))
+    await waitFor(() => expect(h.salvarLinhas).toHaveBeenCalledWith('r1', { menuItemId: 'f' }, [{ insumoId: 's1', quantidade: 1, fatorCorrecao: 1, ordem: 0 }]))
+  })
+
+  it('prato que já tem ficha não recebe sugestão de revenda', async () => {
+    h.insumos = [FARINHA, ESTRELA]
+    render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+    const fichas = within(await screen.findByRole('region', { name: 'Fichas técnicas' }))
+    await fichas.findAllByText('sem ficha')
+    expect(fichas.queryByRole('button', { name: 'É revenda: Estrela1' })).toBeNull()
+  })
+
+  it('Aplicar revendas sugeridas grava todas de uma vez, com confirmação', async () => {
+    const confirmar = vi.fn(() => true)
+    vi.stubGlobal('confirm', confirmar)
+    h.insumos = [FARINHA, SUCO]
+    render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+    const fichas = within(await screen.findByRole('region', { name: 'Fichas técnicas' }))
+    fireEvent.click(await fichas.findByRole('button', { name: 'Aplicar revendas sugeridas (1)' }))
+    await waitFor(() => expect(h.salvarLinhas).toHaveBeenCalledWith('r1', { menuItemId: 'f' }, [{ insumoId: 's1', quantidade: 1, fatorCorrecao: 1, ordem: 0 }]))
+    expect(confirmar).toHaveBeenCalledTimes(1)
+    vi.unstubAllGlobals()
+  })
+
+  it('sem sugestão de revenda, o botão do lote não aparece', async () => {
+    render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
+    const fichas = within(await screen.findByRole('region', { name: 'Fichas técnicas' }))
+    await fichas.findAllByText('sem ficha')
+    expect(fichas.queryByRole('button', { name: /Aplicar revendas/ })).toBeNull()
   })
 })
