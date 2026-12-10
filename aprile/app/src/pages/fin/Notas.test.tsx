@@ -147,7 +147,7 @@ describe('Notas', () => {
   })
 
   it('abre o detalhe com itens e lançamentos ligados', async () => {
-    h.itens = [{ id: 'i1', n: 1, descricao: 'Robalo', unidade: 'KG', quantidade: '12.5', valor_cents: 100000 }]
+    h.itens = [{ id: 'i1', n: 1, codigo: 'P-77', descricao: 'Robalo', unidade: 'KG', quantidade: '12.5', valor_unit_cents: 8000, valor_cents: 100000 }]
     h.links = [{ parcela: 1, entry_id: 'e1' }, { parcela: 2, entry_id: 'e2' }]
     h.entradas = [
       { id: 'e1', description: 'NF 1234 — Peixaria Mar (1/2)', amount_cents: 75000, due_on: '2026-12-20', status: 'a_conferir' },
@@ -157,7 +157,8 @@ describe('Notas', () => {
     fireEvent.click(await screen.findByRole('button', { name: /Peixaria Mar/ }))
     const itens = await screen.findByRole('region', { name: 'Itens' })
     expect(itens.textContent).toContain('Robalo')
-    expect(itens.textContent).toContain('12,5 KG')
+    const linha = within(itens).getByText('Robalo').closest('tr') as HTMLElement
+    expect([...linha.querySelectorAll('td')].map((td) => td.textContent)).toEqual(['Robalocód. P-77', '12,5', 'KG', 'R$ 80,00', 'R$ 1.000,00'])
     expect(itens.textContent).toContain('R$ 1.000,00')
     const lanc = screen.getByRole('region', { name: 'Lançamentos' })
     expect(lanc.textContent).toContain('NF 1234 — Peixaria Mar (1/2)')

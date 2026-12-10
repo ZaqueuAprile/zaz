@@ -11,6 +11,8 @@ const h = vi.hoisted(() => ({
   originaisErro: false,
   links: [] as Array<Record<string, unknown>>,
   alertas: [] as Array<Record<string, unknown>>,
+  itensNota: [] as Array<Record<string, unknown>>,
+  itensErro: false,
   rpc: vi.fn(),
   signed: vi.fn(),
 }))
@@ -36,6 +38,7 @@ function builder(t: string) {
     else if (t === 'fin_bot_messages') r = { data: h.mensagens, error: null }
     else if (t === 'fin_nfe_lancamentos') r = { data: h.links, error: null }
     else if (t === 'fin_nfe') r = { data: h.alertas, error: null }
+    else if (t === 'fin_nfe_itens') r = h.itensErro ? { data: null, error: { message: 'x' } } : { data: h.itensNota, error: null }
     return Promise.resolve(r).then(res, rej)
   }
   return b
@@ -74,6 +77,8 @@ beforeEach(() => {
   h.originaisErro = false
   h.links = []
   h.alertas = []
+  h.itensNota = []
+  h.itensErro = false
   h.mensagens = [MSG]
   h.updates = []
   h.inserts = []
@@ -217,6 +222,38 @@ describe('Conferir', () => {
     expect(a.getAttribute('href')).toBe('#/financeiro/notas/n9')
     expect(screen.queryByAltText('Comprovante')).toBeNull()
     expect(h.signed).not.toHaveBeenCalled()
+  })
+
+  it('lançamento da SEFAZ mostra os itens da nota para aprovar', async () => {
+    h.fila = [{ ...ENTRADA, origin: 'sefaz', receipt_path: 'r1/nfe/chave.xml', description: 'NF 1234 — Peixaria Mar' }]
+    h.mensagens = []
+    h.links = [{ entry_id: 'e1', nfe_id: 'n9', fin_nfe: { numero: '1234', emitente_nome: 'Peixaria Mar', valor_cents: 103500 } }]
+    h.itensNota = [
+      { id: 'i1', nfe_id: 'n9', n: 1, codigo: 'P-77', descricao: 'Robalo', unidade: 'KG', quantidade: '12.5', valor_unit_cents: 8000, valor_cents: 100000 },
+      { id: 'i2', nfe_id: 'n9', n: 2, codigo: null, descricao: 'Gelo', unidade: 'SC', quantidade: '2', valor_unit_cents: 1000, valor_cents: 2000 },
+    ]
+    abrir()
+    const itens = await screen.findByRole('region', { name: 'Itens da nota' })
+    const linhas = [...itens.querySelectorAll('tbody tr')].map((tr) => [...tr.querySelectorAll('td')].map((td) => td.textContent))
+    expect(linhas).toEqual([
+      ['Robalocód. P-77', '12,5', 'KG', 'R$ 80,00', 'R$ 1.000,00'],
+      ['Gelo', '2', 'SC', 'R$ 10,00', 'R$ 20,00'],
+    ])
+    expect(itens.textContent).toContain('2 itens')
+    expect(itens.textContent).toContain('R$ 1.020,00')
+    expect(itens.textContent).toContain('Total da nota (com frete, impostos e descontos)')
+    expect(itens.textContent).toContain('R$ 1.035,00')
+    expect(screen.getByText(/total R\$ 1\.035,00/)).toBeTruthy()
+  })
+
+  it('falha ao carregar os itens não derruba a fila', async () => {
+    h.fila = [{ ...ENTRADA, origin: 'sefaz', receipt_path: 'r1/nfe/chave.xml', description: 'NF 1234 — Peixaria Mar' }]
+    h.mensagens = []
+    h.links = [{ entry_id: 'e1', nfe_id: 'n9', fin_nfe: { numero: '1234', emitente_nome: 'Peixaria Mar' } }]
+    h.itensErro = true
+    abrir()
+    expect(await screen.findByText('Não foi possível carregar os itens da nota.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Aprovar' })).toBeTruthy()
   })
 
   it('lançamento da SEFAZ parecido com outro mostra "Parece repetido de …"', async () => {

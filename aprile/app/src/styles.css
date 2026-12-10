@@ -197,3 +197,5 @@ input,select{padding:10px 12px;border:1px solid var(--line);border-radius:8px;ba
 .matriz-2x2 ul,.matriz-sem-custo ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 6px}
 .matriz-2x2 li,.matriz-sem-custo li{font-size:13px;background:var(--sand);border-radius:999px;padding:2px 8px;overflow-wrap:anywhere}
 @media (max-width:420px){.matriz-2x2{grid-template-columns:minmax(0,1fr)}}
+.itens-nota tfoot td{font-weight:600;border-bottom:0}
+.itens-nota tfoot td.muted{font-weight:400}

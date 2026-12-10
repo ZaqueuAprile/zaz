@@ -29,6 +29,8 @@ export interface ItemNota {
   unidade: string | null
   quantidade: number | string | null
   valor_cents: number | null
+  codigo?: string | null
+  valor_unit_cents?: number | null
 }
 
 export interface LancamentoDaNota {
@@ -59,10 +61,13 @@ export interface DadosCertificado { cnpj: string; titular: string; validoAte: st
 
 export interface LigacaoNota {
   entry_id: string; nfe_id: string; numero: string | null; emitente_nome: string | null
+  /** Valor total da nota (todas as parcelas). */
+  valor_cents?: number | null
   /** Lançamento parecido que já existia quando a nota foi lançada ("Parece repetido de …"). */
   duplicate_of: string | null
 }
 
+const COLUNAS_ITEM = 'id, nfe_id, n, codigo, descricao, unidade, quantidade, valor_unit_cents, valor_cents'
 const COLUNAS_NOTA = 'id, restaurant_id, chave, numero, emitida_em, emitente_nome, valor_cents, situacao, motivo, origem, alerta_dispensado, created_at'
 export const MAX_XMLS = 50
 export const MSG_MUITOS_ARQUIVOS = `No máximo ${MAX_XMLS} arquivos por vez.`
@@ -89,7 +94,7 @@ export async function nota(id: string): Promise<Resposta<NotaDetalhe>> {
   const n = await com<Nota>((sb) => sb.from('fin_nfe').select(COLUNAS_NOTA).eq('id', id).maybeSingle())
   if (n.error || !n.data) return { data: null, error: n.error ?? { message: 'nao_encontrada' } }
   const [it, lig] = await Promise.all([
-    com<ItemNota[]>((sb) => sb.from('fin_nfe_itens').select('id, n, descricao, unidade, quantidade, valor_cents').eq('nfe_id', id).order('n')),
+    com<ItemNota[]>((sb) => sb.from('fin_nfe_itens').select(COLUNAS_ITEM).eq('nfe_id', id).order('n')),
     com<Array<{ parcela: number; entry_id: string }>>((sb) => sb.from('fin_nfe_lancamentos').select('parcela, entry_id').eq('nfe_id', id).order('parcela')),
   ])
   if (it.error || lig.error) return { data: null, error: it.error ?? lig.error }
@@ -115,21 +120,30 @@ export const dispensarAlerta = (id: string) => com((sb) => sb.rpc('fin_nfe_dismi
 
 /** Nota de origem de cada lançamento (para o "Ver nota" da Conferir). */
 export async function notasDosLancamentos(ids: string[]): Promise<Resposta<LigacaoNota[]>> {
-  type Linha = { numero: string | null; emitente_nome: string | null }
+  type Linha = { numero: string | null; emitente_nome: string | null; valor_cents: number | null }
   const r = await com<Array<{ entry_id: string; nfe_id: string; duplicate_of: string | null; fin_nfe: Linha | Linha[] | null }>>((sb) =>
-    sb.from('fin_nfe_lancamentos').select('entry_id, nfe_id, duplicate_of, fin_nfe(numero, emitente_nome)').in('entry_id', ids),
+    sb.from('fin_nfe_lancamentos').select('entry_id, nfe_id, duplicate_of, fin_nfe(numero, emitente_nome, valor_cents)').in('entry_id', ids),
   )
   if (r.error) return { data: null, error: r.error }
   return {
     data: (r.data ?? []).map((l) => {
       const n = Array.isArray(l.fin_nfe) ? l.fin_nfe[0] : l.fin_nfe
       return {
-        entry_id: l.entry_id, nfe_id: l.nfe_id, numero: n?.numero ?? null, emitente_nome: n?.emitente_nome ?? null,
+        entry_id: l.entry_id, nfe_id: l.nfe_id, numero: n?.numero ?? null, emitente_nome: n?.emitente_nome ?? null, valor_cents: n?.valor_cents ?? null,
         duplicate_of: l.duplicate_of ?? null,
       }
     }),
     error: null,
   }
+}
+
+/** Itens de várias notas de uma vez (para mostrar na Conferir), agrupados pela nota. */
+export async function itensDasNotas(nfeIds: string[]): Promise<Resposta<Map<string, ItemNota[]>>> {
+  const r = await com<Array<ItemNota & { nfe_id: string }>>((sb) => sb.from('fin_nfe_itens').select(COLUNAS_ITEM).in('nfe_id', nfeIds).order('n'))
+  if (r.error) return { data: null, error: r.error }
+  const m = new Map<string, ItemNota[]>()
+  for (const i of r.data ?? []) m.set(i.nfe_id, [...(m.get(i.nfe_id) ?? []), i])
+  return { data: m, error: null }
 }
 
 export const cnpjDoRestaurante = (rid: string) =>
