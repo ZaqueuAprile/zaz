@@ -29,7 +29,7 @@ const pctFicha = (ficha: number, registrado: number) => {
   const p = Math.round(((ficha - registrado) / registrado) * 100)
   return `${p > 0 ? '+' : ''}${p}%`
 }
-const AVISO_SEM_VENDAS = 'Ainda não há vendas de produtos. Importar produtos do Saipos: em breve'
+const AVISO_SEM_VENDAS = 'Ainda não há vendas de produtos. Importe "Itens vendidos" em Vendas → Importar do Saipos.'
 const periodoRotulo = (p: string) => {
   const [a, b] = p.split('|')
   const f = (d: string) => `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}`
@@ -273,7 +273,6 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
                 {categorias.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
             </label>
-            <button type="button" disabled>Importar produtos do Saipos: em breve</button>
           </div>
           <div className="matriz-2x2">
             {CLASSES.map((c) => (
@@ -283,7 +282,7 @@ export default function Cardapio({ rid, timezone = PADRAO_FUSO, admin }: { rid: 
               </section>
             ))}
           </div>
-          <section aria-label="Sem custo">
+          <section className="matriz-sem-custo" aria-label="Sem custo">
             <h2>Sem custo</h2>
             <p className="muted">Sem o custo não dá para classificar.</p>
             <ul>{visiveis.filter((l) => l.classe === 'sem_custo').map((l) => <li key={l.item.id}>{l.item.name}</li>)}</ul>

@@ -188,3 +188,12 @@ input,select{padding:10px 12px;border:1px solid var(--line);border-radius:8px;ba
 .nota-linha span:nth-child(4){grid-column:1 / 3}
 .nota-linha span:nth-child(6){grid-column:1 / -1}
 .notas-alertas{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+/* Cardápio: matriz de engenharia de cardápio */
+.cardapio{display:flex;flex-direction:column;gap:14px;min-width:0}
+.matriz-2x2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.matriz-2x2>section,.matriz-sem-custo{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px;min-width:0}
+.matriz-2x2 h2,.matriz-sem-custo h2{font-size:15px;margin:0 0 6px}
+.matriz-sem-custo .muted{margin:0 0 6px;font-size:13px}
+.matriz-2x2 ul,.matriz-sem-custo ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 6px}
+.matriz-2x2 li,.matriz-sem-custo li{font-size:13px;background:var(--sand);border-radius:999px;padding:2px 8px;overflow-wrap:anywhere}
+@media (max-width:420px){.matriz-2x2{grid-template-columns:minmax(0,1fr)}}
