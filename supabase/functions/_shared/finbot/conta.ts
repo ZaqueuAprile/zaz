@@ -50,6 +50,8 @@ export interface ContaBot {
   partner: boolean
   active: boolean
   level: 'conta' | 'folha'
+  /** Nome da folha; usado para achar a conta pelo NCM da nota (nfe/conta-ncm.ts). */
+  nome?: string
 }
 
 /** Sugere a folha pelo fornecedor e depois pela descrição; descarta o que o bot nunca pode usar. */

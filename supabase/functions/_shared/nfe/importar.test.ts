@@ -51,6 +51,26 @@ describe('importarDocumento', () => {
     expect(textoResultado(r)).toBe('Lançada (3 parcelas)')
   })
 
+  it('fornecedor novo: recomenda a conta pelo NCM dos itens (farinha → Estoque seco)', async () => {
+    store.contas = [
+      { id: 'c-seco', nome: 'Estoque seco', dreGroup: 'cmv_comida', partner: false, active: true, level: 'folha' },
+      { id: 'c-hf', nome: 'Hortifruti cozinha', dreGroup: 'cmv_comida', partner: false, active: true, level: 'folha' },
+    ]
+    const r = await importar(fx('pix-avista.xml'))
+    expect(r.status).toBe('lancada')
+    expect(store.lancamentos.map((l) => l.accountId)).toEqual(['c-seco'])
+  })
+
+  it('fornecedor conhecido (apelido) vence a recomendação pelo NCM', async () => {
+    store.contas = [
+      { id: 'c-seco', nome: 'Estoque seco', dreGroup: 'cmv_comida', partner: false, active: true, level: 'folha' },
+      { id: 'c-insumos', nome: 'Insumos', dreGroup: 'cmv_comida', partner: false, active: true, level: 'folha' },
+    ]
+    store.aliases.set('distribuidora teste ltda', 'c-insumos')
+    await importar(fx('pix-avista.xml'))
+    expect(store.lancamentos.map((l) => l.accountId)).toEqual(['c-insumos'])
+  })
+
   it('importar chama precosDosInsumos com o id da nota', async () => {
     const r = await importar(fx('com-duplicatas.xml'))
     expect(r.status).toBe('lancada')

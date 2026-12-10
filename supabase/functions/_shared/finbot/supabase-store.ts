@@ -25,7 +25,7 @@ export interface Classificacao {
 /** Contas, apelidos e histórico confirmado do restaurante, para sugerir a conta de um lançamento (usado pelo bot e pelas notas). */
 export async function carregarClassificacao(db: SupabaseClient, restaurantId: string): Promise<Classificacao> {
   const [contasRes, aliasRes, histRes] = await Promise.all([
-    db.from('fin_accounts').select('id, parent_id, level, dre_group, partner_kind, active').eq('restaurant_id', restaurantId),
+    db.from('fin_accounts').select('id, name, parent_id, level, dre_group, partner_kind, active').eq('restaurant_id', restaurantId),
     db.from('fin_aliases').select('text_norm, account_id').eq('restaurant_id', restaurantId),
     db.from('fin_entries').select('account_id, supplier, description').eq('restaurant_id', restaurantId)
       .eq('status', 'confirmado').not('account_id', 'is', null).order('created_at', { ascending: false }).limit(500),
@@ -34,7 +34,7 @@ export async function carregarClassificacao(db: SupabaseClient, restaurantId: st
   fail('classificacao apelidos', aliasRes.error)
   fail('classificacao histórico', histRes.error)
 
-  type Linha = { id: string; parent_id: string | null; level: 'conta' | 'folha'; dre_group: string; partner_kind: string | null; active: boolean }
+  type Linha = { id: string; name: string; parent_id: string | null; level: 'conta' | 'folha'; dre_group: string; partner_kind: string | null; active: boolean }
   const linhas = (contasRes.data ?? []) as Linha[]
   const porId = new Map(linhas.map((l) => [l.id, l]))
   // Espelha fin_is_partner_account: partner_kind ou grupo 'retirada' na folha ou na conta acima.
@@ -43,7 +43,7 @@ export async function carregarClassificacao(db: SupabaseClient, restaurantId: st
     return l.partner_kind !== null || pai?.partner_kind != null || l.dre_group === 'retirada' || pai?.dre_group === 'retirada'
   }
   const contas: ContaBot[] = linhas.map((l) => ({
-    id: l.id, dreGroup: l.dre_group, partner: ehSocio(l), active: l.active, level: l.level,
+    id: l.id, dreGroup: l.dre_group, partner: ehSocio(l), active: l.active, level: l.level, nome: l.name,
   }))
 
   const aliases = new Map<string, string>()

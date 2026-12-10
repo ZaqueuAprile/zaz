@@ -1,4 +1,5 @@
 // Importação idempotente de documentos de NF-e (spec: "A nota", "Da nota para lançamentos", "Cancelamento").
+import { contaPelosItens } from './conta-ncm.ts'
 import { sugerirContaBot } from '../finbot/conta.ts'
 import { parcelasDaNota } from './lancamentos.ts'
 import { codigoDeDado, ErroDocumento, type NfeStore } from './store.ts'
@@ -139,9 +140,10 @@ async function lancarNota(p: ParamsImportacao, nota: Nota): Promise<ResultadoImp
     }
 
     const { contas, aliases, historico } = await store.classificacao(restaurantId)
+    // Primeiro o que o restaurante já ensinou (apelido/histórico do fornecedor); depois o conteúdo da nota (NCM).
     const accountId = sugerirContaBot({
       fornecedor: nota.emitenteNome, descricao: `NF ${nota.numero} — ${nota.emitenteNome}`, kind: 'saida', aliases, historico, contas,
-    })
+    }) ?? contaPelosItens(nota.itens, contas)
     const ligadas = await store.parcelasLigadas(nfeId)
     const jaLigadas = new Set(ligadas.map((l) => l.parcela))
     const ignorar = ligadas.map((l) => l.entryId)
