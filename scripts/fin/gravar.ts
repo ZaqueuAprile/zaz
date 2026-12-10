@@ -46,6 +46,8 @@ export interface PlanoGravacao {
   mesesAlvo: string[]
   periodo: Periodo | null
   lidas: number
+  /** Linhas do livro deixadas de fora por caírem em mês resumido (o DRE da planilha já traz o mês inteiro). */
+  livroNoResumo: number
 }
 
 const SEM_CATEGORIA = 'Sem categoria'
@@ -84,7 +86,13 @@ export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; cont
     const v = letra ? ligacao.letras[letra.trim().toUpperCase()] : null
     return v && METODOS.includes(v) ? v : null
   }
+  const resumidos = new Set(ligacao.mesesResumidos)
+  let livroNoResumo = 0
   for (const it of dados.livro) {
+    if (it.data && resumidos.has(mesDe(it.data))) {
+      livroNoResumo++
+      continue
+    }
     const texto = (it.classificacao ?? '').trim()
     if (!texto) {
       pendencias.push({ aba: it.aba, linha: it.linha, motivo: 'Sem classificação', texto: it.descricao })
@@ -263,7 +271,7 @@ export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; cont
   return {
     entries, vendas, recorrentes, meses, cardapio, aliases, socios: [...socios].sort((a, b) => a.localeCompare(b)), pendencias,
     abaMapa: ligacao.abas.mapa ?? 'mapa', mesesAlvo: [...mesesAlvo].sort(), periodo,
-    lidas: dados.livro.length + lidasDre + lidasConsumo + porDia.size,
+    lidas: dados.livro.length + lidasDre + lidasConsumo + porDia.size, livroNoResumo,
   }
 }
 

@@ -129,6 +129,27 @@ describe('planejar', () => {
     expect(p.vendas).toEqual([{ day: '2026-02-03', amount_cents: 900000 }])
   })
 
+  it('mês marcado como resumido usa só o DRE: as linhas do livro naquele mês não são somadas de novo', () => {
+    const dados: DadosPlanilha = {
+      ...dadosVazios(),
+      livro: [linha(4, 'Insumos', { data: '2026-06-10' }), linha(5, 'Insumos', { data: '2026-07-03', pagoEm: '2026-07-03' })],
+      dre: [
+        { month: '2026-06-01', linhas: [{ rotulo: 'Aluguel', linha: 9, cents: 200000 }] },
+        { month: '2026-07-01', linhas: [{ rotulo: 'Aluguel', linha: 9, cents: 200000 }] },
+      ],
+    }
+    const l = ligacaoDe(dados, (x) => {
+      mapeia(x, 'Insumos', 'Insumos')
+      x.mesesResumidos = ['2026-06-01']
+    })
+    const p = planejar({ dados, ligacao: l, contas })
+    expect(p.entries.map((e) => [e.competence_on, e.account_id])).toEqual([
+      ['2026-07-03', idFolha('Insumos')],
+      ['2026-06-30', idFolha('Aluguel')],
+    ])
+    expect(p.livroNoResumo).toBe(1)
+  })
+
   it('pendências do consumo levam a linha da planilha', () => {
     const dados: DadosPlanilha = {
       ...dadosVazios(),
