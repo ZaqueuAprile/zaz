@@ -18,7 +18,9 @@ export interface EntryPlano {
   /** Nome do sócio (vira partner_id na gravação); só em folha de sócio. */
   socio: string | null
   competence_on: string
-  paid_on: string
+  /** null = conta a pagar (vence em due_on). */
+  paid_on: string | null
+  due_on?: string | null
   payment_method: string | null
 }
 
@@ -59,8 +61,14 @@ function proximoMes(dia: string): string {
   return m === 12 ? `${y + 1}-01-01` : `${y}-${String(m + 1).padStart(2, '0')}-01`
 }
 
-export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; contas: Conta[] }): PlanoGravacao {
+/** Hoje no fuso do Brasil ('2026-12-10'). */
+export function hojeBrasil(agora = new Date()): string {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(agora)
+}
+
+export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; contas: Conta[]; hoje?: string }): PlanoGravacao {
   const { dados, ligacao, contas } = entrada
+  const hoje = entrada.hoje ?? hojeBrasil()
   const folhas = folhasDoPlano(contas)
   const porNome = new Map(folhas.map((f) => [norm(f.name), f]))
   const porKind = (k: string): FolhaPlano | undefined => folhas.find((f) => f.ownPartnerKind === k)
@@ -138,9 +146,12 @@ export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; cont
         pendencias.push({ aba: it.aba, linha: it.linha, motivo: 'Sócio não definido', texto })
         continue
       }
+      // Pagamento agendado (data depois de hoje): entra como conta a pagar, vencendo nessa data.
+      const pago = it.pagoEm ?? it.data
+      const futuro = pago > hoje
       nova({
         kind, amount_cents: valor, description: it.descricao, account_id: destino.id, socio: destino.partnerKind ? socio : null,
-        competence_on: it.data, paid_on: it.pagoEm ?? it.data, payment_method: metodo(it.letraForma),
+        competence_on: it.data, paid_on: futuro ? null : pago, due_on: futuro ? pago : null, payment_method: metodo(it.letraForma),
       })
     }
   }
@@ -194,6 +205,10 @@ export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; cont
         pendencias.push({ aba: c.aba, linha: it.linha, motivo: 'Valor zero ou negativo', texto: it.day })
         continue
       }
+      if (it.day > hoje) {
+        pendencias.push({ aba: c.aba, linha: it.linha, motivo: 'Consumo com data futura', texto: it.day })
+        continue
+      }
       nova({
         kind: 'saida', amount_cents: it.cents, description: it.obs ?? 'Consumo', account_id: consumo.id, socio,
         competence_on: it.day, paid_on: it.day, payment_method: null,
@@ -204,6 +219,13 @@ export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; cont
   // ---- vendas (todas do mapa) e meses ----
   const porDia = new Map<string, number>()
   for (const m of dados.mapa) for (const d of m.dias) porDia.set(d.day, (porDia.get(d.day) ?? 0) + d.cents)
+  for (const [day, c] of [...porDia]) {
+    // Dia ainda não aconteceu, ou com R$ 1,00 de marcador: não é venda.
+    const motivo = day > hoje ? 'Venda em dia futuro' : c > 0 && c <= 100 ? 'Venda de R$ 1,00 ou menos (marcador)' : null
+    if (!motivo) continue
+    pendencias.push({ aba: ligacao.abas.mapa ?? 'mapa', linha: 0, motivo, texto: day })
+    porDia.delete(day)
+  }
   const vendas = [...porDia.entries()].filter(([, c]) => c > 0).sort((a, b) => a[0].localeCompare(b[0])).map(([day, amount_cents]) => ({ day, amount_cents }))
   const meses = dados.mapa
     .filter((m) => m.pedidos !== null || m.ticket !== null)
@@ -212,7 +234,6 @@ export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; cont
   // ---- período e recorrências ----
   const datas = [...entries.map((e) => e.competence_on), ...vendas.map((v) => v.day)].sort()
   const periodo = datas.length ? { inicio: datas[0], fim: datas[datas.length - 1] } : null
-  const hoje = new Date().toISOString().slice(0, 10)
   const comecaEm = proximoMes(periodo?.fim ?? hoje)
   const fixos = new Map(ligacao.custoFixo.map((x) => [chaveTexto(x.descricao), x]))
   const recorrentes: PlanoGravacao['recorrentes'] = []
@@ -465,7 +486,7 @@ export async function gravar(
   // 5. Lançamentos, vendas, recorrências, meses.
   await emLotes('fin_entries', plano.entries.map((e) => ({
     restaurant_id: restaurantId, kind: e.kind, amount_cents: e.amount_cents, description: e.description, account_id: e.account_id,
-    partner_id: e.socio ? (socioId.get(norm(e.socio)) ?? null) : null, competence_on: e.competence_on, paid_on: e.paid_on,
+    partner_id: e.socio ? (socioId.get(norm(e.socio)) ?? null) : null, competence_on: e.competence_on, paid_on: e.paid_on, due_on: e.due_on ?? null,
     payment_method: e.payment_method, status: 'confirmado', origin: 'importacao', import_id: importId,
   })), (l) => db.from('fin_entries').insert(l))
 
