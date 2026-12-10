@@ -204,6 +204,7 @@ export default function Vendas({ rid, timezone = PADRAO_FUSO, admin = false, nom
         </div>
       </form>
 
+      <section className="bloco">
       <h2>Dias do mês</h2>
       {falhouLista && <p className="erro" role="alert">Não foi possível carregar as vendas do mês.</p>}
       {!falhouLista && dias.length === 0 && <p className="muted">Nenhuma venda lançada neste mês.</p>}
@@ -224,6 +225,7 @@ export default function Vendas({ rid, timezone = PADRAO_FUSO, admin = false, nom
           </table>
         </div>
       )}
+      </section>
     </div>
   )
 }

@@ -150,9 +150,9 @@ input,select{padding:10px 12px;border:1px solid var(--line);border-radius:8px;ba
 .dre-cab{display:none}
 .dre-estado{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .dre-tabela th,.dre-tabela td{white-space:nowrap}
-.dre-tabela .dre-c1{white-space:normal;min-width:130px;max-width:130px;position:sticky;left:0;background:var(--bg);z-index:1;text-align:left}
-.dre-tabela .dre-c2{min-width:96px;position:sticky;left:130px;background:var(--bg);z-index:1}
-.dre-tabela .dre-c3{min-width:62px;position:sticky;left:226px;background:var(--bg);z-index:1;border-right:1px solid var(--line)}
+.dre-tabela .dre-c1{white-space:normal;min-width:130px;max-width:130px;position:sticky;left:0;background:var(--panel);z-index:1;text-align:left}
+.dre-tabela .dre-c2{min-width:96px;position:sticky;left:130px;background:var(--panel);z-index:1}
+.dre-tabela .dre-c3{min-width:62px;position:sticky;left:226px;background:var(--panel);z-index:1;border-right:1px solid var(--line)}
 .dre-tabela .dre-comp{min-width:112px;white-space:normal}
 .dre-total th,.dre-total td{font-weight:700}
 .dre-exp{width:20px;height:20px;margin-right:4px;border:1px solid var(--line);border-radius:4px;line-height:1;font-size:14px;background:#fff}
@@ -175,7 +175,7 @@ input,select{padding:10px 12px;border:1px solid var(--line);border-radius:8px;ba
   .tabela-rolagem{overflow:visible}
   .dre-tabela tr{break-inside:avoid}
 }
-.cfg-secao{margin-bottom:28px}
+.cfg-secao{margin:0}
 .cfg-lista{list-style:none;margin:8px 0;padding:0;display:flex;flex-direction:column;gap:8px}
 .cfg-lista li{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .cfg-lista li input{min-width:0;flex:1 1 140px}
@@ -197,3 +197,35 @@ input,select{padding:10px 12px;border:1px solid var(--line);border-radius:8px;ba
 .matriz-2x2 ul,.matriz-sem-custo ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:4px 6px}
 .matriz-2x2 li,.matriz-sem-custo li{font-size:13px;background:var(--sand);border-radius:999px;padding:2px 8px;overflow-wrap:anywhere}
 @media (max-width:420px){.matriz-2x2{grid-template-columns:minmax(0,1fr)}}
+.itens-nota tfoot td{font-weight:600;border-bottom:0}
+.itens-nota tfoot td.muted{font-weight:400}
+/* Financeiro: tudo em caixas (nada de texto solto) */
+.notas,.nota-detalhe,.fluxo,.socios,.configurar,.painel,.editor-receita{display:flex;flex-direction:column;gap:14px;min-width:0}
+.livro-filtros{background:var(--sand);border-radius:10px;padding:10px 12px;align-items:flex-end}
+.tabela-rolagem{background:var(--panel);border:1px solid var(--line);border-radius:12px}
+.tabela-rolagem .livro-tabela>:last-child>tr:last-child>*{border-bottom:0}
+.bloco,.fluxo>section,.nota-detalhe>section,.card-socio,.cfg-secao,.conferir-item,.dre .confirma,.vendas-form,.saipos{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px;display:flex;flex-direction:column;gap:10px;min-width:0}
+:is(.bloco,.fluxo>section,.nota-detalhe>section,.card-socio,.cfg-secao,.conferir-item,.vendas-form) .tabela-rolagem{border-radius:8px;background:var(--panel)}
+:is(.bloco,.fluxo>section,.nota-detalhe>section,.card-socio,.cfg-secao,.conferir-item) h2{font-family:var(--serif);font-size:18px;margin:0}
+:is(.bloco,.nota-detalhe>section,.cfg-secao,.conferir-item) h3{font-size:15px;margin:4px 0 0}
+.painel .bloco h2{margin-top:0}
+.vendas>h2,.conferir>h2{font-size:18px;margin-top:6px}
+.nota-detalhe>h2{font-size:20px}
+.nota-detalhe>button{align-self:flex-start}
+:is(.livro,.notas,.fluxo,.socios,.conferir,.vendas,.configurar,.cardapio,.painel,.bloco)>p.muted{background:var(--panel);border:1px dashed var(--line);border-radius:10px;padding:12px 14px}
+:is(.livro,.notas,.fluxo,.socios,.conferir,.vendas,.configurar,.painel)>p.erro{background:#fbeceb;border:1px solid #f0c9c5;border-radius:10px;padding:12px 14px}
+.conferir-item .muted,.card-socio .muted{font-size:13px}
+.conferir-item>.acoes{border-top:1px solid var(--line);padding-top:10px;align-items:center}
+.socio-linhas{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:8px}
+.socio-linhas>div{background:var(--sand);border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:2px}
+.socio-linhas dt{font-size:12px;font-weight:600;color:var(--muted)}
+.socio-linhas dd{font-weight:600}
+.card-socio>button{align-self:flex-start}
+.cfg-metas{display:flex;flex-direction:column;gap:8px}
+.rec-busca{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:600;color:var(--muted)}
+.dre-estado:empty{display:none}
+@media print{.tabela-rolagem,.bloco,.dre .confirma{border:0;padding:0;background:none}}
+.fin-tabs~section button:not([class]){border:1px solid var(--line);background:#fff;border-radius:8px;padding:8px 14px;font-weight:600;font-size:14px}
+.fin-tabs~section button:not([class]):hover{background:var(--sand)}
+.fin-tabs~section button:not([class]):disabled{opacity:.6;cursor:not-allowed}
+.card-socio>p{font-size:15px}

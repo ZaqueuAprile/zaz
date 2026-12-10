@@ -6,6 +6,7 @@ import {
 import { formatBRL } from '../../fin/money'
 import { mesAtual, PADRAO_FUSO } from '../../fin/mes'
 import NotasAlertas, { MSG_ERRO_DISPENSAR } from './NotasAlertas'
+import ItensNota from '../../components/fin/ItensNota'
 
 export const MSG_SEM_CNPJ = 'Cadastre o CNPJ do restaurante em Configurar.'
 const SITUACAO: Record<SituacaoNota, string> = { lancada: 'Lançada', resumo: 'Aguardando XML', cancelada: 'Cancelada', recusada: 'Recusada' }
@@ -16,7 +17,6 @@ const dataBr = (d: string | null) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${
 const dinheiro = (c: number | null) => (c == null ? '—' : formatBRL(Number(c)))
 const ultimoDia = (mes: string) => new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).toISOString().slice(0, 10)
 const parcelas = (n: number | undefined) => (!n ? '' : n === 1 ? '1 parcela' : `${n} parcelas`)
-const quantidade = (q: number | string | null) => (q == null ? '' : Number(q).toLocaleString('pt-BR', { maximumFractionDigits: 4 }))
 
 function Detalhe({ id, onVoltar }: { id: string; onVoltar: () => void }) {
   const [d, setD] = useState<NotaDetalhe | null | 'erro'>(null)
@@ -38,17 +38,7 @@ function Detalhe({ id, onVoltar }: { id: string; onVoltar: () => void }) {
           <p className="muted">{`${dataBr(d.nota.emitida_em)} · ${dinheiro(d.nota.valor_cents)} · ${SITUACAO[d.nota.situacao]}${d.nota.motivo ? ` · ${d.nota.motivo}` : ''}`}</p>
           <section aria-label="Itens">
             <h3>Itens</h3>
-            {d.itens.length === 0 ? <p className="muted">Sem itens (a nota ainda é só um resumo).</p> : (
-              <ul className="cfg-lista">
-                {d.itens.map((i) => (
-                  <li key={i.id}>
-                    <span>{i.descricao}</span>
-                    <span className="muted">{`${quantidade(i.quantidade)} ${i.unidade ?? ''}`.trim()}</span>
-                    <span>{dinheiro(i.valor_cents)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
+            {d.itens.length === 0 ? <p className="muted">Sem itens (a nota ainda é só um resumo).</p> : <ItensNota itens={d.itens} totalNota={d.nota.valor_cents} />}
           </section>
           <section aria-label="Lançamentos">
             <h3>Lançamentos</h3>

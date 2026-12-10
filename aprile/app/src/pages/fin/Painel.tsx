@@ -134,6 +134,7 @@ export default function Painel({ rid, timezone = PADRAO_FUSO, semRetirada = fals
       {pronto?.falhou && <p className="erro" role="alert">Não foi possível carregar o painel.</p>}
       {pronto && calc && (
         <>
+          <section className="bloco">
           <h2>Mapa de faturamento</h2>
           <div className="tabela-rolagem">
             <table className="livro-tabela">
@@ -157,10 +158,14 @@ export default function Painel({ rid, timezone = PADRAO_FUSO, semRetirada = fals
               </tbody>
             </table>
           </div>
+          </section>
 
+          <section className="bloco">
           <h2>Faturamento por dia</h2>
           <Barras dados={barras} />
+          </section>
 
+          <section className="bloco">
           <h2>Indicadores</h2>
           <div className="ind-grade">
             {cartoes.map((c) => (
@@ -172,6 +177,7 @@ export default function Painel({ rid, timezone = PADRAO_FUSO, semRetirada = fals
               </div>
             ))}
           </div>
+          </section>
         </>
       )}
     </div>

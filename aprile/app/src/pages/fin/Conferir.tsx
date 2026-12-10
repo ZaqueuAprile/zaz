@@ -3,7 +3,8 @@ import {
   aprovarLancamento, descartarLancamento, dispensarMensagem, filaConferir, lancamentosPorId, mensagemErro, mensagensBot, mensagensDosLancamentos,
   urlComprovante, type Entrada, type MensagemBot,
 } from '../../fin/api'
-import { alertasCancelada, dispensarAlerta, notasDosLancamentos, type LigacaoNota, type Nota } from '../../fin/apiNfe'
+import { alertasCancelada, dispensarAlerta, itensDasNotas, notasDosLancamentos, type ItemNota, type LigacaoNota, type Nota } from '../../fin/apiNfe'
+import ItensNota from '../../components/fin/ItensNota'
 import { formatBRL } from '../../fin/money'
 import { PADRAO_FUSO } from '../../fin/mes'
 import Lancar from './Lancar'
@@ -59,6 +60,7 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
   const [erros, setErros] = useState<Record<string, string>>({})
   const [lancando, setLancando] = useState<string | null>(null)
   const [ligacoes, setLigacoes] = useState<Map<string, LigacaoNota>>(new Map())
+  const [itensNota, setItensNota] = useState<Map<string, ItemNota[]> | 'erro'>(new Map())
   const [alertas, setAlertas] = useState<Nota[]>([])
   const [erroAlerta, setErroAlerta] = useState('')
   const [versao, setVersao] = useState(0)
@@ -77,8 +79,10 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
       const [lig, al] = await Promise.all([idsSefaz.length ? notasDosLancamentos(idsSefaz) : null, alertasCancelada(rid)])
       const repetidos = [...(md?.data ?? []), ...(lig?.data ?? [])].map((x) => x.duplicate_of).filter((x): x is string => !!x)
       const ids = [...new Set(repetidos)]
-      const o = ids.length ? await lancamentosPorId(ids) : null
+      const nfeIds = [...new Set((lig?.data ?? []).map((l) => l.nfe_id))]
+      const [o, it] = await Promise.all([ids.length ? lancamentosPorId(ids) : null, nfeIds.length ? itensDasNotas(nfeIds) : null])
       if (!vivo) return
+      setItensNota(it?.error ? 'erro' : (it?.data ?? new Map()))
       setLigacoes(new Map((lig?.data ?? []).map((l) => [l.entry_id, l])))
       setAlertas(al.data ?? [])
       setDaFila(md?.data ?? [])
@@ -147,9 +151,16 @@ export default function Conferir({ rid, timezone = PADRAO_FUSO, userId, onMudou,
           <article key={e.id} className="conferir-item" aria-label={e.description || 'Lançamento'}>
             {e.origin === 'sefaz' ? (() => {
               const l = ligacoes.get(e.id)
-              return l
-                ? <p>{`Nota ${l.numero ?? 's/n'} de ${l.emitente_nome ?? e.supplier ?? 'fornecedor'}`} <a href={`#/financeiro/notas/${l.nfe_id}`}>Ver nota</a></p>
-                : <p className="muted">Nota fiscal da SEFAZ</p>
+              if (!l) return <p className="muted">Nota fiscal da SEFAZ</p>
+              const itens = itensNota === 'erro' ? null : itensNota.get(l.nfe_id)
+              return (
+                <>
+                  <p>{`Nota ${l.numero ?? 's/n'} de ${l.emitente_nome ?? e.supplier ?? 'fornecedor'}`}{l.valor_cents != null && ` · total ${formatBRL(Number(l.valor_cents))}`} <a href={`#/financeiro/notas/${l.nfe_id}`}>Ver nota</a></p>
+                  {itensNota === 'erro' ? <p className="muted">Não foi possível carregar os itens da nota.</p>
+                    : itens && itens.length > 0 ? <section aria-label="Itens da nota"><ItensNota itens={itens} totalNota={l.valor_cents} /></section>
+                    : <p className="muted">Nota sem itens (só o resumo da SEFAZ).</p>}
+                </>
+              )
             })() : e.receipt_path && <Miniatura path={e.receipt_path} />}
             {msg && <p className="muted">Enviado por {msg.sender_name || msg.sender_phone} em {quando(msg.created_at, timezone)}</p>}
             {repetidoDe && !orig && originaisFalhou && <p className="muted">Não foi possível checar repetidos.</p>}
