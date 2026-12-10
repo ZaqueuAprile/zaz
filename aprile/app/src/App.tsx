@@ -10,6 +10,7 @@ import logo from '../../logo.png'
 import Equipe from './pages/Equipe'
 import Financeiro from './pages/Financeiro'
 import Inicio from './pages/Inicio'
+import IndicadorSalvo from './components/IndicadorSalvo'
 import { useFinAcesso } from './fin/useFinAcesso'
 
 interface Rota { id: string; label: string; icon: string; acao?: Action }
@@ -92,6 +93,7 @@ function Casca({ rota, aba, params }: { rota: string; aba?: string; params: stri
           </select>
         )}
         {pagina}
+        <IndicadorSalvo />
       </main>
       <nav className="bottom" style={{ ['--n' as string]: visiveis.length + 1 }}>
         {visiveis.map((r) => (

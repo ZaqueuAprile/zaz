@@ -83,7 +83,7 @@ async function importar(db: SupabaseClient, v: Record<string, string | boolean |
   console.log(`  lançamentos: ${plano.entries.length}`)
   const vendasAGravar = plano.vendas.filter((x) => !digitados.dias.has(x.day)).length
   console.log(`  vendas diárias (do mapa): ${vendasAGravar}${vendasAGravar < plano.vendas.length ? ' (dias já digitados no Hub ficam de fora)' : ''}`)
-  console.log(`  meses resumidos: ${ligacao.mesesResumidos.length}`)
+  console.log(`  meses resumidos: ${ligacao.mesesResumidos.length}${plano.livroNoResumo ? ` (${plano.livroNoResumo} linhas do livro nesses meses ficam de fora: o DRE já traz o mês inteiro)` : ''}`)
   console.log(`  recorrências: ${plano.recorrentes.length}; meses com pedidos/ticket: ${plano.meses.length}`)
   console.log(`  cardápio: ${plano.cardapio ? `${plano.cardapio.pratos.length} pratos` : 'nada'}; sócios usados: ${plano.socios.join(', ') || '—'}`)
   console.log(`  apelidos a aprender: ${plano.aliases.length}`)
