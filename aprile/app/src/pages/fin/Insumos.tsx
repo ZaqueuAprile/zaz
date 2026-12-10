@@ -7,7 +7,7 @@ import {
 import type { ErroApi } from '../../fin/api'
 import { hojeNoFuso, PADRAO_FUSO } from '../../fin/mes'
 import { formatBRL, formatPct, parseBRL } from '../../fin/money'
-import { sugerirInsumo, textoConta, type UnidadeInsumo } from '../../fin/unidades'
+import { normalizar, sugerirLigacao, textoConta, type SugestaoLigacao, type UnidadeInsumo } from '../../fin/unidades'
 import EditorReceita from '../../components/fin/EditorReceita'
 
 interface Carga {
@@ -23,11 +23,6 @@ const unLigacao = (l: Ligacao) => l.unidade_nota || 'sem unidade'
 const rotuloLigacao = (l: Ligacao) => `${l.descricao || l.codigo} (${unLigacao(l)})`
 const fatorTexto = (f: number) => String(f).replace('.', ',')
 const num = (t: string) => Number(t.trim().replace(',', '.'))
-
-function unidadeDaNota(u: string | null): UnidadeInsumo | '' {
-  const x = (u ?? '').trim().toLowerCase()
-  return x === 'kg' ? 'kg' : x === 'l' ? 'L' : x === 'un' ? 'un' : ''
-}
 
 function Aviso({ aviso }: { aviso: { ok: boolean; texto: string } | null }) {
   if (!aviso) return null
@@ -170,9 +165,56 @@ function SecaoItens({ rid, itens, insumos, onAviso, onMudou }: Comum & { itens: 
   const nomeItem = (i: ItemSemInsumo) =>
     (repetidos.get(`${i.emitente_cnpj}|${i.codigo}`) ?? 0) > 1 ? `${i.descricao || i.codigo} (${normUn(i.unidade) || 'sem unidade'})` : i.descricao || i.codigo
 
+  const sugestoes = useMemo(() => new Map(itens.map((i) => [chaveItem(i), sugerirLigacao(i, ativos)])), [itens, ativos])
+  const seguras = itens.filter((i) => sugestoes.get(chaveItem(i))?.segura)
+
   function abrir(item: ItemSemInsumo) {
-    const sug = sugerirInsumo(item.descricao ?? '', ativos)
-    setAberto({ chave: chaveItem(item), insumo: sug?.id ?? '', nome: item.descricao ?? '', unidade: unidadeDaNota(item.unidade), fator: '' })
+    const sug = sugestoes.get(chaveItem(item)) ?? sugerirLigacao(item, ativos)
+    setAberto({
+      chave: chaveItem(item), insumo: sug.insumoId ?? NOVO, nome: sug.nomeNovo, unidade: sug.unidade,
+      fator: sug.fator === null ? '' : fatorTexto(sug.fator),
+    })
+  }
+
+  function textoSugestao(item: ItemSemInsumo, s: SugestaoLigacao): string {
+    if (s.acao === 'ignorar') return 'Sugestão: ignorar (não é comida nem bebida)'
+    const un = normUn(item.unidade) || 'un'
+    const existente = ativos.find((i) => i.id === s.insumoId)
+    if (s.fator === null) return `Sugestão: ${existente ? existente.nome : `${s.nomeNovo} em ${s.unidade}`} · confira quantas vêm em 1 ${un}`
+    return `Sugestão: ${existente ? existente.nome : `criar ${s.nomeNovo}`} · 1 ${un} = ${fatorTexto(s.fator)} ${s.unidade}`
+  }
+
+  /** Aplica as sugestões seguras: ignora o que não é ingrediente e liga o resto, criando cada insumo novo uma vez só. */
+  async function aplicarSeguras() {
+    if (ocupado || seguras.length === 0) return
+    if (!window.confirm(`Aplicar ${seguras.length} sugestões? Os itens de comida e bebida são ligados e os demais ignorados. Dá para desfazer em Ligações.`)) return
+    setOcupado(true)
+    let ok = 0
+    let falhas = 0
+    const criados = new Map<string, string>()
+    try {
+      for (const item of seguras) {
+        const s = sugestoes.get(chaveItem(item))!
+        let insumoId: string | null = null
+        if (s.acao === 'ligar') {
+          insumoId = s.insumoId
+          const chave = `${normalizar(s.nomeNovo)}|${s.unidade}`
+          if (!insumoId) insumoId = criados.get(chave) ?? null
+          if (!insumoId) {
+            const c = await salvarInsumo(rid, { nome: s.nomeNovo, unidade: s.unidade, ativo: true })
+            if (c.error || !c.data?.id) { falhas++; continue }
+            insumoId = c.data.id
+            criados.set(chave, insumoId)
+          }
+        }
+        const r = await ligarItem(rid, item.emitente_cnpj, item.codigo, item.unidade, insumoId, s.acao === 'ligar' ? s.fator : null)
+        if (r.error) falhas++
+        else ok++
+      }
+    } finally { setOcupado(false) }
+    const texto = `${ok} ${ok === 1 ? 'item resolvido' : 'itens resolvidos'}.${falhas ? ` ${falhas} não deram certo; confira um a um.` : ''}`
+    onAviso({ ok: falhas === 0, texto })
+    onMudou()
   }
 
   async function ignorar(item: ItemSemInsumo) {
@@ -214,6 +256,12 @@ function SecaoItens({ rid, itens, insumos, onAviso, onMudou }: Comum & { itens: 
     <section aria-label="Itens de notas sem insumo" className="cfg-secao">
       <h2>Itens de notas sem insumo</h2>
       {itens.length === 0 && <p className="muted">Nenhum item de nota sem insumo.</p>}
+      {seguras.length > 0 && (
+        <div className="acoes">
+          <button type="button" className="btn" disabled={ocupado} onClick={() => void aplicarSeguras()}>{`Aplicar sugestões seguras (${seguras.length})`}</button>
+          <span className="muted">Liga comida e bebida com a conversão certa e ignora o que não é ingrediente. O resto fica para você conferir.</span>
+        </div>
+      )}
       <ul className="cfg-lista">
         {itens.map((item) => {
           const nome = nomeItem(item)
@@ -226,6 +274,7 @@ function SecaoItens({ rid, itens, insumos, onAviso, onMudou }: Comum & { itens: 
             <li key={chaveItem(item)}>
               <strong>{nome}</strong>
               <span className="muted">{item.emitente_nome ?? item.emitente_cnpj} · {item.unidade ?? 'un'} · {formatBRL(item.valor_unit_cents)}</span>
+              {sugestoes.get(chaveItem(item)) && <span className="sugestao">{textoSugestao(item, sugestoes.get(chaveItem(item))!)}</span>}
               <button type="button" onClick={() => abrir(item)} aria-label={`Ligar ${nome}`}>Ligar</button>
               <button type="button" onClick={() => void ignorar(item)} aria-label={`Ignorar ${nome}`}>Ignorar</button>
               {sel && (

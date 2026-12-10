@@ -62,6 +62,8 @@ export interface ItemSemInsumo {
   unidade: string | null
   valor_unit_cents: number
   emitida_em: string | null
+  /** NCM do item na nota mais recente; usado para sugerir ligar (comida/bebida) ou ignorar. */
+  ncm?: string | null
 }
 
 /** Ligação feita (produto da nota + unidade da nota → insumo, ou ignorado quando `insumo_id` é nulo). */

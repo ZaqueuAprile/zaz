@@ -195,6 +195,64 @@ describe('Insumos', () => {
     expect(h.calls.find((c) => c[0] === 'fin_insumos' && c[1] === 'insert')![2]).toEqual({ restaurant_id: 'r1', nome: 'Manteiga', unidade: 'kg', ativo: true })
   })
 
+  describe('sugestões pela nota', () => {
+    const AZEITE = { emitente_cnpj: '222', emitente_nome: 'OESA', codigo: 'AZ', descricao: 'AZEITE OLIVA EXT VIRG 5,05L LA PASTINA', unidade: 'UN', valor_unit_cents: 39899, emitida_em: '2026-12-08', ncm: '15092000' }
+    const CALCA = { emitente_cnpj: '333', emitente_nome: 'MH Uniformes', codigo: 'CL', descricao: 'CALCA SARUEL VERDE', unidade: 'UN', valor_unit_cents: 154000, emitida_em: '2026-12-05', ncm: '61099000' }
+    const OVOS = { emitente_cnpj: '444', emitente_nome: 'Granja', codigo: 'OV', descricao: 'OVOS DE GALINHA', unidade: 'CT', valor_unit_cents: 5682, emitida_em: '2026-12-05', ncm: '04072100' }
+
+    it('Ligar já vem preenchido: insumo novo em L com fator 5,05 e a conta', async () => {
+      h.resp.itens = [AZEITE]
+      render(<Insumos rid="r1" timezone="America/Bahia" />)
+      const s = await secao('Itens de notas sem insumo')
+      const nome = AZEITE.descricao
+      fireEvent.click(await s.findByRole('button', { name: `Ligar ${nome}` }))
+      expect((screen.getByLabelText(`Insumo de ${nome}`) as HTMLSelectElement).value).toBe('__novo')
+      expect((screen.getByLabelText('Nome do novo insumo') as HTMLInputElement).value).toBe('Azeite oliva ext virg la pastina')
+      expect((screen.getByLabelText('Unidade do novo insumo') as HTMLSelectElement).value).toBe('L')
+      expect((screen.getByLabelText(`Fator de ${nome}`) as HTMLInputElement).value).toBe('5,05')
+      expect(screen.getByText('1 UN = 5,05 L → R$ 79,01 por L')).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Confirmar ligação' }))
+      await waitFor(() => expect(h.rpc).toHaveBeenCalledWith('fin_ligar_item', { rid: 'r1', p_cnpj: '222', p_codigo: 'AZ', p_unidade: 'UN', p_insumo: 'novo', p_fator: 5.05 }))
+    })
+
+    it('cada item mostra a sugestão antes de abrir', async () => {
+      h.resp.itens = [AZEITE, CALCA, OVOS]
+      render(<Insumos rid="r1" timezone="America/Bahia" />)
+      const s = await secao('Itens de notas sem insumo')
+      expect(await s.findByText('Sugestão: criar Azeite oliva ext virg la pastina · 1 UN = 5,05 L')).toBeTruthy()
+      expect(s.getByText('Sugestão: ignorar (não é comida nem bebida)')).toBeTruthy()
+      expect(s.getByText('Sugestão: Ovos de galinha em un · confira quantas vêm em 1 CT')).toBeTruthy()
+    })
+
+    it('Aplicar sugestões seguras liga e ignora de uma vez, sem mexer no que precisa conferir', async () => {
+      h.resp.itens = [AZEITE, CALCA, OVOS]
+      render(<Insumos rid="r1" timezone="America/Bahia" />)
+      const s = await secao('Itens de notas sem insumo')
+      fireEvent.click(await s.findByRole('button', { name: 'Aplicar sugestões seguras (2)' }))
+      await waitFor(() => expect(h.rpc).toHaveBeenCalledWith('fin_ligar_item', { rid: 'r1', p_cnpj: '333', p_codigo: 'CL', p_unidade: 'UN', p_insumo: null, p_fator: null }))
+      expect(confirmar).toHaveBeenCalledTimes(1)
+      expect(h.rpc).toHaveBeenCalledWith('fin_ligar_item', { rid: 'r1', p_cnpj: '222', p_codigo: 'AZ', p_unidade: 'UN', p_insumo: 'novo', p_fator: 5.05 })
+      expect(h.rpc.mock.calls.filter((c) => c[0] === 'fin_ligar_item' && (c[1] as { p_codigo: string }).p_codigo === 'OV')).toEqual([])
+      expect(h.calls.find((c) => c[0] === 'fin_insumos' && c[1] === 'insert')![2]).toEqual({ restaurant_id: 'r1', nome: 'Azeite oliva ext virg la pastina', unidade: 'L', ativo: true })
+      expect(await screen.findByText('2 itens resolvidos.')).toBeTruthy()
+    })
+
+    it('Aplicar sugestões cancelado não faz nada; sem sugestão segura o botão não aparece', async () => {
+      confirmar.mockReturnValue(false)
+      h.resp.itens = [AZEITE, OVOS]
+      render(<Insumos rid="r1" timezone="America/Bahia" />)
+      const s = await secao('Itens de notas sem insumo')
+      fireEvent.click(await s.findByRole('button', { name: 'Aplicar sugestões seguras (1)' }))
+      expect(h.rpc.mock.calls.filter((c) => c[0] === 'fin_ligar_item')).toEqual([])
+      cleanup()
+      h.resp.itens = [OVOS]
+      render(<Insumos rid="r1" timezone="America/Bahia" />)
+      const s2 = await secao('Itens de notas sem insumo')
+      await s2.findByText('OVOS DE GALINHA')
+      expect(s2.queryByRole('button', { name: /Aplicar sugestões/ })).toBeNull()
+    })
+  })
+
   it('fator vazio bloqueia o botão', async () => {
     render(<Insumos rid="r1" timezone="America/Bahia" />)
     const s = await secao('Itens de notas sem insumo')

@@ -401,10 +401,11 @@ describe('ficha técnica (banco)', () => {
       await nota('222', 2, [[1, 'CANC', 1]], 'cancelada')
       await nota('222', 2, [[1, 'ABACAXI', 1], [2, 'ZEBU', 1]])
       await nota('333', 2, [[1, 'DE_B', 1]], 'lancada', b)
+      await t.db.query(`update fin_nfe_itens set ncm = '07020000' where codigo = 'NOVO'`)
       await t.as(U.dona)
       const rows = (await t.db.query<Record<string, unknown>>(`select * from fin_itens_sem_insumo($1)`, [a])).rows
       expect(rows.map((r) => [r.emitente_cnpj, r.codigo])).toEqual([['111', 'NOVO'], ['222', 'ABACAXI'], ['222', 'ZEBU']])
-      expect(rows[0]).toMatchObject({ emitente_nome: 'Fornecedor 111', descricao: 'Produto NOVO', unidade: 'CX' })
+      expect(rows[0]).toMatchObject({ emitente_nome: 'Fornecedor 111', descricao: 'Produto NOVO', unidade: 'CX', ncm: '07020000' })
       expect(Number(rows[0].valor_unit_cents)).toBe(350)
       await t.as(U.gerente)
       expect((await t.db.query(`select * from fin_itens_sem_insumo($1)`, [a])).rows).toEqual([])
