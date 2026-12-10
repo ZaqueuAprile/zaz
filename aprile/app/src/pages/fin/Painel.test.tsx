@@ -14,6 +14,8 @@ const CONTAS = [
 const VENDAS = [
   { day: '2026-09-01', payment_method: 'pix', channel: 'salao', cents: 1000, orders: 0 },
   { day: '2026-09-02', payment_method: 'pix', channel: 'salao', cents: 2000, orders: 0 },
+  // Dia só com pedidos do Saipos (sem venda): conta como dia sem venda.
+  { day: '2026-09-03', payment_method: 'nao_informado', channel: 'salao', cents: 0, orders: 4 },
 ]
 const TOTAIS = [
   { month: '2026-09-01', account_id: 'f-cmv', cents: 900 },
@@ -51,6 +53,17 @@ describe('Painel', () => {
     expect(cel[1].textContent).toBe('—')
     expect(cel[2].textContent).toBe('R$ 10,00')
     expect(screen.getByText('Média')).toBeTruthy()
+  })
+
+  it('dia só com pedidos do Saipos aparece como dia sem venda', async () => {
+    render(<Painel rid="r1" timezone="America/Bahia" mesInicial="2026-09-01" />)
+    const linha = (await screen.findByText('1ª semana')).closest('tr')!
+    const cel = within(linha).getAllByRole('cell')
+    expect(cel[4].textContent).toBe('R$ 0,00') // quinta 03/09, igual a sexta 04/09 sem linha nenhuma
+    expect(cel[5].textContent).toBe('R$ 0,00')
+    expect(cel[8].textContent).toBe('R$ 30,00')
+    const titulos = [...document.querySelectorAll('svg.barras title')].map((t) => t.textContent)
+    expect(titulos[2]?.split(': ')[1]).toBe(titulos[3]?.split(': ')[1])
   })
 
   it('card de CMV: 30,0% e verde contra a meta 28–32', async () => {

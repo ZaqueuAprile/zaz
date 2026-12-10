@@ -73,7 +73,8 @@ export default function Painel({ rid, timezone = PADRAO_FUSO, semRetirada = fals
   const calc = useMemo(() => {
     if (!pronto) return null
     const porDia = new Map<string, number>()
-    for (const l of pronto.vendas) porDia.set(l.day, (porDia.get(l.day) ?? 0) + Number(l.cents))
+    // Só linhas com venda: um dia só com pedidos do Saipos (cents 0) fica como dia sem venda.
+    for (const l of pronto.vendas) if (Number(l.cents) > 0) porDia.set(l.day, (porDia.get(l.day) ?? 0) + Number(l.cents))
     const dados = montarMes(mes, pronto.vendas, pronto.totais, pronto.mesDb)
     const pedidos = dados.orders ?? 0
     const { resultado, linhas } = buildDre(pronto.contas, dados, { semRetirada })
