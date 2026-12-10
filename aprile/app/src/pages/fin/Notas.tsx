@@ -17,6 +17,20 @@ const diaMes = (d: string | null) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}` :
 const dataBr = (d: string | null) => (d ? `${d.slice(8, 10)}/${d.slice(5, 7)}/${d.slice(0, 4)}` : '—')
 const dinheiro = (c: number | null) => (c == null ? '—' : formatBRL(Number(c)))
 const ultimoDia = (mes: string) => new Date(Date.UTC(Number(mes.slice(0, 4)), Number(mes.slice(5, 7)), 0)).toISOString().slice(0, 10)
+const PLURAL: Record<string, string> = { a_conferir: 'a conferir', confirmado: 'confirmados', descartado: 'descartados' }
+const MINUSC: Record<string, string> = { a_conferir: 'a conferir', confirmado: 'confirmado', descartado: 'descartado' }
+/** Resumo dos lançamentos da nota para a lista: "Descartado", "2 confirmados · 1 a conferir". A cor segue o que pede ação. */
+function statusLancamentos(st: string[] | undefined): { texto: string; tom: string } | null {
+  if (!st || st.length === 0) return null
+  const ordem = ['a_conferir', 'descartado', 'confirmado'].filter((s) => st.includes(s))
+  const tom = ordem[0] ?? 'confirmado'
+  if (ordem.length === 1) return { texto: st.length === 1 ? (STATUS_ENTRADA[tom] ?? tom) : `${st.length} ${PLURAL[tom]}`, tom }
+  const partes = ['confirmado', 'a_conferir', 'descartado'].filter((s) => st.includes(s)).map((s) => {
+    const n = st.filter((x) => x === s).length
+    return `${n} ${n === 1 ? MINUSC[s] : PLURAL[s]}`
+  })
+  return { texto: partes.join(' · '), tom }
+}
 const parcelas = (n: number | undefined) => (!n ? '' : n === 1 ? '1 parcela' : `${n} parcelas`)
 
 function Detalhe({ id, onVoltar }: { id: string; onVoltar: () => void }) {
@@ -187,6 +201,10 @@ export default function Notas({ rid, timezone = PADRAO_FUSO, notaInicial, agora 
               <span>{dinheiro(n.valor_cents)}</span>
               <span className="muted">{parcelas(n.parcelas)}</span>
               <span className="muted">{SITUACAO[n.situacao]}{n.motivo ? ` — ${n.motivo}` : ''}</span>
+              {(() => {
+                const s = statusLancamentos(n.statusLancamentos)
+                return s && <span className={`pill status-lanc ${s.tom}`}>{s.texto}</span>
+              })()}
             </button>
           </li>
         ))}
