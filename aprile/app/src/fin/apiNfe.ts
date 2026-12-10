@@ -81,7 +81,7 @@ type NotaComContagem = Nota & { fin_nfe_lancamentos?: Array<{ fin_entries: { sta
 export async function notas(rid: string, from: string, to: string): Promise<Resposta<Nota[]>> {
   const depois = new Date(Date.parse(`${to}T00:00:00Z`) + 86_400_000).toISOString().slice(0, 10)
   const r = await com<NotaComContagem[]>((sb) =>
-    sb.from('fin_nfe').select(`${COLUNAS_NOTA}, fin_nfe_lancamentos(fin_entries(status))`).eq('restaurant_id', rid)
+    sb.from('fin_nfe').select(`${COLUNAS_NOTA}, fin_nfe_lancamentos(fin_entries!fin_nfe_lancamentos_entry_id_fkey(status))`).eq('restaurant_id', rid)
       .or(`and(emitida_em.gte.${from},emitida_em.lte.${to}),and(emitida_em.is.null,created_at.gte.${from},created_at.lt.${depois})`)
       .order('emitida_em', { ascending: false, nullsFirst: false }).order('created_at', { ascending: false }),
   )
