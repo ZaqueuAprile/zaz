@@ -1,10 +1,12 @@
 // "Importar do Saipos" na tela Vendas: lê os .xlsx no navegador, mostra a prévia e grava arquivo por arquivo
-// (período → pagamentos → itens). Cada arquivo grava tudo ou nada; se um falha, os anteriores ficam gravados.
+// (período → pagamentos → itens). Cada arquivo grava tudo ou nada; se um falha, os anteriores ficam gravados
+// e "Gravar" de novo só tenta os que faltam.
 import { useRef, useState } from 'react'
 import { cardapio } from '../../fin/api'
 import {
-  dataBR, emLista, importarItens, importarPagamentos, importarPeriodo, mensagemSaipos, MSG_FORMATO_DESCONHECIDO,
-  MSG_MES_FECHADO_SAIPOS, MSG_PERIODO_EM_CONFLITO, nomeMes, previaSaipos, type EscolhaPrato, type PreviaSaipos,
+  dataBR, diasDigitadas, emLista, importarItens, importarPagamentos, importarPeriodo, mensagemSaipos, MSG_FALHA_GRAVAR,
+  MSG_FALHA_PREVIA, MSG_FORMATO_DESCONHECIDO, MSG_MES_FECHADO_SAIPOS, MSG_PERIODO_EM_CONFLITO, MSG_PRATOS_NAO_CARREGARAM,
+  nomeMes, previaSaipos, type EscolhaPrato, type PreviaSaipos,
 } from '../../fin/apiSaipos'
 import { formatBRL } from '../../fin/money'
 import {
@@ -26,6 +28,8 @@ interface Selecao {
   previa: PreviaSaipos
   /** Pratos ativos do restaurante, para "É o prato…". */
   pratos: { id: string; name: string }[]
+  /** O cardápio não carregou: só dá para criar pratos novos. */
+  pratosFalhou: boolean
 }
 
 const plural = (n: number, um: string, varios: string) => `${n} ${n === 1 ? um : varios}`
@@ -89,13 +93,18 @@ export default function ImportarSaipos({ rid, nomeRestaurante, onImportado }: {
         itens ? cardapio(rid) : Promise.resolve({ data: [], error: null }),
       ])
       if (minha !== vez.current) return
-      if (r.error || !r.data) return setErros([mensagemSaipos(r.error)])
+      if (r.error || !r.data) {
+        // Permissão e formato têm mensagem própria; qualquer outra falha da prévia pede nova tentativa.
+        const m = mensagemSaipos(r.error)
+        return setErros([m === MSG_FALHA_GRAVAR ? MSG_FALHA_PREVIA : m])
+      }
       setSel({
         periodo: leituras.find((l): l is LeituraPeriodo => l.tipo === 'periodo'),
         pagamentos: leituras.find((l): l is LeituraPagamentos => l.tipo === 'pagamentos'),
         itens,
         previa: r.data,
         pratos: ((pratos.data as { id: string; name: string; active: boolean }[] | null) ?? []).filter((p) => p.active),
+        pratosFalhou: !!pratos.error,
       })
     } finally {
       if (minha === vez.current) setLendo(false)
@@ -106,29 +115,39 @@ export default function ImportarSaipos({ rid, nomeRestaurante, onImportado }: {
     if (!sel) return
     setGravando(true)
     setFalha('')
-    setGravados([])
-    const feitos: string[] = []
+    // Nova tentativa depois de falha parcial: os arquivos já gravados não são regravados.
+    const feitos: string[] = [...gravados]
+    const antes = feitos.length
+    const pendente = <T extends Leitura>(l?: T): l is T => !!l && !feitos.includes(l.arquivo)
     const partes: string[] = []
-    let diasPeriodo = 0
-    const falhou = (arquivo: string, error: Parameters<typeof mensagemSaipos>[0]) =>
+    let diasPeriodo: number | null = null // gravado nesta vez
+    const falhou = (arquivo: string, error: Parameters<typeof mensagemSaipos>[0]) => {
       setFalha(`Não entrou: ${arquivo} — ${mensagemSaipos(error)}`)
+      // Vendas digitadas que a prévia não viu: mostra a caixa "Substituir as vendas digitadas destes dias".
+      const dias = diasDigitadas(error)
+      if (dias.length) {
+        setSel((s) => s && {
+          ...s, previa: { ...s.previa, digitadas: [...new Set([...s.previa.digitadas, ...dias])].sort() },
+        })
+      }
+    }
     try {
-      if (sel.periodo) {
+      if (pendente(sel.periodo)) {
         const r = await importarPeriodo(rid, sel.periodo)
         if (r.error) return falhou(sel.periodo.arquivo, r.error)
         feitos.push(sel.periodo.arquivo)
         diasPeriodo = r.data?.dias ?? 0
       }
-      if (sel.pagamentos) {
+      if (pendente(sel.pagamentos)) {
         const r = await importarPagamentos(rid, sel.pagamentos, substituir)
         if (r.error) return falhou(sel.pagamentos.arquivo, r.error)
         feitos.push(sel.pagamentos.arquivo)
         // "dias" da função: dias distintos do arquivo com venda (o leitor não manda célula zero).
         partes.push(plural(r.data?.dias ?? 0, 'dia de vendas', 'dias de vendas'))
-      } else if (sel.periodo) {
+      } else if (diasPeriodo !== null) {
         partes.push(plural(diasPeriodo, 'dia de pedidos', 'dias de pedidos'))
       }
-      if (sel.itens) {
+      if (pendente(sel.itens)) {
         const casados = new Map(sel.previa.pratos.map((p) => [p.nome, p.prato_id]))
         const e: Record<string, EscolhaPrato> = {}
         for (const it of sel.itens.itens) {
@@ -145,7 +164,7 @@ export default function ImportarSaipos({ rid, nomeRestaurante, onImportado }: {
     } finally {
       setGravados(feitos)
       setGravando(false)
-      if (feitos.length) onImportado()
+      if (feitos.length > antes) onImportado()
     }
   }
 
@@ -165,6 +184,7 @@ export default function ImportarSaipos({ rid, nomeRestaurante, onImportado }: {
     for (const t of previa.taxa_paga) {
       avisos.push(`A taxa de ${nomeMes(t.mes)} já foi marcada como paga (${formatBRL(Number(t.cents))}); o valor será recalculado`)
     }
+    if (sel.itens && sel.pratosFalhou) avisos.push(MSG_PRATOS_NAO_CARREGARAM)
     if (sel.pagamentos && !sel.periodo) avisos.push('Sem arquivo de período: taxa e pedidos não mudam')
     if (sel.periodo && !sel.pagamentos) avisos.push('Para repartir as vendas por origem, importe junto o arquivo de pagamentos')
   }

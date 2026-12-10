@@ -172,6 +172,16 @@ describe('Saipos (banco)', () => {
       expect(r.rows[0].r.taxa).toEqual([{ mes: '2026-12-01', cents: 0 }])
     })
 
+    it('taxa zero não apaga lançamento já pago', async () => {
+      const r1 = await importar(periodo('2026-12-01', '2026-12-10', [dia('2026-12-05', 100)]))
+      const [antes] = await taxas()
+      await semRls(() => t.db.query(`update fin_entries set paid_on = '2027-01-04' where id = $1`, [antes.id]))
+      await importar(periodo('2026-12-01', '2026-12-10', [dia('2026-12-05', 0)]))
+      const ts = await taxas()
+      expect(ts).toHaveLength(1)
+      expect(ts[0]).toMatchObject({ id: antes.id, amount_cents: 100, paid_on: '2027-01-04', import_id: r1.rows[0].r.import_id })
+    })
+
     it('outros lançamentos de Serviço 10% não são tocados', async () => {
       const conta = await semRls(async () => (await t.db.query<{ id: string }>(
         `select id from fin_accounts where restaurant_id = $1 and level = 'folha' and name = 'Serviço 10%'`, [a])).rows[0].id)

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const h = vi.hoisted(() => ({ rpc: vi.fn() }))
 vi.mock('../lib/supabase', () => ({ getSupabase: () => ({ rpc: (...a: unknown[]) => h.rpc(...a) }) }))
 
-import { importarItens, importarPagamentos, importarPeriodo, mensagemSaipos, previaSaipos } from './apiSaipos'
+import { diasDigitadas, importarItens, importarPagamentos, importarPeriodo, mensagemSaipos, previaSaipos } from './apiSaipos'
 import { ErroSaipos, type LeituraItens, type LeituraPagamentos, type LeituraPeriodo } from './saipos/ler'
 
 const PAG: LeituraPagamentos = {
@@ -85,6 +85,20 @@ describe('apiSaipos', () => {
     expect(mensagemSaipos({ code: 'P0001', message: 'formato_invalido', details: '{"motivo":"dia"}' })).toBe('Arquivo com dados inválidos.')
     expect(mensagemSaipos({ code: '42501', message: 'sem acesso' })).toBe('Sem permissão para importar.')
     expect(mensagemSaipos({ message: 'Failed to fetch' })).toBe('Não foi possível gravar. Verifique a conexão e tente de novo.')
+  })
+
+  it('mês fechado sem meses (FIN01 do fin_month_guard) tem mensagem sem lista', () => {
+    const msg = 'Há mês fechado no período. Reabra o mês para importar.'
+    expect(mensagemSaipos({ code: 'FIN01', message: 'mes_fechado' })).toBe(msg)
+    expect(mensagemSaipos({ code: 'FIN01', message: 'outra coisa' })).toBe(msg)
+    expect(mensagemSaipos({ code: 'P0001', message: 'mes_fechado', details: '{}' })).toBe(msg)
+    expect(mensagemSaipos({ code: 'P0001', message: 'mes_fechado', details: '{"meses":[]}' })).toBe(msg)
+  })
+
+  it('diasDigitadas lê os dias do erro vendas_digitadas', () => {
+    expect(diasDigitadas({ code: 'P0001', message: 'vendas_digitadas', details: '{"dias":["2026-12-03"]}' })).toEqual(['2026-12-03'])
+    expect(diasDigitadas({ code: 'P0001', message: 'mes_fechado', details: '{"dias":["2026-12-03"]}' })).toEqual([])
+    expect(diasDigitadas(null)).toEqual([])
   })
 
   it('mensagemSaipos traduz os erros de leitura', () => {

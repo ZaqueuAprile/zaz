@@ -286,14 +286,20 @@ function lerItens(ws: Worksheet, arquivo: string, linhaItens: number): LeituraIt
   const colValor = coluna(cab, 'valor total')
   if (!inicio || !fim || colQtd === null || colValor === null) throw new ErroSaipos('formato_desconhecido', arquivo)
 
-  // Um prato por linha até a primeira linha em branco (depois dela vem a seção "Opções", ignorada).
+  // Um prato por linha. Linhas em branco antes do primeiro prato são puladas (o arquivo real tem uma logo
+  // depois do cabeçalho); depois dele, a primeira linha em branco encerra. A seção "Opções" (complementos)
+  // é sempre ignorada.
   const somas = new Map<string, { nome: string; quantidade: number; cents: number }>()
   let linhasLidas = 0
   for (let r = linhaItens + 1; r <= ws.rowCount; r++) {
     const row = ws.getRow(r)
     const original = texto(row.getCell(1).value)
     const n = normNome(original)
-    if (n === '' || n === 'opcoes') break
+    if (n === 'opcoes') break
+    if (n === '') {
+      if (linhasLidas > 0) break
+      continue
+    }
     const qtd = quantidade(row.getCell(colQtd).value)
     const cents = centavosDaCelula(row.getCell(colValor).value, arquivo) ?? 0
     if (qtd === null) throw new ErroSaipos('formato_desconhecido', arquivo)

@@ -22,16 +22,20 @@ function periodo(pedidos: { pedido: string; data: unknown; cancelado: string; to
   )
 }
 
-function itens(linhas: unknown[][], opcoes: unknown[][] = [['- Nada ', 3, '0', '0']]): ExcelJS.Worksheet {
+// Layout do arquivo real: linha 3 em branco, cabeçalho "Itens" na 4, linha 5 em branco, itens a partir da 6,
+// linha em branco, cabeçalho "Opções", linha em branco e os complementos.
+function itens(linhas: unknown[][], opcoes: unknown[][] = [['- Nada ', 3, '0', '0'], ['- Bacon extra', 2, '8', '0']]): ExcelJS.Worksheet {
   return aba(
     [
       ['Data Inicial:', 'Data Final:', 'Loja:'],
       ['01/12/2026', '31/12/2026', ''],
       [],
       ['Itens', 'Quantidade', 'Valor Total', 'Percentual'],
+      [],
       ...linhas,
       [],
       ['Opções', 'Quantidade', 'Valor Total', 'Percentual'],
+      [],
       ...opcoes,
     ],
     'ItensVendidos',
@@ -221,7 +225,13 @@ describe('itens', () => {
       { nome: 'Risoto', quantidade: 3, cents: 15000 },
       { nome: 'Água', quantidade: 4, cents: 2050 },
     ])
-    expect(l.itens.some((i) => i.nome.includes('Nada'))).toBe(false)
+    expect(l.itens.some((i) => i.nome.includes('Nada') || i.nome.includes('Bacon'))).toBe(false)
+  })
+
+  it('linha em branco depois do cabeçalho é pulada; Opções antes de qualquer item encerra', () => {
+    expect(lerPlanilha(itens([['Pizza', 1, '40', '100']]), 'it.xlsx')).toMatchObject({ linhasLidas: 1, itens: [{ nome: 'Pizza', quantidade: 1, cents: 4000 }] })
+    // Sem itens, os complementos da seção Opções não são lidos.
+    expect(erro(() => lerPlanilha(itens([]), 'it.xlsx')).codigo).toBe('arquivo_vazio')
   })
 
   it('itens com nome igual normalizado são somados', () => {

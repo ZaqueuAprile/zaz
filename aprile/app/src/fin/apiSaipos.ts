@@ -70,13 +70,16 @@ export function emLista(xs: string[]): string {
 
 export const MSG_FORMATO_DESCONHECIDO = (nome: string) =>
   `Arquivo não reconhecido: ${nome}. Exporte do Saipos "Vendas por forma de pagamento", "Vendas por período" ou "Itens vendidos".`
-export const MSG_MES_FECHADO_SAIPOS = (meses: string[]) =>
-  `Há mês fechado no período: ${emLista(meses.map(nomeMes))}. Reabra o mês para importar.`
+export const MSG_MES_FECHADO_SAIPOS = (meses: string[]) => meses.length
+  ? `Há mês fechado no período: ${emLista(meses.map(nomeMes))}. Reabra o mês para importar.`
+  : 'Há mês fechado no período. Reabra o mês para importar.'
 export const MSG_VENDAS_DIGITADAS = (dias: string[]) =>
   `Há vendas digitadas em ${emLista(dias.map(dataBR))}. Marque "Substituir as vendas digitadas destes dias".`
 export const MSG_PERIODO_EM_CONFLITO = (periodos: { inicio: string; fim: string }[]) =>
   `Já há quantidades de pratos em ${emLista(periodos.map((p) => `${dataBR(p.inicio)} a ${dataBR(p.fim)}`))} que cruzam este arquivo.`
 export const MSG_FALHA_GRAVAR = 'Não foi possível gravar. Verifique a conexão e tente de novo.'
+export const MSG_FALHA_PREVIA = 'Não foi possível montar a prévia. Tente de novo.'
+export const MSG_PRATOS_NAO_CARREGARAM = 'Não foi possível carregar os pratos; só dá para criar pratos novos agora.'
 
 function detalhe(error: ErroImportacao): Record<string, unknown> {
   try {
@@ -85,6 +88,13 @@ function detalhe(error: ErroImportacao): Record<string, unknown> {
   } catch {
     return {}
   }
+}
+
+/** Dias ('aaaa-mm-dd') de um erro vendas_digitadas; vazio para qualquer outro erro. */
+export function diasDigitadas(error: ErroImportacao | null | undefined): string[] {
+  if (!error || error.message !== 'vendas_digitadas') return []
+  const d = detalhe(error).dias
+  return Array.isArray(d) ? (d as string[]) : []
 }
 
 /** Mensagem em português para um erro de leitura (ErroSaipos) ou de uma função da importação. */
@@ -96,6 +106,8 @@ export function mensagemSaipos(error: ErroSaipos | ErroImportacao | null | undef
   }
   if (!error) return MSG_FALHA_GRAVAR
   if (error.code === '42501') return 'Sem permissão para importar.'
+  // FIN01: mês fechado barrado pelo fin_month_guard, sem a lista de meses.
+  if (error.code === 'FIN01') return MSG_MES_FECHADO_SAIPOS([])
   const d = detalhe(error)
   switch (error.message) {
     case 'mes_fechado': return MSG_MES_FECHADO_SAIPOS(Array.isArray(d.meses) ? (d.meses as string[]) : [])

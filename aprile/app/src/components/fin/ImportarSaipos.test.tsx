@@ -9,6 +9,7 @@ const h = vi.hoisted(() => ({
   previa: {} as Record<string, unknown>,
   falha: {} as Record<string, unknown>,
   pratos: [] as Array<Record<string, unknown>>,
+  pratosErro: null as Record<string, unknown> | null,
 }))
 
 vi.mock('../../fin/saipos/ler', async (orig) => ({ ...(await orig<typeof import('../../fin/saipos/ler')>()), lerArquivo: h.ler }))
@@ -17,7 +18,9 @@ function tabela(t: string) {
   const b: Record<string, unknown> = {}
   for (const m of ['select', 'eq', 'order']) b[m] = () => b
   b.then = (res: (v: unknown) => unknown, rej: (e: unknown) => unknown) =>
-    Promise.resolve({ data: t === 'menu_items' ? h.pratos : null, error: null }).then(res, rej)
+    Promise.resolve(t === 'menu_items' && h.pratosErro
+      ? { data: null, error: h.pratosErro }
+      : { data: t === 'menu_items' ? h.pratos : null, error: null }).then(res, rej)
   return b
 }
 vi.mock('../../lib/supabase', () => ({ getSupabase: () => ({ from: tabela, rpc: (...a: unknown[]) => h.rpc(...a) }) }))
@@ -55,6 +58,7 @@ beforeEach(() => {
   h.rpc.mockReset()
   h.previa = { ...PREVIA_VAZIA }
   h.falha = {}
+  h.pratosErro = null
   h.pratos = [{ id: 'm1', name: 'Pizza', active: true }, { id: 'm2', name: 'Refrigerante', active: true }]
   h.rpc.mockImplementation(async (nome: string) => {
     if (h.falha[nome]) return { data: null, error: h.falha[nome] }
@@ -170,6 +174,67 @@ describe('ImportarSaipos', () => {
     expect(screen.getByText('Gravado: per.xlsx')).toBeTruthy()
     expect(h.rpc.mock.calls.some((c) => c[0] === 'fin_saipos_itens')).toBe(false)
     expect(onImportado).toHaveBeenCalledTimes(1)
+  })
+
+  it('vendas_digitadas ao gravar mostra a caixa; nova tentativa não regrava o que já entrou', async () => {
+    h.falha.fin_saipos_pagamentos = { code: 'P0001', message: 'vendas_digitadas', details: '{"dias":["2026-12-03"]}' }
+    await escolher([PAG, PER])
+    await screen.findByText(/grava em:/)
+    expect(screen.queryByLabelText('Substituir as vendas digitadas destes dias')).toBeNull()
+    fireEvent.click(gravar())
+    await screen.findByText(/Não entrou: pag\.xlsx/)
+    expect(screen.getByText(/03\/12\/2026 tem vendas digitadas/)).toBeTruthy()
+    expect(gravar().disabled).toBe(true)
+    fireEvent.click(screen.getByLabelText('Substituir as vendas digitadas destes dias'))
+    delete h.falha.fin_saipos_pagamentos
+    fireEvent.click(gravar())
+    expect(await screen.findByText('Importado: 2 dias de vendas')).toBeTruthy()
+    const ordem = h.rpc.mock.calls.map((c) => c[0]).filter((n) => n !== 'fin_saipos_previa')
+    expect(ordem).toEqual(['fin_saipos_periodo', 'fin_saipos_pagamentos', 'fin_saipos_pagamentos'])
+    expect(h.rpc).toHaveBeenLastCalledWith('fin_saipos_pagamentos', expect.objectContaining({ substituir_digitadas: true }))
+  })
+
+  it('nova tentativa depois de falha parcial pula os arquivos já gravados', async () => {
+    h.previa = { ...PREVIA_VAZIA, pratos: [{ nome: 'Pizza', prato_id: 'm1', prato_nome: 'Pizza' }, { nome: 'Coca cola zero', prato_id: 'm2', prato_nome: 'Refrigerante' }] }
+    h.falha.fin_saipos_itens = { message: 'Failed to fetch' }
+    const onImportado = vi.fn()
+    await escolher([PAG, PER, ITENS], { onImportado })
+    await screen.findByText(/grava em:/)
+    fireEvent.click(gravar())
+    await screen.findByText(/Não entrou: itens\.xlsx/)
+    expect(screen.getByText('Gravado: per.xlsx')).toBeTruthy()
+    expect(screen.getByText('Gravado: pag.xlsx')).toBeTruthy()
+    delete h.falha.fin_saipos_itens
+    fireEvent.click(gravar())
+    expect(await screen.findByText('Importado: 2 pratos')).toBeTruthy()
+    const ordem = h.rpc.mock.calls.map((c) => c[0]).filter((n) => n !== 'fin_saipos_previa')
+    expect(ordem).toEqual(['fin_saipos_periodo', 'fin_saipos_pagamentos', 'fin_saipos_itens', 'fin_saipos_itens'])
+    expect(onImportado).toHaveBeenCalledTimes(2)
+  })
+
+  it('falha da prévia que não é permissão nem formato pede para tentar de novo', async () => {
+    h.falha.fin_saipos_previa = { message: 'Failed to fetch' }
+    await escolher([PAG])
+    expect(await screen.findByText('Não foi possível montar a prévia. Tente de novo.')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: 'Gravar' })).toBeNull()
+  })
+
+  it('falha da prévia por permissão ou formato mantém a mensagem própria', async () => {
+    h.falha.fin_saipos_previa = { code: '42501', message: 'sem acesso' }
+    await escolher([PAG])
+    expect(await screen.findByText('Sem permissão para importar.')).toBeTruthy()
+    cleanup()
+    h.falha.fin_saipos_previa = { code: 'P0001', message: 'formato_invalido', details: '{}' }
+    await escolher([PAG])
+    expect(await screen.findByText('Arquivo com dados inválidos.')).toBeTruthy()
+  })
+
+  it('cardápio que não carrega avisa que só dá para criar pratos novos', async () => {
+    h.pratosErro = { message: 'Failed to fetch' }
+    h.previa = { ...PREVIA_VAZIA, pratos: [{ nome: 'Pizza', prato_id: 'm1', prato_nome: 'Pizza' }, { nome: 'Coca cola zero', prato_id: null, prato_nome: null }] }
+    await escolher([ITENS])
+    expect((await screen.findByLabelText('Avisos')).textContent).toContain('Não foi possível carregar os pratos; só dá para criar pratos novos agora.')
+    expect(gravar().disabled).toBe(false)
   })
 
   it('formas desconhecidas e origens desconhecidas viram avisos', async () => {

@@ -120,7 +120,8 @@ revoke execute on function public.fin_saipos_taxa_do_mes(uuid, date) from public
 
 -- Taxa de serviço do mês (interna): um lançamento 'saida' na folha "Serviço 10%" (fin_saipos_taxa_do_mes).
 -- Valor = soma de taxa_cents do mês inteiro em fin_saipos_pedidos; competência no último dia do mês,
--- vencimento no dia 5 do mês seguinte. Soma 0 apaga o lançamento; lançamento já pago só muda valor e importação. Devolve a soma.
+-- vencimento no dia 5 do mês seguinte. Soma 0 apaga o lançamento não pago (o já pago fica intacto);
+-- lançamento já pago com soma > 0 só muda valor e importação. Devolve a soma.
 create function public.fin_saipos_refazer_taxa(rid uuid, mes date, import uuid) returns bigint
 language plpgsql security definer set search_path = '' as $$
 declare
@@ -142,7 +143,8 @@ begin
   select * into e from public.fin_entries x where x.id = public.fin_saipos_taxa_do_mes(rid, mes) for update;
 
   if total = 0 then
-    if e.id is not null then
+    -- Lançamento já pago fica como está (valor, datas e importação).
+    if e.id is not null and e.paid_on is null then
       delete from public.fin_entries x where x.id = e.id;
     end if;
   elsif e.id is null then
