@@ -189,6 +189,14 @@ describe('lerMapa', () => {
 })
 
 describe('lerDreMensal', () => {
+  it('com o ano da planilha, usa esse ano no lugar do ano do modelo (cabeçalho de 2024)', () => {
+    const ws = nova('DRE')
+    ws.addRow(['DRE', d(2024, 9, 1), d(2024, 10, 1)])
+    ws.addRow(['Aluguel', 4000, 4000])
+    expect(lerDreMensal(ws, 2026).itens.map((m) => m.month)).toEqual(['2026-09-01', '2026-10-01'])
+    expect(lerDreMensal(ws).itens.map((m) => m.month)).toEqual(['2024-09-01', '2024-10-01'])
+  })
+
   it('lê só as linhas-folha de cada mês', () => {
     const ws = nova('DRE')
     ws.addRow(['DRE', d(2026, 7, 1), d(2026, 8, 1)])

@@ -74,7 +74,9 @@ async function importar(db: SupabaseClient, v: Record<string, string | boolean |
   const wb = await abrir(String(v.arquivo))
   const dados = lerPlanilha(wb, ligacao.abas)
   const { contas } = await carregarPlano(db, String(v.restaurante))
-  const plano = planejar({ dados, ligacao, contas })
+  const ate = v.ate ? String(v.ate) : undefined
+  if (ate && !/^\d{4}-\d{2}-\d{2}$/.test(ate)) throw new Error('--ate precisa ser uma data AAAA-MM-DD')
+  const plano = planejar({ dados, ligacao, contas, ate })
   const digitados = await diasComVendasDigitadas(db, String(v.restaurante))
   if (digitados.erro) throw new Error(`Não foi possível ler as vendas já digitadas: ${digitados.erro.message}`)
   const pendencias = [...dados.pendencias, ...pendenciasDeVendas(dados), ...plano.pendencias, ...pendenciasVendasDigitadas(plano, digitados.dias)]
@@ -88,6 +90,7 @@ async function importar(db: SupabaseClient, v: Record<string, string | boolean |
   console.log(`  cardápio: ${plano.cardapio ? `${plano.cardapio.pratos.length} pratos` : 'nada'}; sócios usados: ${plano.socios.join(', ') || '—'}`)
   console.log(`  apelidos a aprender: ${plano.aliases.length}`)
   if (plano.periodo) console.log(`  período: ${plano.periodo.inicio} a ${plano.periodo.fim}`)
+  if (ate) console.log(`  até ${ate}: ${plano.depoisDoLimite} linhas/dias/meses da planilha depois disso ficam de fora`)
 
   const { dre, porFolha } = totaisHub(plano, contas)
   const dif = conferir(dre, dados.dre, ligacao, { contas, porFolha })
@@ -115,14 +118,14 @@ const { positionals, values } = parseArgs({
   allowPositionals: true,
   options: {
     restaurante: { type: 'string' }, arquivo: { type: 'string' }, saida: { type: 'string' }, ligacao: { type: 'string' },
-    ano: { type: 'string' }, confirmar: { type: 'boolean' }, forcar: { type: 'boolean' },
+    ano: { type: 'string' }, ate: { type: 'string' }, confirmar: { type: 'boolean' }, forcar: { type: 'boolean' },
   },
 })
 const comando = positionals[0]
 const faltando = (nomes: string[]) => nomes.filter((n) => !values[n as keyof typeof values])
 const exigidos = comando === 'ler' ? ['restaurante', 'arquivo', 'saida'] : comando === 'importar' ? ['restaurante', 'arquivo', 'ligacao'] : null
 if (!exigidos || faltando(exigidos).length) {
-  console.error(exigidos ? `Faltou: ${faltando(exigidos).map((n) => `--${n}`).join(', ')}` : 'Uso: importar-historico.ts ler|importar --restaurante <id> --arquivo planilha.xlsx (--saida pasta | --ligacao ligacao.json [--confirmar])')
+  console.error(exigidos ? `Faltou: ${faltando(exigidos).map((n) => `--${n}`).join(', ')}` : 'Uso: importar-historico.ts ler|importar --restaurante <id> --arquivo planilha.xlsx (--saida pasta | --ligacao ligacao.json [--ate AAAA-MM-DD] [--confirmar])')
   process.exit(1)
 }
 const url = process.env.SUPABASE_URL

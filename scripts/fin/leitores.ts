@@ -363,7 +363,8 @@ function somaDeLiterais(formula: string): number | null {
   return total
 }
 
-export function lerDreMensal(ws: Worksheet): Leitura<MesDre[]> {
+/** `ano`: ano da planilha (o do mapa). O DRE mensal é um modelo de janeiro a dezembro; o ano digitado no cabeçalho pode ser o do modelo. */
+export function lerDreMensal(ws: Worksheet, ano?: number): Leitura<MesDre[]> {
   const aba = ws.name
   const pendencias: Pendencia[] = []
   // Cabeçalho: primeira linha com datas.
@@ -372,7 +373,7 @@ export function lerDreMensal(ws: Worksheet): Leitura<MesDre[]> {
   for (let r = 1; r <= ws.rowCount && !linhaCab; r++) {
     ws.getRow(r).eachCell({ includeEmpty: false }, (cell, c) => {
       const v = cru(cell)
-      if (v instanceof Date) colunas.push({ col: c, month: `${fmtData(v).slice(0, 7)}-01` })
+      if (v instanceof Date) colunas.push({ col: c, month: `${ano ?? fmtData(v).slice(0, 4)}-${fmtData(v).slice(5, 7)}-01` })
     })
     if (colunas.length) linhaCab = r
   }

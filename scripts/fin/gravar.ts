@@ -50,6 +50,8 @@ export interface PlanoGravacao {
   lidas: number
   /** Linhas do livro deixadas de fora por caírem em mês resumido (o DRE da planilha já traz o mês inteiro). */
   livroNoResumo: number
+  /** Linhas, dias e meses da planilha depois da data limite (`ate`), deixados de fora. */
+  depoisDoLimite: number
 }
 
 const SEM_CATEGORIA = 'Sem categoria'
@@ -66,8 +68,29 @@ export function hojeBrasil(agora = new Date()): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Sao_Paulo' }).format(agora)
 }
 
-export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; contas: Conta[]; hoje?: string }): PlanoGravacao {
-  const { dados, ligacao, contas } = entrada
+/** Tira da planilha tudo o que é depois de `ate` (o mês seguinte já está sendo lançado no Hub). */
+function cortarDepois(dados: DadosPlanilha, ate: string): { dados: DadosPlanilha; cortados: number } {
+  let cortados = 0
+  const manter = <T>(xs: T[], ok: (x: T) => boolean): T[] => xs.filter((x) => (ok(x) ? true : (cortados++, false)))
+  const mapa = dados.mapa
+    .map((m) => ({ ...m, dias: manter(m.dias, (d) => d.day <= ate) }))
+    .filter((m) => m.month <= ate)
+  return {
+    dados: {
+      ...dados,
+      livro: manter(dados.livro, (l) => l.data <= ate),
+      mapa,
+      dre: manter(dados.dre, (m) => m.month <= ate),
+      consumos: dados.consumos.map((c) => ({ ...c, itens: manter(c.itens, (i) => i.day <= ate) })),
+    },
+    cortados,
+  }
+}
+
+export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; contas: Conta[]; hoje?: string; ate?: string }): PlanoGravacao {
+  const { ligacao, contas } = entrada
+  const corte = entrada.ate ? cortarDepois(entrada.dados, entrada.ate) : { dados: entrada.dados, cortados: 0 }
+  const dados = corte.dados
   const hoje = entrada.hoje ?? hojeBrasil()
   const folhas = folhasDoPlano(contas)
   const porNome = new Map(folhas.map((f) => [norm(f.name), f]))
@@ -75,12 +98,16 @@ export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; cont
   const pendencias: Pendencia[] = []
   const socios = new Set<string>()
 
-  const resolverSocio = (folha: FolhaPlano, declarado: string | null | undefined, texto?: string): string | null => {
+  const resolverSocio = (folha: FolhaPlano, declarado: string | null | undefined, texto?: string, descricao?: string): string | null => {
     if (!folha.partnerKind) return null
     const doTexto = texto ? /^pr[oó]-?\s?labore\s+(.+)$/i.exec(texto.trim())?.[1]?.trim() : undefined
     const n = norm(folha.name)
     const doNome = ligacao.socios.find((s) => n.endsWith(norm(s)))
-    return declarado || doTexto || doNome || null
+    // Último recurso: um único sócio citado na descrição da linha ("Pagamento pró-labore Marina").
+    const palavras = descricao ? new Set(norm(descricao).split(/[^A-Za-z0-9]+/)) : new Set<string>()
+    const citados = ligacao.socios.filter((s) => palavras.has(norm(s)))
+    const daDescricao = citados.length === 1 ? citados[0] : null
+    return declarado || doTexto || doNome || daDescricao || null
   }
   const entries: EntryPlano[] = []
   const nova = (e: EntryPlano) => {
@@ -128,7 +155,7 @@ export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; cont
       pendencias.push({ aba: it.aba, linha: it.linha, motivo: 'Venda no livro mapeada para Vendas', texto })
       continue
     }
-    const socioOriginal = resolverSocio(folha, cl.socio, texto)
+    const socioOriginal = resolverSocio(folha, cl.socio, texto, it.descricao)
     for (const [kind, valor] of [['saida', it.saida], ['entrada', it.entrada]] as const) {
       if (valor <= 0) continue
       let destino = folha
@@ -140,7 +167,7 @@ export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; cont
           continue
         }
         destino = emp
-        socio = resolverSocio(emp, cl.socio, texto) ?? socioOriginal
+        socio = resolverSocio(emp, cl.socio, texto, it.descricao) ?? socioOriginal
       }
       if (destino.partnerKind && !socio) {
         pendencias.push({ aba: it.aba, linha: it.linha, motivo: 'Sócio não definido', texto })
@@ -292,7 +319,7 @@ export function planejar(entrada: { dados: DadosPlanilha; ligacao: Ligacao; cont
   return {
     entries, vendas, recorrentes, meses, cardapio, aliases, socios: [...socios].sort((a, b) => a.localeCompare(b)), pendencias,
     abaMapa: ligacao.abas.mapa ?? 'mapa', mesesAlvo: [...mesesAlvo].sort(), periodo,
-    lidas: dados.livro.length + lidasDre + lidasConsumo + porDia.size, livroNoResumo,
+    lidas: dados.livro.length + lidasDre + lidasConsumo + porDia.size, livroNoResumo, depoisDoLimite: corte.cortados,
   }
 }
 

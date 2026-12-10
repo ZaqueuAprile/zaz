@@ -184,6 +184,47 @@ describe('planejar', () => {
     ]))
   })
 
+  it('sócio pela descrição da linha quando a classificação não diz quem é', () => {
+    const dados: DadosPlanilha = {
+      ...dadosVazios(),
+      livro: [
+        linha(4, 'Pró-labore', { descricao: 'Pagamento pró-labore Ana' }),
+        linha(5, 'Pró-labore', { descricao: 'Adiantamento compras' }),
+      ],
+    }
+    const l = ligacaoDe(dados, (x) => {
+      mapeia(x, 'Pró-labore', 'Pró-labore')
+      x.socios = ['Ana', 'Bia']
+    })
+    const p = planejar({ dados, ligacao: l, contas, hoje: '2026-12-10' })
+    expect(p.entries.map((e) => [e.description, e.socio])).toEqual([['Pagamento pró-labore Ana', 'Ana']])
+    expect(p.pendencias).toEqual([{ aba: '2026', linha: 5, motivo: 'Sócio não definido', texto: 'Pró-labore' }])
+  })
+
+  it('com "até", nada depois dessa data entra (o mês seguinte já está no Hub)', () => {
+    const dados: DadosPlanilha = {
+      ...dadosVazios(),
+      livro: [linha(4, 'Insumos', { data: '2026-11-30', pagoEm: '2026-11-30' }), linha(5, 'Insumos', { data: '2026-12-02', pagoEm: '2026-12-02' })],
+      mapa: [
+        { month: '2026-11-01', dias: [{ day: '2026-11-30', cents: 5000 }], pedidos: 10, ticket: null },
+        { month: '2026-12-01', dias: [{ day: '2026-12-01', cents: 7000 }], pedidos: 20, ticket: null },
+      ],
+      dre: [{ month: '2026-12-01', linhas: [{ rotulo: 'Aluguel', linha: 9, cents: 200000 }] }],
+      consumos: [{ aba: 'Consumo Ana', itens: [{ linha: 3, day: '2026-12-05', cents: 1000, obs: null }] }],
+    }
+    const l = ligacaoDe(dados, (x) => {
+      mapeia(x, 'Insumos', 'Insumos')
+      x.mesesResumidos = ['2026-12-01']
+      x.abas.consumos = [{ aba: 'Consumo Ana', socio: 'Ana' }]
+    }, { ...abas, consumos: [{ aba: 'Consumo Ana', socio: 'Ana' }] })
+    const p = planejar({ dados, ligacao: l, contas, hoje: '2026-12-10', ate: '2026-11-30' })
+    expect(p.entries.map((e) => e.competence_on)).toEqual(['2026-11-30'])
+    expect(p.vendas).toEqual([{ day: '2026-11-30', amount_cents: 5000 }])
+    expect(p.meses.map((m) => m.month)).toEqual(['2026-11-01'])
+    expect(p.mesesAlvo).toEqual(['2026-11-01'])
+    expect(p.depoisDoLimite).toBe(4)
+  })
+
   it('pendências do consumo levam a linha da planilha', () => {
     const dados: DadosPlanilha = {
       ...dadosVazios(),
