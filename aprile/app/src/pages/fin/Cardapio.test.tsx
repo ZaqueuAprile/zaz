@@ -83,7 +83,7 @@ describe('Cardapio', () => {
     expect((await q('Quebra-cabeça')).getByText('Quebra1')).toBeTruthy()
     expect((await q('Cão')).getByText('Cao1')).toBeTruthy()
     expect((await q('Sem custo')).getByText('Semcusto1')).toBeTruthy()
-    expect(screen.getByText('Importar produtos do Saipos: em breve')).toBeTruthy()
+    expect(screen.queryByText(/em breve/)).toBeNull()
   })
 
   it('filtra por categoria', async () => {
@@ -123,7 +123,7 @@ describe('Cardapio', () => {
   it('sem vendas mostra o aviso', async () => {
     h.vendas = []
     render(<Cardapio rid="r1" timezone="America/Bahia" admin={false} />)
-    expect(await screen.findByText('Ainda não há vendas de produtos. Importar produtos do Saipos: em breve')).toBeTruthy()
+    expect(await screen.findByText('Ainda não há vendas de produtos. Importe "Itens vendidos" em Vendas → Importar do Saipos.')).toBeTruthy()
   })
 
   it('falha mostra erro e nenhum número', async () => {
@@ -199,7 +199,7 @@ describe('Cardapio', () => {
     it('sem vendas ainda lista os pratos com Ficha técnica e sem ficha', async () => {
       h.vendas = []
       render(<Cardapio rid="r1" timezone="America/Bahia" admin />)
-      expect(await screen.findByText('Ainda não há vendas de produtos. Importar produtos do Saipos: em breve')).toBeTruthy()
+      expect(await screen.findByText('Ainda não há vendas de produtos. Importe "Itens vendidos" em Vendas → Importar do Saipos.')).toBeTruthy()
       const l = await linhaDe('Cao1')
       await waitFor(() => expect(l.textContent).toContain('sem ficha'))
     })
