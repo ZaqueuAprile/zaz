@@ -33,7 +33,7 @@ function statusLancamentos(st: string[] | undefined): { texto: string; tom: stri
 }
 const parcelas = (n: number | undefined) => (!n ? '' : n === 1 ? '1 parcela' : `${n} parcelas`)
 
-function Detalhe({ id, onVoltar }: { id: string; onVoltar: () => void }) {
+function Detalhe({ id, onVoltar, onMudou }: { id: string; onVoltar: () => void; onMudou?: () => void }) {
   const [d, setD] = useState<NotaDetalhe | null | 'erro'>(null)
   const [versao, setVersao] = useState(0)
   const [ocupado, setOcupado] = useState<string | null>(null)
@@ -51,7 +51,10 @@ function Detalhe({ id, onVoltar }: { id: string; onVoltar: () => void }) {
     const r = await voltarParaConferir(entryId)
     setOcupado(null)
     if (r.error) setErro(mensagemErro(r.error))
-    else setVersao((v) => v + 1)
+    else {
+      setVersao((v) => v + 1)
+      onMudou?.()
+    }
   }
   return (
     <div className="nota-detalhe">
@@ -94,8 +97,10 @@ function Detalhe({ id, onVoltar }: { id: string; onVoltar: () => void }) {
   )
 }
 
-export default function Notas({ rid, timezone = PADRAO_FUSO, notaInicial, agora = () => new Date() }: {
+export default function Notas({ rid, timezone = PADRAO_FUSO, notaInicial, agora = () => new Date(), onMudou }: {
   rid: string; timezone?: string
+  /** Avisa o Financeiro que a fila da Conferir mudou (contador da aba). */
+  onMudou?: () => void
   /** Nota a abrir direto (rota #/financeiro/notas/<id>). */
   notaInicial?: string
   agora?: () => Date
@@ -172,7 +177,7 @@ export default function Notas({ rid, timezone = PADRAO_FUSO, notaInicial, agora 
     )
   }
   if (!cnpj) return <p className="muted">{MSG_SEM_CNPJ}</p>
-  if (aberta) return <Detalhe id={aberta} onVoltar={() => { window.location.hash = '#/financeiro/notas'; setAberta(null) }} />
+  if (aberta) return <Detalhe id={aberta} onVoltar={() => { window.location.hash = '#/financeiro/notas'; setAberta(null); recarregar() }} onMudou={onMudou} />
 
   return (
     <div className="notas">

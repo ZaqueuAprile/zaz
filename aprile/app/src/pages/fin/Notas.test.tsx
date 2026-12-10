@@ -217,6 +217,22 @@ describe('Notas', () => {
     expect(within(lanc).queryByRole('button', { name: 'Voltar para conferir' })).toBeNull()
   })
 
+  it('ao sair do detalhe, a lista recarrega e mostra o status novo', async () => {
+    h.notas = [{ ...NOTA, fin_nfe_lancamentos: lig('descartado') }]
+    h.links = [{ parcela: 1, entry_id: 'e1' }]
+    h.entradas = [{ id: 'e1', description: 'NF 1234', amount_cents: 150000, due_on: null, status: 'descartado' }]
+    const onMudou = vi.fn()
+    abrir({ onMudou })
+    fireEvent.click(await screen.findByRole('button', { name: /Peixaria Mar/ }))
+    const lanc = await screen.findByRole('region', { name: 'Lançamentos' })
+    fireEvent.click(within(lanc).getByRole('button', { name: 'Voltar para conferir' }))
+    await waitFor(() => expect(lanc.textContent).toContain('A conferir'))
+    expect(onMudou).toHaveBeenCalledTimes(1)
+    h.notas = [{ ...NOTA, fin_nfe_lancamentos: lig('a_conferir') }]
+    fireEvent.click(screen.getByRole('button', { name: 'Voltar' }))
+    await waitFor(() => expect(screen.getByRole('button', { name: /Peixaria Mar/ }).querySelector('.status-lanc')?.textContent).toBe('A conferir'))
+  })
+
   it('não oferece voltar para conferir em lançamento não descartado nem em nota cancelada', async () => {
     h.links = [{ parcela: 1, entry_id: 'e1' }]
     h.entradas = [{ id: 'e1', description: 'NF 1234', amount_cents: 150000, due_on: null, status: 'confirmado' }]
