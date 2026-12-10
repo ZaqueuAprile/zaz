@@ -207,7 +207,7 @@ describe('Insumos', () => {
       const nome = AZEITE.descricao
       fireEvent.click(await s.findByRole('button', { name: `Ligar ${nome}` }))
       expect((screen.getByLabelText(`Insumo de ${nome}`) as HTMLSelectElement).value).toBe('__novo')
-      expect((screen.getByLabelText('Nome do novo insumo') as HTMLInputElement).value).toBe('Azeite oliva ext virg la pastina')
+      expect((screen.getByLabelText('Nome do novo insumo') as HTMLInputElement).value).toBe('Azeite oliva ext virg 5,05l la pastina')
       expect((screen.getByLabelText('Unidade do novo insumo') as HTMLSelectElement).value).toBe('L')
       expect((screen.getByLabelText(`Fator de ${nome}`) as HTMLInputElement).value).toBe('5,05')
       expect(screen.getByText('1 UN = 5,05 L → R$ 79,01 por L')).toBeTruthy()
@@ -219,7 +219,7 @@ describe('Insumos', () => {
       h.resp.itens = [AZEITE, CALCA, OVOS]
       render(<Insumos rid="r1" timezone="America/Bahia" />)
       const s = await secao('Itens de notas sem insumo')
-      expect(await s.findByText('Sugestão: criar Azeite oliva ext virg la pastina · 1 UN = 5,05 L')).toBeTruthy()
+      expect(await s.findByText('Sugestão: criar Azeite oliva ext virg 5,05l la pastina · 1 UN = 5,05 L')).toBeTruthy()
       expect(s.getByText('Sugestão: ignorar (não é comida nem bebida)')).toBeTruthy()
       expect(s.getByText('Sugestão: Ovos de galinha em un · confira quantas vêm em 1 CT')).toBeTruthy()
     })
@@ -233,7 +233,7 @@ describe('Insumos', () => {
       expect(confirmar).toHaveBeenCalledTimes(1)
       expect(h.rpc).toHaveBeenCalledWith('fin_ligar_item', { rid: 'r1', p_cnpj: '222', p_codigo: 'AZ', p_unidade: 'UN', p_insumo: 'novo', p_fator: 5.05 })
       expect(h.rpc.mock.calls.filter((c) => c[0] === 'fin_ligar_item' && (c[1] as { p_codigo: string }).p_codigo === 'OV')).toEqual([])
-      expect(h.calls.find((c) => c[0] === 'fin_insumos' && c[1] === 'insert')![2]).toEqual({ restaurant_id: 'r1', nome: 'Azeite oliva ext virg la pastina', unidade: 'L', ativo: true })
+      expect(h.calls.find((c) => c[0] === 'fin_insumos' && c[1] === 'insert')![2]).toEqual({ restaurant_id: 'r1', nome: 'Azeite oliva ext virg 5,05l la pastina', unidade: 'L', ativo: true })
       expect(await screen.findByText('2 itens resolvidos.')).toBeTruthy()
     })
 
