@@ -334,7 +334,7 @@ export function lerPlanilha(wb: Workbook, abas: Abas): DadosPlanilha {
   }
   const dre = aba(abas.dre, 'DRE')
   if (dre) {
-    const r = lerDreMensal(dre)
+    const r = lerDreMensal(dre, abas.anoMapa)
     dados.dre = r.itens
     dados.pendencias.push(...r.pendencias)
   }
