@@ -423,9 +423,9 @@ revoke execute on function public.fin_saipos_conflitos_itens(uuid, date, date) f
 -- Arquivo "Itens vendidos" → menu_sales.
 -- p = {arquivo, inicio, fim, linhas_lidas, itens: [{nome, quantidade, cents, prato_id: uuid|null, criar: boolean}]}.
 -- Cada item traz exatamente um de prato_id (prato do restaurante; grava o apelido fin_norm_nome(nome) → prato
--- quando o nome normalizado difere do do prato) ou criar = true (cria o prato com categoria 'Saipos' e preço
--- round(cents / quantidade) desde inicio). Nomes normalizados repetidos são recusados; itens do mesmo prato são
--- somados. Substitui as menu_sales de importações 'saipos_itens' contidas em inicio..fim; qualquer outra
+-- quando o nome normalizado difere do do prato; quando é igual, apaga o apelido desse nome para outro prato)
+-- ou criar = true (cria o prato com categoria 'Saipos' e preço round(cents / quantidade) desde inicio).
+-- Lista vazia e nomes normalizados repetidos são recusados; itens do mesmo prato são somados. Substitui as menu_sales de importações 'saipos_itens' contidas em inicio..fim; qualquer outra
 -- menu_sales que cruze o período recusa (periodo_em_conflito). Não depende de mês fechado.
 -- Devolve {import_id, pratos (linhas de menu_sales gravadas), criados (pratos criados)}.
 create function public.fin_saipos_itens(rid uuid, p jsonb) returns jsonb
@@ -452,7 +452,7 @@ begin
   -- 2. Payload.
   if jsonb_typeof(p) is distinct from 'object'
      or jsonb_typeof(p->'arquivo') is distinct from 'string' or btrim(p->>'arquivo') = ''
-     or jsonb_typeof(p->'itens') is distinct from 'array' then
+     or jsonb_typeof(p->'itens') is distinct from 'array' or jsonb_array_length(p->'itens') = 0 then
     raise exception 'formato_invalido' using errcode = 'P0001', detail = jsonb_build_object('motivo', 'cabecalho')::text;
   end if;
   inicio := public.fin_saipos_data(p->'inicio');
@@ -468,8 +468,8 @@ begin
        or public.fin_saipos_inteiro(it->'cents') is null
        or coalesce(jsonb_typeof(it->'criar'), 'null') not in ('boolean', 'null')
        or coalesce(jsonb_typeof(it->'prato_id'), 'null') not in ('string', 'null')
-       or (jsonb_typeof(it->'prato_id') = 'string') = coalesce((it->>'criar')::boolean, false)
-       or (jsonb_typeof(it->'prato_id') = 'string' and not exists (
+       or (coalesce(jsonb_typeof(it->'prato_id'), 'null') = 'string') = coalesce((it->>'criar')::boolean, false)
+       or (coalesce(jsonb_typeof(it->'prato_id'), 'null') = 'string' and not exists (
          select 1 from public.menu_items m
          where m.restaurant_id = rid and m.id::text = lower(it->>'prato_id'))) then
       raise exception 'formato_invalido' using errcode = 'P0001', detail = jsonb_build_object('motivo', 'item', 'linha', it)::text;
@@ -500,13 +500,17 @@ begin
   for it in select x from jsonb_array_elements(p->'itens') x loop
     qtd := (it->>'quantidade')::bigint;
     cents := (it->>'cents')::bigint;
-    if jsonb_typeof(it->'prato_id') = 'string' then
+    if not coalesce((it->>'criar')::boolean, false) then
       prato := (it->>'prato_id')::uuid;
-      insert into public.menu_aliases (restaurant_id, name_norm, item_id)
-      select rid, public.fin_norm_nome(it->>'nome'), m.id
-      from public.menu_items m
-      where m.id = prato and public.fin_norm_nome(m.name) <> public.fin_norm_nome(it->>'nome')
-      on conflict (restaurant_id, name_norm) do update set item_id = excluded.item_id;
+      if public.fin_norm_nome((select m.name from public.menu_items m where m.id = prato)) = public.fin_norm_nome(it->>'nome') then
+        -- O nome já casa com o prato: um apelido antigo desse nome para outro prato deixa de valer.
+        delete from public.menu_aliases al
+        where al.restaurant_id = rid and al.name_norm = public.fin_norm_nome(it->>'nome') and al.item_id <> prato;
+      else
+        insert into public.menu_aliases (restaurant_id, name_norm, item_id)
+        values (rid, public.fin_norm_nome(it->>'nome'), prato)
+        on conflict (restaurant_id, name_norm) do update set item_id = excluded.item_id;
+      end if;
     else
       insert into public.menu_items (restaurant_id, name, category)
       values (rid, btrim(it->>'nome'), 'Saipos')

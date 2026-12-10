@@ -566,6 +566,17 @@ describe('Saipos (banco)', () => {
       ])
     })
 
+    it('nome igual ao do prato escolhido apaga apelido antigo para outro prato', async () => {
+      const x = await prato('Coca cola zero')
+      const y = await prato('Coca Zero')
+      await gravarItens(itensP('2026-11-01', '2026-11-30', [usar('Coca zero', x)]))
+      expect(await apelidos()).toEqual([{ name_norm: 'coca zero', item_id: x }])
+      await gravarItens(itensP('2026-12-01', '2026-12-31', [usar('COCA ZERO', y)]))
+      expect(await apelidos()).toEqual([])
+      const r = await previa({ itens: { inicio: '2027-01-01', fim: '2027-01-31', nomes: ['Coca zero'] } })
+      expect(r.rows[0].r.pratos).toEqual([{ nome: 'Coca zero', prato_id: y, prato_nome: 'Coca Zero' }])
+    })
+
     it('apelido é regravado pela PK', async () => {
       const x = await prato('Coca cola zero')
       const y = await prato('Coca cola')
@@ -673,6 +684,9 @@ describe('Saipos (banco)', () => {
       const ok = usar('Lasanha', lasanha)
       const casos: unknown[] = [
         itensP('2026-12-01', '2026-12-31', [{ ...ok, criar: true }]),
+        itensP('2026-12-01', '2026-12-31', [{ nome: 'Lasanha', quantidade: 1, cents: 1000, criar: false } as unknown as Item]),
+        itensP('2026-12-01', '2026-12-31', [{ nome: 'Lasanha', quantidade: 1, cents: 1000 } as unknown as Item]),
+        itensP('2026-12-01', '2026-12-31', []),
         itensP('2026-12-01', '2026-12-31', [{ ...ok, prato_id: null }]),
         itensP('2026-12-01', '2026-12-31', [{ ...ok, prato_id: 'x' }]),
         itensP('2026-12-01', '2026-12-31', [{ ...ok, prato_id: '00000000-0000-0000-0000-000000000099' }]),
@@ -772,6 +786,7 @@ describe('Saipos (banco)', () => {
     it('helpers internos não são chamáveis pelo app', async () => {
       await expect(t.db.query(`select fin_saipos_conflitos_itens($1, '2026-12-01', '2026-12-31')`, [a])).rejects.toMatchObject(priv)
       await expect(t.db.query(`select fin_saipos_taxa_do_mes($1, '2026-12-01')`, [a])).rejects.toMatchObject(priv)
+      await expect(t.db.query(`select fin_saipos_conta_servico($1)`, [a])).rejects.toMatchObject(priv)
     })
   })
 
