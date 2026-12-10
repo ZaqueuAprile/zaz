@@ -109,6 +109,10 @@ export async function nota(id: string): Promise<Resposta<NotaDetalhe>> {
   }
 }
 
+/** Desfaz um descarte feito por engano: o lançamento da nota volta para a fila da Conferir. */
+export const voltarParaConferir = (entryId: string) =>
+  com((sb) => sb.from('fin_entries').update({ status: 'a_conferir' }).eq('id', entryId).eq('status', 'descartado'))
+
 /** Notas canceladas depois de aprovadas, ainda não dispensadas. */
 export const alertasCancelada = (rid: string) =>
   com<Nota[]>((sb) =>

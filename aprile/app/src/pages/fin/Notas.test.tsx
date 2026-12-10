@@ -13,6 +13,8 @@ const h = vi.hoisted(() => ({
   ors: [] as string[],
   selects: [] as Array<[string, string]>,
   cnpjErro: false,
+  updates: [] as Array<[string, unknown, Array<[string, unknown]>]>,
+  updateErro: null as null | { code?: string; message: string },
   rpc: vi.fn(),
   invoke: vi.fn(),
 }))
@@ -23,11 +25,20 @@ function builder(t: string) {
   let unico = false
   for (const m of ['order', 'in']) b[m] = () => b
   b.select = (cols: string) => { h.selects.push([t, cols]); return b }
-  b.eq = (c: string, v: unknown) => { if (c === 'situacao') situacao = String(v); if (c === 'id') unico = true; return b }
+  let atualizacao: [string, unknown, Array<[string, unknown]>] | null = null
+  b.update = (v: unknown) => { atualizacao = [t, v, []]; h.updates.push(atualizacao); return b }
+  b.eq = (c: string, v: unknown) => {
+    if (atualizacao) { atualizacao[2].push([c, v]); return b }
+    if (c === 'situacao') situacao = String(v); if (c === 'id') unico = true; return b
+  }
   b.or = (v: string) => { h.ors.push(v); return b }
   b.gte = (c: string, v: unknown) => { h.filtros.push(['gte', c, v]); return b }
   b.lte = (c: string, v: unknown) => { h.filtros.push(['lte', c, v]); return b }
   const resolve = () => {
+    if (atualizacao) {
+      if (!h.updateErro) for (const e of h.entradas) if (e.id === atualizacao[2].find(([c]) => c === 'id')?.[1]) e.status = 'a_conferir'
+      return Promise.resolve({ data: null, error: h.updateErro })
+    }
     let data: unknown = []
     if (t === 'restaurants') return Promise.resolve(h.cnpjErro ? { data: null, error: { message: 'x' } } : { data: { cnpj: h.cnpj }, error: null })
     else if (t === 'fin_nfe') data = situacao === 'cancelada' ? h.alertas : unico ? (h.notas[0] ?? null) : h.notas
@@ -73,6 +84,8 @@ beforeEach(() => {
   h.ors = []
   h.selects = []
   h.cnpjErro = false
+  h.updates = []
+  h.updateErro = null
   window.location.hash = ''
   h.rpc.mockReset().mockResolvedValue({ data: null, error: null })
   h.invoke.mockReset()
@@ -167,6 +180,44 @@ describe('Notas', () => {
     expect(lanc.textContent).toContain('Confirmado')
     fireEvent.click(screen.getByRole('button', { name: 'Voltar' }))
     expect(await screen.findByRole('button', { name: /Gás Sul/ })).toBeTruthy()
+  })
+
+  it('lançamento descartado por engano volta para conferir', async () => {
+    h.links = [{ parcela: 1, entry_id: 'e1' }]
+    h.entradas = [{ id: 'e1', description: 'NF 1234 — Peixaria Mar', amount_cents: 150000, due_on: null, status: 'descartado' }]
+    abrir({ notaInicial: 'n1' })
+    const lanc = await screen.findByRole('region', { name: 'Lançamentos' })
+    expect(lanc.textContent).toContain('Descartado')
+    fireEvent.click(within(lanc).getByRole('button', { name: 'Voltar para conferir' }))
+    await waitFor(() => expect(lanc.textContent).toContain('A conferir'))
+    expect(h.updates).toEqual([['fin_entries', { status: 'a_conferir' }, [['id', 'e1'], ['status', 'descartado']]]])
+    expect(within(lanc).queryByRole('button', { name: 'Voltar para conferir' })).toBeNull()
+  })
+
+  it('não oferece voltar para conferir em lançamento não descartado nem em nota cancelada', async () => {
+    h.links = [{ parcela: 1, entry_id: 'e1' }]
+    h.entradas = [{ id: 'e1', description: 'NF 1234', amount_cents: 150000, due_on: null, status: 'confirmado' }]
+    abrir({ notaInicial: 'n1' })
+    const lanc = await screen.findByRole('region', { name: 'Lançamentos' })
+    expect(within(lanc).queryByRole('button', { name: 'Voltar para conferir' })).toBeNull()
+    cleanup()
+    h.notas = [{ ...NOTA, situacao: 'cancelada' }]
+    h.entradas = [{ id: 'e1', description: 'NF 1234', amount_cents: 150000, due_on: null, status: 'descartado' }]
+    abrir({ notaInicial: 'n1' })
+    const lanc2 = await screen.findByRole('region', { name: 'Lançamentos' })
+    expect(lanc2.textContent).toContain('Descartado')
+    expect(within(lanc2).queryByRole('button', { name: 'Voltar para conferir' })).toBeNull()
+  })
+
+  it('mês fechado: avisa e mantém descartado', async () => {
+    h.links = [{ parcela: 1, entry_id: 'e1' }]
+    h.entradas = [{ id: 'e1', description: 'NF 1234', amount_cents: 150000, due_on: null, status: 'descartado' }]
+    h.updateErro = { code: 'FIN01', message: 'fechado' }
+    abrir({ notaInicial: 'n1' })
+    const lanc = await screen.findByRole('region', { name: 'Lançamentos' })
+    fireEvent.click(within(lanc).getByRole('button', { name: 'Voltar para conferir' }))
+    expect((await within(lanc).findByRole('alert')).textContent).toBe('Esse mês está fechado. Peça à dona para reabrir.')
+    expect(lanc.textContent).toContain('Descartado')
   })
 
   it('abre direto no detalhe quando recebe a nota da rota', async () => {
