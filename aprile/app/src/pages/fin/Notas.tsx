@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   alertasCancelada, cnpjDoRestaurante, dispensarAlerta, enviarXmls, nota as carregarNota, notas as carregarNotas,
-  type Nota, type NotaDetalhe, type ResultadoXml, type SituacaoNota,
+  type Nota, type NotaDetalhe, type ResultadoXml, type SituacaoNota, voltarParaConferir,
 } from '../../fin/apiNfe'
+import { mensagemErro } from '../../fin/api'
 import { formatBRL } from '../../fin/money'
 import { mesAtual, PADRAO_FUSO } from '../../fin/mes'
 import NotasAlertas, { MSG_ERRO_DISPENSAR } from './NotasAlertas'
@@ -20,13 +21,24 @@ const parcelas = (n: number | undefined) => (!n ? '' : n === 1 ? '1 parcela' : `
 
 function Detalhe({ id, onVoltar }: { id: string; onVoltar: () => void }) {
   const [d, setD] = useState<NotaDetalhe | null | 'erro'>(null)
+  const [versao, setVersao] = useState(0)
+  const [ocupado, setOcupado] = useState<string | null>(null)
+  const [erro, setErro] = useState('')
   useEffect(() => {
     let vivo = true
     void carregarNota(id).then((r) => {
       if (vivo) setD(r.data ?? 'erro')
     })
     return () => { vivo = false }
-  }, [id])
+  }, [id, versao])
+  async function voltar(entryId: string) {
+    setOcupado(entryId)
+    setErro('')
+    const r = await voltarParaConferir(entryId)
+    setOcupado(null)
+    if (r.error) setErro(mensagemErro(r.error))
+    else setVersao((v) => v + 1)
+  }
   return (
     <div className="nota-detalhe">
       <button type="button" className="btn-line" onClick={onVoltar}>Voltar</button>
@@ -51,12 +63,16 @@ function Detalhe({ id, onVoltar }: { id: string; onVoltar: () => void }) {
                         <span>{l.entry.description}</span>
                         <span>{formatBRL(l.entry.amount_cents)}</span>
                         <span className="muted">{`${l.entry.due_on ? `vence ${dataBr(l.entry.due_on)} · ` : ''}${STATUS_ENTRADA[l.entry.status] ?? l.entry.status}`}</span>
+                        {l.entry.status === 'descartado' && d.nota.situacao !== 'cancelada' && (
+                          <button type="button" className="btn-line" disabled={ocupado === l.entry.id} onClick={() => void voltar(l.entry!.id)}>Voltar para conferir</button>
+                        )}
                       </>
                     ) : <span className="muted">{`Parcela ${l.parcela} (lançamento removido)`}</span>}
                   </li>
                 ))}
               </ul>
             )}
+            {erro && <p className="erro" role="alert">{erro}</p>}
           </section>
         </>
       )}
